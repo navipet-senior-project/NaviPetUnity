@@ -85,7 +85,7 @@ namespace IndoorAr
         internal bool PressureSamplingAllowed => !_pressureStopped;
         /// <summary>Remembers that the launch authorized sampling so retry can return to the host after sampling stops.</summary>
         internal bool LaunchedWithFloorEvidence { get; }
-        internal Func<double> PressureClock { private get; set; } = IndoorArPressure.Now;
+        internal Func<double> PressureClock { get; set; } = IndoorArPressure.Now;
         public IndoorArState State { get; private set; } = IndoorArState.Init;
         public int Queries { get; private set; }
         public bool WasPinned { get; private set; }
@@ -323,8 +323,13 @@ namespace IndoorAr
             LocalizeRequested?.Invoke();
         }
 
-        // Re-localize only after tracking loss, never on a timer.
+        // Recover the pose after a tracking interruption.
         public void OnTrackingLost()
+        {
+            if (State == IndoorArState.Pinned) StartLocalizing();
+        }
+
+        internal void OnElevatorArrival()
         {
             if (State == IndoorArState.Pinned) StartLocalizing();
         }
@@ -377,7 +382,7 @@ namespace IndoorAr
         /// <param name="cameraInMap">Camera position in the MapSet frame.</param>
         public void ImHere(Vector3 cameraInMap)
         {
-            if (State != IndoorArState.Pinned || Request.LocalizeOnly || Request.position == null || Request.stepFree) return;
+            if (State != IndoorArState.Pinned || Request.LocalizeOnly || Request.position == null) return;
             _arrivalDistance = HorizontalDistance(cameraInMap);
             State = IndoorArState.Arrived;
         }

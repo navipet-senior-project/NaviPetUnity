@@ -69,7 +69,16 @@ namespace IndoorAr.Editor
                 entry = StairMarker(directory, from, stairwell);
                 exit = StairMarker(directory, to, stairwell);
             }
-            else (entry, exit, approach) = ElevatorApproach(directory, grids, from, to, start, target);
+            else
+            {
+                if (!IndoorElevatorLeg.TryPlan(directory, from, to, start, target, grids[from], grids[to], out var route))
+                    throw new InvalidOperationException($"No elevator route from floor {from} to {to}.");
+                entry = route.EntryMarker;
+                exit = route.ExitMarker;
+                approach = route.PathForFloor(from);
+                route.ConfirmExit(to, to);
+                onward = route.PathForFloor(to);
+            }
             var prefix = Path.Combine(folder, $"f{from}-f{to}-{type}");
             for (var floor = Math.Min(from, to); floor <= Math.Max(from, to); floor++)
             {
@@ -109,27 +118,6 @@ namespace IndoorAr.Editor
 
         static Vector3 StairMarker(string directory, int floor, string well) =>
             IndoorRoomIdentityMatcher.FloorConnectors(directory, floor).Find(c => c.Id == $"VECstairsF{floor}{well}").PositionInMap;
-
-        // Elevator guidance ends at the departure door. The exit door is shown for reference.
-        static (Vector3 Entry, Vector3 Exit, Vector3[] Approach) ElevatorApproach(string directory,
-            Dictionary<int, IndoorWalkGrid> grids, int from, int to, Vector3 start, Vector3 target)
-        {
-            var landings = IndoorRoomIdentityMatcher.FloorConnectors(directory, to);
-            var best = (Entry: Vector3.zero, Exit: Vector3.zero, Approach: (Vector3[])null);
-            foreach (var connector in IndoorRoomIdentityMatcher.FloorConnectors(directory, from))
-            {
-                if (connector.Type != "elevator") continue;
-                var landing = landings.Find(c => c.Id == "VECelev" + to + connector.Id[^1]);
-                if (landing.Id == null || !grids[to].TryApproach(landing.PositionInMap, out var at)
-                    || !grids[to].TryRoute(at, target, out var onward)
-                    || !grids[to].TryNextWaypoint(onward, at, LiveDoorHud.RouteLookAheadM, out _)
-                    || !grids[from].TryRoute(start, connector.PositionInMap, out var route)) continue;
-                if (best.Approach == null || IndoorWalkGrid.LengthM(route) < IndoorWalkGrid.LengthM(best.Approach))
-                    best = (connector.PositionInMap, landing.PositionInMap, route);
-            }
-            if (best.Approach == null) throw new InvalidOperationException($"No elevator route from floor {from} to {to}.");
-            return best;
-        }
 
         static Bounds GridBounds(IndoorWalkFloor floor)
         {

@@ -1637,18 +1637,23 @@ public class IndoorArRunnerTests
     [TestCase(1, "VECelev1B", 2, "VEC217", "elevator")]
     [TestCase(3, "VECelev3B", 2, "VEC217", "elevator")]
     [TestCase(3, "VECstairsF3A", 2, "VEC217", "stairs")]
-    public void FloorThreeNavigationFollowsTheSelectedConnectorThroughItsLanding(
-        int fromFloor, string startId, int toFloor, string room, string connectorType)
+    [TestCase(3, "VECstairsF3B", 5, "VEC523", "elevator", true)]
+    [TestCase(5, "VECelev5B", 3, "VEC331", "elevator", true)]
+    public void CrossFloorNavigationFollowsTheSelectedConnectorThroughItsLanding(
+        int fromFloor, string startId, int toFloor, string room, string connectorType, bool stepFree = false)
     {
         var directory = System.IO.File.ReadAllText(
             System.IO.Path.Combine(Application.dataPath, "IndoorNavigation/Data/vec_floors12345.json"));
         var ocr = _host.AddComponent<IndoorRoomMlKitOcr>();
         ocr.Configure(null, new TextAsset(directory));
-        var runner = Runner();
+        var usePressure = stepFree && fromFloor == 5;
+        var signFirst = stepFree && !usePressure;
+        var runner = Runner(signFirst ? IndoorLocalizationMode.SignFirst : IndoorLocalizationMode.MultiSet);
         var request = JsonUtility.FromJson<IndoorArRequest>(_request);
         var door = IndoorRoomIdentityMatcher.MatchSign(room, directory).Landmark.DoorPositionInMap;
         request.floor = toFloor.ToString();
         request.room = room.Substring(3);
+        request.stepFree = stepFree;
         request.doorKey = room;
         request.position = new IndoorArVector3 { x = door.x, y = door.y, z = door.z };
         IndoorArBridge.EditorRequestJson = JsonUtility.ToJson(request);
@@ -1668,8 +1673,16 @@ public class IndoorArRunnerTests
         ((IEnumerator)Call(runner, "Start")).MoveNext();
         var session = Field<IndoorArSession>(runner, "_session");
         session.OnArSupport(true);
-        session.OnAuthenticated();
+        Field<IIndoorArLocalizer>(runner, "_localizer").Authenticate();
         session.Tick(IndoorFloorFusion.FirstFixWaitS); // no sign in view: the first request goes out unhinted
+        if (signFirst) Field<SignFirstLocalizer>(runner, "_signFirst").Tick(SignFirstLocalizer.HoldS);
+        double clock = 0;
+        if (usePressure)
+        {
+            session.PressureClock = () => clock;
+            for (; clock < 15; clock++) session.OnPressure(1000f, clock);
+            Call(runner, "Update"); // anchor the departure floor from the accepted fix and settled pressure
+        }
         Assert.AreEqual(IndoorArState.Pinned, session.State);
         runner.GetType().GetField("_pinnedFor", BindingFlags.Instance | BindingFlags.NonPublic)
             .SetValue(runner, LiveDoorHud.LocationFoundHoldS);
@@ -1679,8 +1692,9 @@ public class IndoorArRunnerTests
         Assert.IsNotNull(route);
         var pin = Field<Transform>(runner, "_pin");
         var selected = connectors.Single(c => c.PositionInMap == pin.position);
-        if (connectorType == "elevator") // stairs may legitimately win beside both, so only an elevator case proves the landing check
+        if (connectorType == "elevator" && !stepFree) // stairs may legitimately win beside both, so only an elevator case proves the landing check
             Assert.AreEqual(startId, selected.Id, "the elevator the user stands at is not skipped for the stairs");
+        if (stepFree) Assert.AreEqual("elevator", selected.Type);
         var connectorId = selected.Id.Replace(fromFloor.ToString(), toFloor.ToString());
         var hudArea = Field<IndoorHud>(runner, "_hud").transform.Find("HUD Canvas/Safe area");
         StringAssert.Contains(" · to Floor " + toFloor, hudArea.Find("Pin label")
@@ -1708,12 +1722,56 @@ public class IndoorArRunnerTests
         camera.transform.position = landingCell + Vector3.up * 1.5f;
         camera.transform.LookAt(door);
         Call(runner, "UpdateHud");
+        if (selected.Type == "elevator")
+        {
+            var localizer = _host.GetComponent<RunnerFakeLocalizer>();
+            Assert.IsNull(Field<Vector3[]>(runner, "_route"), "pose height alone cannot unlock the exit");
+            AssertPath(runner, false);
+            Assert.AreEqual(1, localizer.AttemptCount);
+
+            localizer.DeferAnswer = true;
+            if (usePressure)
+            {
+                camera.transform.position = new Vector3(landingCell.x, grids[4].FloorY + 1.5f, landingCell.z);
+                for (; clock < 20; clock++) session.OnPressure(1000f + .16f * (float)(clock - 14), clock);
+                Call(runner, "Update");
+                Assert.AreEqual(1, localizer.AttemptCount, "no request while the elevator is moving");
+                AssertPath(runner, false);
+                camera.transform.position = landingCell + Vector3.up * 1.5f;
+                for (; clock < 35; clock++) session.OnPressure(1000.94f, clock);
+            }
+            else session.OnSignFloor(toFloor, door);
+            Call(runner, "Update");
+            Assert.AreEqual(IndoorArState.Localizing, session.State);
+            Assert.AreEqual(2, localizer.AttemptCount, "one relocalization after arrival evidence");
+            Assert.AreEqual(toFloor, session.HintFloor(null, out var position));
+            Assert.AreEqual(usePressure ? (Vector3?)null : door, position);
+            AssertPath(runner, false);
+
+            localizer.CompleteLocalized(.73f);
+            Call(runner, "Update");
+            Assert.AreEqual(IndoorArState.Pinned, session.State);
+            var exit = Field<Vector3[]>(runner, "_route");
+            Assert.IsNotNull(exit);
+            Assert.AreEqual(landingCell, exit[0]);
+            camera.transform.position = exit[1] + Vector3.up * 1.5f;
+            Call(runner, "Update");
+            Assert.AreSame(exit, Field<Vector3[]>(runner, "_route"), "walking keeps the cached exit leg");
+            Assert.AreEqual(2, localizer.AttemptCount);
+            camera.transform.position = landingCell + Vector3.up * 1.5f;
+            Call(runner, "UpdateHud");
+        }
         Assert.IsNotNull(Field<Vector3[]>(runner, "_route"));
         Assert.IsNull(Field<string>(runner, "_floorChange"));
         Assert.AreEqual(door, pin.position);
         Assert.IsTrue(pin.gameObject.activeSelf);
         AssertGuiding(runner);
         CollectionAssert.Contains(Labels(runner), "You're on Floor " + toFloor);
+        if (stepFree)
+        {
+            Call(runner, "OnHudHere");
+            Assert.AreEqual(IndoorArState.Arrived, session.State, "a step-free route can finish after the exit fix");
+        }
     }
 
     [TestCase(false)]
