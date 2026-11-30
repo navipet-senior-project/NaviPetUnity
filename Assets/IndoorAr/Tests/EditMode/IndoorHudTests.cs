@@ -11,6 +11,43 @@ namespace IndoorAr.Tests
         static string[] Texts(GameObject root) => root.GetComponentsInChildren<Text>().Select(t => t.text).ToArray();
 
         [Test]
+        public void FloorBannerAppearsOnlyForTwoSecondsAfterAKnownFloorChange()
+        {
+            var banner = new IndoorFloorBanner();
+            Assert.IsFalse(banner.Update(0, 0f));
+            Assert.IsFalse(banner.Update(3, 0f));
+            Assert.IsFalse(banner.Update(0, 1f));
+            Assert.IsFalse(banner.Update(3, 0f));
+            Assert.IsTrue(banner.Update(5, 0f));
+            Assert.IsTrue(banner.Update(5, 1.75f));
+            Assert.IsFalse(banner.Update(5, .25f));
+        }
+
+        [Test]
+        public void HudUsesAnUnknownRoomSignAndReportsTravelWhilePressureMoves()
+        {
+            var request = new IndoorArRequest { mapCode = "VEC", frame = IndoorArContract.Frame };
+            double now = 0;
+            var session = new IndoorArSession(request, "VEC", firstFixWaitS: 5f) { PressureClock = () => now };
+            session.OnArSupport(true);
+            session.OnAuthenticated();
+            var prompt = LiveDoorHud.Compose(session, Vector3.zero, Vector3.forward, 0f);
+            Assert.AreEqual(LiveDoorHud.LookAtSignsTitle, prompt.TitleOverride);
+            session.OnSignFloor(3);
+            var fromSign = LiveDoorHud.Compose(session, Vector3.zero, Vector3.forward, 0f);
+            Assert.AreEqual(3, fromSign.CurrentFloor);
+            Assert.AreEqual(IndoorFloorTrend.None, fromSign.FloorTrend);
+            session.OnPressure(1000f, now);
+            now = 1;
+            session.OnPressure(999.7f, now);
+            var moving = LiveDoorHud.Compose(session, Vector3.zero, Vector3.forward, 0f);
+            Assert.AreEqual(IndoorFloorTrend.Up, moving.FloorTrend);
+            now = 12;
+            Assert.AreEqual(IndoorFloorTrend.None,
+                LiveDoorHud.Compose(session, Vector3.zero, Vector3.forward, 0f).FloorTrend);
+        }
+
+        [Test]
         public void MockPreviewProvidesBothFloorsAndEveryAgreedState()
         {
             var states = new System.Collections.Generic.Dictionary<IndoorHudPreview, IndoorHudState>
@@ -22,6 +59,9 @@ namespace IndoorAr.Tests
                 { IndoorHudPreview.WrongFloor, IndoorHudState.Straight },
                 { IndoorHudPreview.LocalizationFailure, IndoorHudState.NotFound },
                 { IndoorHudPreview.Arrival, IndoorHudState.Arrived },
+                { IndoorHudPreview.FloorChanged, IndoorHudState.Straight },
+                { IndoorHudPreview.ChangingFloors, IndoorHudState.Straight },
+                { IndoorHudPreview.LookAtSigns, IndoorHudState.Scanning },
             };
             foreach (IndoorHudPreview preview in System.Enum.GetValues(typeof(IndoorHudPreview)))
             {
@@ -46,8 +86,11 @@ namespace IndoorAr.Tests
                 { IndoorHudPreview.DirectionToRoom, "VEC 119 is ahead" },
                 { IndoorHudPreview.OffScreenDirection, "VEC 119 is to your right" },
                 { IndoorHudPreview.WrongFloor, "VEC 119 is on Floor 1" },
-                { IndoorHudPreview.LocalizationFailure, "Couldn't find you" },
+                { IndoorHudPreview.LocalizationFailure, "Couldn't find your position" },
                 { IndoorHudPreview.Arrival, "You've arrived" },
+                { IndoorHudPreview.FloorChanged, "VEC 119 is ahead" },
+                { IndoorHudPreview.ChangingFloors, "VEC 119 is on Floor 1" },
+                { IndoorHudPreview.LookAtSigns, LiveDoorHud.LookAtSignsTitle },
             };
             var cameraObject = new GameObject("Camera", typeof(Camera));
             var root = new GameObject("HUD");
@@ -69,14 +112,14 @@ namespace IndoorAr.Tests
                     foreach (var text in root.GetComponentsInChildren<Text>(true).Select(t => t.text))
                         Assert.IsFalse(System.Text.RegularExpressions.Regex.IsMatch(text, @"\d\s*(m|meters?|ft)\b"), preview + " shows a distance: " + text);
 
-                    bool guiding = preview == IndoorHudPreview.DirectionToRoom || preview == IndoorHudPreview.OffScreenDirection || preview == IndoorHudPreview.WrongFloor;
+                    bool guiding = preview == IndoorHudPreview.DirectionToRoom || preview == IndoorHudPreview.OffScreenDirection || preview == IndoorHudPreview.WrongFloor
+                        || preview == IndoorHudPreview.FloorChanged || preview == IndoorHudPreview.ChangingFloors;
                     Assert.AreEqual(guiding, texts.Contains("I'm here"), preview.ToString());
                     Assert.AreEqual(guiding, names.Contains("Guide arrow"), preview.ToString());
                     Assert.AreEqual(preview == IndoorHudPreview.OffScreenDirection, texts.Any(t => t.Contains("Look this way")), preview.ToString());
                     Assert.AreEqual(preview == IndoorHudPreview.Arrival, names.Contains("Arrival card"), preview.ToString());
                     Assert.AreEqual(preview == IndoorHudPreview.Arrival, texts.Contains("Done"), preview.ToString());
-                    Assert.AreEqual(preview == IndoorHudPreview.LocalizationFailure, texts.Contains("Try again"), preview.ToString());
-                    Assert.AreEqual(preview == IndoorHudPreview.LocalizationFailure, texts.Contains("Back to map"), preview.ToString());
+                    Assert.IsFalse(texts.Contains("Try again") || texts.Contains("Back to map"), preview + ": indoor failure retries in AR; only Exit leaves");
                 }
                 CollectionAssert.Contains(Texts(root), "VEC 119 · Floor 1");
                 hud.Show(MockIndoorRoute.Snapshot(IndoorHudPreview.WrongFloor, 2));
@@ -185,7 +228,7 @@ namespace IndoorAr.Tests
                 root.transform.Find("HUD Canvas/Safe area/Here").GetComponent<Button>().onClick.Invoke();
                 hud.Show(MockIndoorRoute.Snapshot(IndoorHudPreview.Arrival, 1));
                 root.transform.Find("HUD Canvas/Safe area/Arrival card/Done").GetComponent<Button>().onClick.Invoke();
-                hud.Show(MockIndoorRoute.Snapshot(IndoorHudPreview.LocalizationFailure, 1));
+                hud.Show(new IndoorHudView { State = IndoorHudState.NotFound, Outdoor = true, Destination = "Veterans Memorial" });
                 root.transform.Find("HUD Canvas/Safe area/Failure card/Retry").GetComponent<Button>().onClick.Invoke();
                 root.transform.Find("HUD Canvas/Safe area/Failure card/Back").GetComponent<Button>().onClick.Invoke();
                 Assert.AreEqual(new[] { 1, 1, 1, 1 }, new[] { here, done, retry, exit });
@@ -500,7 +543,7 @@ namespace IndoorAr.Tests
                 CollectionAssert.Contains(Texts(root), "Scanning the hallway");
                 hud.Show(MockIndoorRoute.Snapshot(IndoorHudPreview.LocalizationFailure, 1));
                 var messages = Texts(root);
-                CollectionAssert.Contains(messages, "Couldn't find you");
+                CollectionAssert.Contains(messages, "Couldn't find your position");
                 CollectionAssert.DoesNotContain(messages, "Scanning the hallway");
                 bool exited = false;
                 hud.ExitRequested += () => exited = true;

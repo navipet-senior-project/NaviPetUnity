@@ -154,22 +154,22 @@ public class IndoorArRunnerTests
         LogAssert.NoUnexpectedReceived();
     }
 
-    [TestCase(2, "", "", false, 0, TestName = "SkippedFloorConfirmationIsNotFloorEvidence")]
-    [TestCase(2, "\"floorEvidenceVersion\":1", "\"floorEvidenceVersion\":2", false, 0)]
-    [TestCase(2, "\"startFloor\":\"1\"", "\"startFloor\":\"unknown\"", false, 0)]
-    [TestCase(2, ",\"moved\":false", "", false, 0)]
-    [TestCase(2, "\"startFloorAgeS\":0", "\"startFloorAgeS\":1201", false, 0)]
-    [TestCase(2, "\"sampleAgeS\":0", "\"sampleAgeS\":11", false, 0)]
-    [TestCase(2, "\"startFloorAgeS\":0", "\"startFloorAgeS\":1200.000001", false, 0, TestName = "AStartAgeRoundingDownToTheLimitIsStillStale")]
-    [TestCase(2, "\"sampleAgeS\":0", "\"sampleAgeS\":10.0000001", false, 0, TestName = "ASampleAgeRoundingDownToTheLimitIsStillStale")]
-    [TestCase(2, "\"startFloorAgeS\":0", "\"startFloorAgeS\":-1", false, 0)]
-    [TestCase(2, "\"startFloorAgeS\":0", "\"startFloorAgeS\":1200", true, 1, TestName = "AStartAgeAtTheLimitIsFresh")]
-    [TestCase(2, "\"sampleAgeS\":0", "\"sampleAgeS\":10", true, 1, TestName = "ASampleAgeAtTheLimitIsFresh")]
-    [TestCase(1, null, null, false, 0, TestName = "SchemaOneIgnoresCompleteFloorEvidence")]
-    [TestCase(2, null, null, true, 1, TestName = "CompleteFloorConfirmationIsFloorEvidence")]
-    [TestCase(2, "\"moved\":false", "\"moved\":true", true, 0, TestName = "MovedPressureIsFloorEvidenceWithoutTrustingTheStartFloor")]
+    [TestCase(2, "", "", 0, TestName = "SkippedFloorConfirmationIsNotFloorEvidence")]
+    [TestCase(2, "\"floorEvidenceVersion\":1", "\"floorEvidenceVersion\":2", 0)]
+    [TestCase(2, "\"startFloor\":\"1\"", "\"startFloor\":\"unknown\"", 0)]
+    [TestCase(2, ",\"moved\":false", "", 0)]
+    [TestCase(2, "\"startFloorAgeS\":0", "\"startFloorAgeS\":1201", 0)]
+    [TestCase(2, "\"sampleAgeS\":0", "\"sampleAgeS\":11", 0)]
+    [TestCase(2, "\"startFloorAgeS\":0", "\"startFloorAgeS\":1200.000001", 0, TestName = "AStartAgeRoundingDownToTheLimitIsStillStale")]
+    [TestCase(2, "\"sampleAgeS\":0", "\"sampleAgeS\":10.0000001", 0, TestName = "ASampleAgeRoundingDownToTheLimitIsStillStale")]
+    [TestCase(2, "\"startFloorAgeS\":0", "\"startFloorAgeS\":-1", 0)]
+    [TestCase(2, "\"startFloorAgeS\":0", "\"startFloorAgeS\":1200", 1, TestName = "AStartAgeAtTheLimitIsFresh")]
+    [TestCase(2, "\"sampleAgeS\":0", "\"sampleAgeS\":10", 1, TestName = "ASampleAgeAtTheLimitIsFresh")]
+    [TestCase(1, null, null, 0, TestName = "SchemaOneIgnoresCompleteFloorEvidence")]
+    [TestCase(2, null, null, 1, TestName = "CompleteFloorConfirmationIsFloorEvidence")]
+    [TestCase(2, "\"moved\":false", "\"moved\":true", 0, TestName = "MovedPressureIsFloorEvidenceWithoutTrustingTheStartFloor")]
     public void LaunchFloorEvidenceRequiresCompleteFloorConfirmation(int schemaVersion, string field, string replacement,
-        bool evidence, int trustedFloor)
+        int trustedFloor)
     {
         var evidenceJson = field == null ? ConfirmedFloorEvidence
             : field.Length == 0 ? "" : ConfirmedFloorEvidence.Replace(field, replacement);
@@ -182,7 +182,6 @@ public class IndoorArRunnerTests
         Assert.IsTrue(((IEnumerator)Call(runner, "Start")).MoveNext());
         Assert.AreEqual(1, sensorStarts, "on-device floor fusion samples pressure with or without host evidence");
         var session = Field<IndoorArSession>(runner, "_session");
-        Assert.AreEqual(evidence, session.LaunchedWithFloorEvidence);
         var heights = Field<(int Floor, float Y)[]>(runner, "_floorHeights");
         var floor2CameraY = heights.Single(floor => floor.Floor == 2).Y + 1.5f;
         Assert.AreEqual(trustedFloor, session.TrustedStartFloor);
@@ -221,7 +220,7 @@ public class IndoorArRunnerTests
         LogAssert.NoUnexpectedReceived();
     }
 
-    // Fails the first attempt pair so the retryable failure card is up; returns the pieces the retry tests share.
+    // Fails the first attempt pair so the failure card is up; returns the pieces the retry tests share.
     (IndoorArRunner Runner, IndoorArSession Session, RunnerFakeLocalizer Localizer, IndoorRoomLandmark Sign, Func<float> Now)
         RunnerAtFailureCard(bool confirmedFloor, Action onStart = null, Action onStop = null, string deltaField = "")
     {
@@ -252,56 +251,40 @@ public class IndoorArRunnerTests
         return (runner, session, localizer, sign, () => now);
     }
 
-    [Test]
-    public void TryAgainWithoutFloorEvidenceRetriesInPlace()
+    [TestCase(false, "")]
+    [TestCase(true, "")]
+    [TestCase(true, ",\"deltaHpa\":null")]
+    public void FailureCardRetriesInsideArRestartsSamplingAndOnlyExitReachesTheHost(bool confirmedFloor, string deltaField)
     {
         var starts = 0;
         var stops = 0;
-        var (runner, session, _, sign, _) = RunnerAtFailureCard(false, () => starts++, () => stops++);
-        Assert.AreEqual(1, starts, "on-device floor fusion samples pressure");
-        Assert.AreEqual(2, session.Queries);
-
-        Call(runner, "OnHudRetry");
-        Assert.AreEqual(IndoorArState.Localizing, session.State);
-        Assert.AreEqual(3, session.Queries);
-        Assert.AreEqual(1, starts);
-        Assert.AreEqual(1, stops, "the failure card stopped sampling (restart is #48)");
+        var (runner, session, _, sign, now) = RunnerAtFailureCard(confirmedFloor, () => starts++, () => stops++, deltaField);
+        Assert.AreEqual(IndoorArState.Localizing, session.State, "the failure stays in AR");
+        Assert.AreEqual(3, session.Queries, "the next attempt started without a tap");
+        Assert.AreEqual((2, 1), (starts, stops), "automatic retry restarts pressure sampling");
         Assert.AreSame(sign, session.FloorSign);
-    }
-
-    [TestCase("")]
-    [TestCase(",\"deltaHpa\":null")]
-    public void TryAgainWithFloorEvidenceReturnsLocalizationFailedToTheHostWithoutPressureOrRetry(string deltaField)
-    {
-        var starts = 0;
-        var stops = 0;
-        var (runner, session, _, sign, now) = RunnerAtFailureCard(true, () => starts++, () => stops++, deltaField);
-        Assert.AreEqual(1, starts);
-        Assert.AreEqual(1, stops, "the failure card already stopped sampling");
         var reads = 0;
         runner.ReadPressure = (out float hpa, out double capturedAtS) =>
         {
             reads++;
-            hpa = 999.53f;
+            hpa = 1000f;
             capturedAtS = now();
             return true;
         };
-        Call(runner, "Update");
+        for (var i = 0; i < 3; i++) Call(runner, "Update");
+        Assert.AreEqual(3, reads);
         Assert.IsTrue(LiveDoorHud.LocalizationFailed(session));
-        Assert.AreEqual(0, reads);
-        for (var i = 0; i < 25; i++) session.OnPressure(999.53f, now() + i); // late readings reach nothing
+        Assert.IsNull(session.ResultJson);
+        var texts = Labels(runner);
+        CollectionAssert.Contains(texts, "Couldn't find your position");
+        CollectionAssert.DoesNotContain(texts, "Try again");
+        LogAssert.NoUnexpectedReceived();
 
-        Call(runner, "OnHudRetry");
-        Assert.AreEqual(IndoorArState.Done, session.State, "no in-place retry with launch-time evidence");
-        Assert.AreEqual(2, session.Queries);
-        LogAssert.Expect(LogType.Log, new Regex("\\[IndoorAr\\] result .*localizationFailed"));
+        Call(runner, "OnHudExit");
+        LogAssert.Expect(LogType.Log, new Regex("\\[IndoorAr\\] result .*cancelled"));
         Call(runner, "Update");
-        Call(runner, "Update");
-        Call(runner, "OnHudRetry");
-        Assert.AreEqual(0, reads);
-        Assert.AreEqual(1, starts);
-        Assert.AreEqual(1, stops);
-        Assert.AreSame(sign, session.FloorSign, "pressure never released it");
+        Assert.AreEqual(2, stops);
+        StringAssert.DoesNotContain("localizationFailed", session.ResultJson, "no result asks the host for a floor");
         LogAssert.NoUnexpectedReceived();
     }
 
@@ -1024,7 +1007,7 @@ public class IndoorArRunnerTests
             var hud = _host.GetComponentInChildren<IndoorHud>();
             var labels = hud.GetComponentsInChildren<UnityEngine.UI.Text>(true).Select(t => t.text).ToArray();
             Assert.IsFalse(labels.Any(t => t.Contains("detected") || t.Contains("room sign")), string.Join(" | ", labels));
-            CollectionAssert.Contains(labels, "You're on Floor 1");
+            CollectionAssert.Contains(labels, "Floor 1");
             Assert.IsFalse(labels.Any(t => t.StartsWith("Walk ")));
             Assert.IsNull(hud.transform.Find("HUD Canvas/Safe area/Guide arrow"), "no arrow before a validated pose");
             Assert.AreEqual(0, localizer.AttemptCount, "MultiSet waits out the sign hold");
@@ -1044,7 +1027,7 @@ public class IndoorArRunnerTests
             Assert.AreSame(camObject.GetComponent<Camera>(), Field<Camera>(runner, "arCamera"));
             Assert.AreEqual(restarted, ArSessionLifecycle.LoaderRestarted, "the AR camera was not restarted");
             AssertGuiding(runner);
-            CollectionAssert.Contains(Labels(runner), "You're on Floor 1");
+            CollectionAssert.Contains(Labels(runner), "Floor 1");
         }
         finally { arState.Invoke(null, new object[] { previous }); }
     }
@@ -1091,23 +1074,22 @@ public class IndoorArRunnerTests
             first.Tick(SignFirstLocalizer.HoldS);
             session.Tick(IndoorArSession.LocalizeTimeoutS);
             session.Tick(IndoorArSession.LocalizeTimeoutS);
-            Assert.IsTrue(session.FallbackExpired);
-            Assert.IsFalse(first.FallbackAvailable);
+            Assert.IsTrue(session.LocalizationFailed);
+            Assert.IsTrue(first.FallbackAvailable);
             Assert.AreEqual(IndoorArState.Localizing, session.State);
             Assert.IsNull(session.ResultJson);
             var attempts = inner.AttemptCount;
             if (delayedAuth) inner.CompleteAuth();
-            first.Tick(300f);
-            session.Tick(300f);
-            Assert.AreEqual(attempts, inner.AttemptCount);
+            first.Tick(SignFirstLocalizer.HoldS);
+            Assert.AreEqual(attempts + 1, inner.AttemptCount);
             Call(runner, "Update");
             Assert.IsTrue(ocr.enabled);
             Assert.IsTrue(androidOcr.enabled);
             var hud = Field<IndoorHud>(runner, "_hud");
             Assert.IsNull(hud.transform.Find("HUD Canvas/Safe area/Guide arrow"));
-            CollectionAssert.Contains(Labels(runner), "You're on Floor 1");
+            CollectionAssert.Contains(Labels(runner), "Floor 1");
             StringAssert.Contains("\"state\":\"localizing\"", IndoorArBridge.LastStatusJson);
-            StringAssert.Contains("\"fallbackAvailable\":false", IndoorArBridge.LastStatusJson);
+            StringAssert.Contains("\"fallbackAvailable\":true", IndoorArBridge.LastStatusJson);
             StringAssert.DoesNotContain("\"pose\"", IndoorArBridge.LastStatusJson);
 
             var observation = IndoorSignPoseTests.Observe(sign, cameraInMap, camera.transform.rotation, SystemInfo.deviceModel);
@@ -1127,9 +1109,8 @@ public class IndoorArRunnerTests
             StringAssert.Contains("\"source\":\"sign\"", IndoorArBridge.LastStatusJson);
 
             session.OnTrackingLost();
-            first.Tick(300f);
-            session.Tick(300f);
-            Assert.AreEqual(attempts, inner.AttemptCount);
+            first.Tick(SignFirstLocalizer.HoldS);
+            Assert.AreEqual(attempts + 2, inner.AttemptCount, "tracking loss permits a new fallback");
             Call(runner, "OnSignRead", "VEC 127", match, started, observation);
             Assert.AreEqual(IndoorArState.Pinned, session.State);
             Call(runner, "OnHudExit");
@@ -1700,7 +1681,7 @@ public class IndoorArRunnerTests
         StringAssert.Contains(" · to Floor " + toFloor, hudArea.Find("Pin label")
             .GetComponentInChildren<UnityEngine.UI.Text>().text);
         AssertGuiding(runner);
-        CollectionAssert.Contains(Labels(runner), "You're on Floor " + fromFloor);
+        CollectionAssert.Contains(Labels(runner), "Floor " + fromFloor);
 
         // Far off the scan the camera cannot snap to a walkable cell, so there is no route and no guidance.
         camera.transform.position = startCell + new Vector3(200f, 1.5f, 0f);
@@ -1766,7 +1747,9 @@ public class IndoorArRunnerTests
         Assert.AreEqual(door, pin.position);
         Assert.IsTrue(pin.gameObject.activeSelf);
         AssertGuiding(runner);
-        CollectionAssert.Contains(Labels(runner), "You're on Floor " + toFloor);
+        CollectionAssert.Contains(Labels(runner), "Floor " + toFloor);
+        Assert.AreEqual(Time.unscaledDeltaTime < IndoorFloorBanner.ShowS, Labels(runner).Contains("You're on Floor " + toFloor),
+            "the banner follows the floor change");
         if (stepFree)
         {
             Call(runner, "OnHudHere");
@@ -1818,7 +1801,7 @@ public class IndoorArRunnerTests
         Assert.AreEqual("VEC301", session.FloorSign?.Id);
         Assert.IsFalse(session.PoseConflictsWithSign(floorThreeEyeHeight, floors));
         Assert.IsTrue(session.PoseConflictsWithSign(floors.Single(f => f.Floor == 1).Y + 1.5f, floors));
-        CollectionAssert.Contains(Labels(runner), "You're on Floor 3");
+        CollectionAssert.Contains(Labels(runner), "Floor 3");
         CollectionAssert.Contains(Labels(runner), "VEC 119 is on Floor 1");
 
         const string firstRead = "VEC\n119";

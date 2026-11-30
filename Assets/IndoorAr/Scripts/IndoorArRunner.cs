@@ -44,6 +44,7 @@ namespace IndoorAr
         float _pinnedFor;
         float _failureLeft = -1f;
         bool _failureRelease;
+        IndoorFloorBanner _floorBanner = new IndoorFloorBanner();
         bool _delivered;
         Vector3 _scanPos;
         Quaternion _scanRot;
@@ -191,6 +192,7 @@ namespace IndoorAr
             _pinnedFor = 0f;
             _failureLeft = -1f;
             _failureRelease = false;
+            _floorBanner = new IndoorFloorBanner();
             _scanPoseReady = false;
             _slowHoldLeft = 0f;
             _signs = new IndoorSignTracker();
@@ -225,9 +227,10 @@ namespace IndoorAr
             }
             if (!Application.isEditor && ArSessionLifecycle.LoaderActive) ArXrInputProbe.Probe();
             var signWaitS = signLocalization && (_mlKitOcr != null || _iosOcr != null) ? IndoorFloorFusion.FirstFixWaitS : 0f;
-            _session = new IndoorArSession(request, _localizer.MapCode, _signFirst != null && signLocalization, signWaitS);
+            _session = new IndoorArSession(request, _localizer.MapCode, signWaitS);
             if (_session.State == IndoorArState.Done) return; // MAP_MISMATCH, delivered in Update
             _session.PressureSamplingStopped += StopPressureSampling;
+            _session.Retrying += OnLocalizationRetry;
             if (_session.PressureSamplingAllowed) StartPressureSampling();
             _stairs = new IndoorStairsLeg(Resources.Load<TextAsset>("IndoorStairs")?.text);
             _stairsRoute = default;
@@ -327,11 +330,11 @@ namespace IndoorAr
             // shortcut: hold the failure card 4s on device so it can be read before the activity closes.
             if ((LiveDoorHud.AuthFailed(_session) || LiveDoorHud.StepFreeUnavailable(_session)) && _failureLeft < 0f)
                 _failureLeft = Application.isEditor ? 0f : 4f;
-            var holdingFailure = (LiveDoorHud.LocalizationFailed(_session) && !_failureRelease) || (_failureLeft > 0f && !_failureRelease);
+            var holdingFailure = _failureLeft > 0f && !_failureRelease;
             if (holdingFailure) _failureLeft -= Time.unscaledDeltaTime;
             UpdateHud();
             PostStatus();
-            var keepFailure = (LiveDoorHud.LocalizationFailed(_session) && !_failureRelease) || (_failureLeft > 0f && !_failureRelease);
+            var keepFailure = _failureLeft > 0f && !_failureRelease;
             if (_session.State == IndoorArState.Done && !keepFailure) Deliver(_session.ResultJson);
         }
 
@@ -345,7 +348,6 @@ namespace IndoorAr
             _hud.ExitRequested += OnHudExit;
             _hud.HereRequested += OnHudHere;
             _hud.DoneRequested += OnHudDone;
-            _hud.RetryRequested += OnHudRetry;
             if (EventSystem.current == null)
             {
                 var events = new GameObject("HUD EventSystem", typeof(EventSystem), typeof(InputSystemUIInputModule));
@@ -362,7 +364,6 @@ namespace IndoorAr
 
         void RequestLocalization()
         {
-            if (_session.FallbackExpired && _signFirst == null) return;
             // On device MultiSet never answered a frame sent before ARKit tracked, and that query holds the process lock.
             // The session timeouts keep running while this waits, so a session that never tracks still fails on schedule.
             _localizeWhenTracking = ARSession.state != ARSessionState.SessionTracking;
@@ -518,7 +519,7 @@ namespace IndoorAr
 
         bool IsCandidateMultiSetPoseAllowed(Transform candidateMapSpace)
         {
-            if (_session == null || _session.State != IndoorArState.Localizing || _session.FallbackExpired || arCamera == null) return false;
+            if (_session == null || _session.State != IndoorArState.Localizing || arCamera == null) return false;
             return !RejectMultiSetFloorConflict(candidateMapSpace.InverseTransformPoint(arCamera.transform.position));
         }
 
@@ -570,7 +571,7 @@ namespace IndoorAr
             var localized = _session.State == IndoorArState.Pinned
                 || _session.State == IndoorArState.Arrived && !_session.ArrivedBySign;
             var tracking = ARSession.state == ARSessionState.SessionTracking;
-            var fallback = _session.State is not (IndoorArState.Done or IndoorArState.Arrived) && !_session.FallbackExpired
+            var fallback = _session.State is not (IndoorArState.Done or IndoorArState.Arrived)
                 && (_signFirst != null
                 ? _signFirst.FallbackAvailable : localizerBehaviour is MultiSetLocalizer multiSet && multiSet.FallbackAvailable);
             var room = _session.SignRoom;
@@ -593,27 +594,20 @@ namespace IndoorAr
             _session.ImHere(CameraInMap());
         }
         void OnHudDone() => _session?.ConfirmArrival();
-        void OnHudRetry()
+        // A failed attempt pair starts over in AR: release whatever the localizers still hold from it.
+        void OnLocalizationRetry()
         {
-            if (_session == null || !LiveDoorHud.LocalizationFailed(_session)) return;
-            if (_session.LaunchedWithFloorEvidence)
-            {
-                // Unity cannot ask for a fresh floor confirmation and the failure card must not read pressure, so the host
-                // gets the localizationFailed result, re-prompts for the floor and relaunches with new evidence.
-                _failureRelease = true;
-                DropQueuedMultiSetFallback();
-                return;
-            }
-            _signFirst?.Reset();
+            _sessionAttempts.Clear();
             if (localizerBehaviour is MultiSetLocalizer multiSet) multiSet.AbandonPending();
-            _session.Retry();
+            _signFirst?.Restart();
+            StopPressureSampling();
+            StartPressureSampling();
         }
 
         void UpdateHud()
         {
             if (_hud == null || _delivered) return;
             if (_session.State == IndoorArState.Done
-                && !LiveDoorHud.LocalizationFailed(_session)
                 && !LiveDoorHud.AuthFailed(_session)
                 && !LiveDoorHud.StepFreeUnavailable(_session))
             {
@@ -628,6 +622,7 @@ namespace IndoorAr
             var grid = Grid(_routeFloor);
             var view = LiveDoorHud.Compose(_session, cameraInMap, CameraForwardInMap(), _pinnedFor, route,
                 _floorChange, _floorUnknown, _routeWrongFloor, grid, currentFloor, _frozenCamera.Frozen, _stairWaypoint);
+            view.FloorBanner = _floorBanner.Update(view.CurrentFloor, Time.unscaledDeltaTime);
             NoteRoute(view);
             UpdatePath(view, route, grid);
             UpdatePin(view, currentFloor);
@@ -636,7 +631,7 @@ namespace IndoorAr
             if (view.State == IndoorHudState.Scanning)
             {
                 view.ScanTooFast = SampleScanMotion();
-                if (view.ScanTooFast)
+                if (view.ScanTooFast && !_session.AwaitingSign)
                     view.TitleOverride = view.DetailOverride = null;
             }
             else
@@ -999,7 +994,6 @@ namespace IndoorAr
                 _hud.ExitRequested -= OnHudExit;
                 _hud.HereRequested -= OnHudHere;
                 _hud.DoneRequested -= OnHudDone;
-                _hud.RetryRequested -= OnHudRetry;
             }
             if (localizerBehaviour is MultiSetLocalizer multiSet)
                 multiSet.CandidateLocalized -= OnMultiSetCandidateLocalized;
@@ -1007,6 +1001,7 @@ namespace IndoorAr
             _session.LocalizeRequested -= RequestLocalization;
             _session.FallbackStopped -= StopMultiSetFallback;
             _session.PressureSamplingStopped -= StopPressureSampling;
+            _session.Retrying -= OnLocalizationRetry;
             _localizer.Authenticated -= _session.OnAuthenticated;
             _localizer.AuthFailed -= _session.OnAuthFailed;
             _localizer.AttemptStarted -= OnAttemptStarted;
