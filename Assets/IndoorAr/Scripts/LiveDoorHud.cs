@@ -15,10 +15,9 @@ namespace IndoorAr
         public const string CameraFrozenTitle = "Camera stopped updating";
         public const string CameraFrozenDetail = "Close AR and open it again to restart.";
 
-        public static bool LocalizationFailed(IndoorArSession session) =>
-            session.State == IndoorArState.Done
-            && session.ResultJson != null
-            && session.ResultJson.Contains("\"status\":\"localizationFailed\"");
+        public const string LookAtSignsTitle = "Look around at room signs";
+
+        public static bool LocalizationFailed(IndoorArSession session) => session.LocalizationFailed;
 
         public static bool AuthFailed(IndoorArSession session) =>
             session.State == IndoorArState.Done
@@ -42,7 +41,9 @@ namespace IndoorAr
             if (cameraFrozen) route = null;
             var target = Vector3.zero;
             var origin = Vector3.zero;
-            var wrongFloor = wrongFloorEvidence || session.FloorSign != null && session.IsWrongFloor(session.FloorSign.Floor);
+            var floorEstimate = session.EvidenceFloor;
+            if (floorEstimate <= 0) floorEstimate = currentFloor;
+            var wrongFloor = wrongFloorEvidence || session.IsWrongFloor(floorEstimate);
             var waypointIndex = -1;
             var cause = IndoorRouteBlockedCause.NoRoute;
             // On the wrong floor only a route to stairs or an elevator helps; one to the door would cross floors.
@@ -68,7 +69,8 @@ namespace IndoorAr
                 State = cameraFrozen ? IndoorHudState.Localized : stepFreeUnavailable ? IndoorHudState.NotFound
                     : floorUnknown && session.State == IndoorArState.Pinned ? IndoorHudState.Localized : StateFor(session, pinnedForS),
                 Destination = Destination(request),
-                CurrentFloor = session.FloorSign?.Floor ?? currentFloor,
+                CurrentFloor = floorEstimate,
+                FloorTrend = session.FloorTrend,
                 Floor = int.TryParse(request.floor, out var floor) ? floor : 0,
                 ArrowYaw = route == null ? 0f : GuidanceCue.ArrowYawDegrees(cameraForwardInMap, cameraInMap, target),
                 LocalizeOnly = request.LocalizeOnly,
@@ -89,7 +91,8 @@ namespace IndoorAr
                     : session.ArrivedBySign ? "Found the " + RoomLabel(session.SignRoom.Id) + " sign · Floor " + session.SignRoom.Floor
                     : authFailed ? "The session could not use the AR token." : null,
             };
-            if (view.State == IndoorHudState.Scanning && session.FloorSign != null && view.WrongFloor)
+            if (view.State == IndoorHudState.Scanning && session.AwaitingSign) view.TitleOverride = LookAtSignsTitle;
+            if (view.State == IndoorHudState.Scanning && view.WrongFloor)
                 view.DetailOverride = view.Destination + " is on Floor " + view.Floor;
             return view;
         }
@@ -129,6 +132,26 @@ namespace IndoorAr
                 return session.Request.LocalizeOnly || pinnedForS < LocationFoundHoldS ? IndoorHudState.Localized : IndoorHudState.Straight;
             if (LocalizationFailed(session) || AuthFailed(session)) return IndoorHudState.NotFound;
             return IndoorHudState.Scanning;
+        }
+    }
+
+    /// <summary>The "You're on Floor N" banner: shown for ShowS after the known floor changes, not for the first one.</summary>
+    internal sealed class IndoorFloorBanner
+    {
+        public const float ShowS = 2f;
+        int _floor;
+        float _left;
+
+        /// <param name="floor">The floor the HUD shows; 0 (unknown or between floors) keeps the last one.</param>
+        public bool Update(int floor, float dt)
+        {
+            _left = Mathf.Max(0f, _left - dt);
+            if (floor > 0 && floor != _floor)
+            {
+                if (_floor > 0) _left = ShowS;
+                _floor = floor;
+            }
+            return _left > 0f;
         }
     }
 

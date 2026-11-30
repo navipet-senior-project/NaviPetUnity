@@ -30,7 +30,6 @@ namespace IndoorAr
         float _arrivalDistance;
         // Supported floor of the accepted pose while tracking stays continuous; 0 until sampled.
         int _trackedFloor;
-        readonly bool _allowSignRecovery;
         readonly float _firstFixWaitS;
         // Time left before the first request goes out unhinted; 0 when not waiting for a sign.
         float _signWaitS;
@@ -47,11 +46,10 @@ namespace IndoorAr
         const int MaxStartConflicts = 2;
 
         /// <param name="firstFixWaitS">How long the first request waits for a sign; 0 without OCR.</param>
-        public IndoorArSession(IndoorArRequest request, string buildMapCode, bool allowSignRecovery = false,
+        public IndoorArSession(IndoorArRequest request, string buildMapCode,
             float firstFixWaitS = 0f)
         {
             Request = request;
-            _allowSignRecovery = allowSignRecovery;
             _firstFixWaitS = firstFixWaitS;
             if (!IndoorArContract.CheckMap(request, buildMapCode))
             {
@@ -66,7 +64,6 @@ namespace IndoorAr
                 && pressure.sampleAgeS is >= 0f and <= IndoorFloorBarometer.MaxSampleGapS)
             {
                 Barometer = new IndoorFloorBarometer();
-                LaunchedWithFloorEvidence = true;
                 if (pressure.settled && !pressure.moved) StartFloor = floor;
                 else if (pressure.settled && pressure.moved && pressure.deltaValid)
                 {
@@ -79,17 +76,18 @@ namespace IndoorAr
         /// <summary>Raised when the localizer must start a localization attempt.</summary>
         public event Action LocalizeRequested;
         public event Action FallbackStopped;
+        /// <summary>Raised when a failed attempt pair is followed by a fresh one, before it is requested.</summary>
+        internal event Action Retrying;
         internal event Action PressureSamplingStopped;
 
         public IndoorArRequest Request { get; }
         internal bool PressureSamplingAllowed => !_pressureStopped;
-        /// <summary>Remembers that the launch authorized sampling so retry can return to the host after sampling stops.</summary>
-        internal bool LaunchedWithFloorEvidence { get; }
         internal Func<double> PressureClock { get; set; } = IndoorArPressure.Now;
         public IndoorArState State { get; private set; } = IndoorArState.Init;
         public int Queries { get; private set; }
         public bool WasPinned { get; private set; }
-        public bool FallbackExpired { get; private set; }
+        /// <summary>The last attempt pair found no pose. The HUD shows the failure card while the next pair runs.</summary>
+        public bool LocalizationFailed { get; private set; }
         public string ResultJson { get; private set; }
         /// <summary>Last room sign confirmed by OCR. Room identity only; never a camera pose.</summary>
         public IndoorRoomLandmark SignRoom { get; private set; }
@@ -104,6 +102,9 @@ namespace IndoorAr
         internal IndoorFloorFusion Fusion { get; } = new IndoorFloorFusion();
         /// <summary>True while the first request waits for a sign (the HUD asks the user to look at room signs).</summary>
         internal bool AwaitingSign => _signWaitS > 0f;
+        internal int EvidenceFloor => Fusion.Floor(PressureClock());
+        /// <summary>Up or Down while pressure is moving between floors.</summary>
+        internal IndoorFloorTrend FloorTrend => Fusion.Trend(PressureClock());
         /// <summary>Relative pressure for releasing a stale host start-floor veto; only with legacy host evidence.</summary>
         IndoorFloorBarometer Barometer { get; set; }
 
@@ -172,6 +173,7 @@ namespace IndoorAr
         {
             if (State != IndoorArState.Localizing) return;
             State = IndoorArState.Pinned;
+            LocalizationFailed = false;
             _confidence = confidence;
             WasPinned = true;
         }
@@ -316,7 +318,7 @@ namespace IndoorAr
         /// </summary>
         public void OnSignInView()
         {
-            if (State != IndoorArState.Localizing || FallbackExpired || !_noPose || _retried) return;
+            if (State != IndoorArState.Localizing || !_noPose || _retried) return;
             _retried = true;
             _noPose = false;
             _localizingS = 0f;
@@ -351,7 +353,7 @@ namespace IndoorAr
                 }
                 return;
             }
-            if (State != IndoorArState.Localizing || FallbackExpired) return;
+            if (State != IndoorArState.Localizing) return;
             if (AwaitingSign)
             {
                 _signWaitS -= dt;
@@ -364,13 +366,15 @@ namespace IndoorAr
             if (_localizingS < (_retried ? LocalizeTimeoutS : _retryAtS)) return;
             if (_retried)
             {
-                FallbackExpired = true;
-                if (_allowSignRecovery)
-                {
-                    FallbackStopped?.Invoke();
-                    return;
-                }
-                Finish(IndoorArContract.LocalizationFailed(Queries, ElapsedMs));
+                // Stay in AR: show the failure card and start the next attempt pair. Only Exit returns to the host.
+                LocalizationFailed = true;
+                _startSuperseded = true;
+                _retryAtS = LocalizeTimeoutS;
+                Retrying?.Invoke();
+                _retried = false;
+                _noPose = false;
+                _localizingS = 0f;
+                LocalizeRequested?.Invoke();
                 return;
             }
             _retried = true;
@@ -395,18 +399,9 @@ namespace IndoorAr
                 Finish(IndoorArContract.Arrived(_arrivalDistance, Queries, ElapsedMs, _confidence));
         }
 
-        public void Retry()
-        {
-            if (State != IndoorArState.Done || ResultJson == null || !ResultJson.Contains("\"status\":\"localizationFailed\"")) return;
-            ResultJson = null;
-            FallbackExpired = false;
-            StartLocalizing();
-        }
-
         public void Cancel()
         {
-            if (State != IndoorArState.Done || LiveDoorHud.LocalizationFailed(this))
-                Finish(IndoorArContract.Cancelled(Queries, ElapsedMs));
+            if (State != IndoorArState.Done) Finish(IndoorArContract.Cancelled(Queries, ElapsedMs));
         }
 
         public float HorizontalDistance(Vector3 cameraInMap)

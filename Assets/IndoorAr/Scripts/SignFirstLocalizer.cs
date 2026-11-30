@@ -104,6 +104,14 @@ namespace IndoorAr
             _holdLeft = 0f;
         }
 
+        internal void Restart()
+        {
+            Reset();
+            if (!_innerAuthFailed) return;
+            _innerAuthFailed = false;
+            _inner.Authenticate();
+        }
+
         public void DropQueuedFallback()
         {
             _innerWanted = false;

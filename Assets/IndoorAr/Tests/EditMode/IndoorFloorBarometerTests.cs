@@ -337,7 +337,7 @@ public class IndoorFloorBarometerTests
     }
 
     [Test]
-    public void FailureScreenDropsTheStartFloorAndPressureAnchor()
+    public void FailureScreenDropsTheLegacyFloorAndKeepsUsingPressure()
     {
         var s = Pinned();
         s.OnTrackingLost();
@@ -350,7 +350,6 @@ public class IndoorFloorBarometerTests
 
         Feed(s, -Step, 25f);
         Assert.IsFalse(s.PoseConflictsWithSign(Floor2CameraY, Floors));
-        s.Retry();
         Assert.AreEqual(IndoorArState.Localizing, s.State);
         Assert.AreEqual(0, s.TrustedStartFloor);
         Assert.IsFalse(s.PoseConflictsWithSign(Floor2CameraY, Floors));
@@ -360,8 +359,8 @@ public class IndoorFloorBarometerTests
         Feed(s, -Step, 40f);
         Feed(s, 0f, 40f);
 
-        Assert.AreSame(sign, s.FloorSign);
-        Assert.IsFalse(s.PoseConflictsWithSign(Floor2CameraY, Floors));
+        Assert.IsNull(s.FloorSign, "pressure still expires a sign after the retry");
+        Assert.IsTrue(s.PoseConflictsWithSign(Floor2CameraY, Floors));
     }
 
     [TestCase(true, false)]
@@ -386,12 +385,10 @@ public class IndoorFloorBarometerTests
         Advance(s, IndoorArSession.LocalizeTimeoutS);
         Advance(s, IndoorArSession.LocalizeTimeoutS);
         Assert.IsTrue(LiveDoorHud.LocalizationFailed(s));
+        Assert.AreSame(confirmedFloor ? null : Sign120, s.FloorSign, "the retry preserves the existing sign verdict");
         Feed(s, -Step, 25f);
-        Assert.AreSame(confirmedFloor ? null : Sign120, s.FloorSign);
-
-        s.Retry();
-        Assert.AreSame(confirmedFloor ? null : Sign120, s.FloorSign, "a sign expired by a settled move stays expired");
-        Assert.AreEqual(!confirmedFloor, s.PoseConflictsWithSign(Floor2CameraY, Floors));
+        Assert.IsNull(s.FloorSign, "a settled move still expires a sign while the failure card is visible");
+        Assert.IsFalse(s.PoseConflictsWithSign(Floor2CameraY, Floors));
     }
 
     [TestCase(true)]

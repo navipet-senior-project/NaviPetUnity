@@ -502,7 +502,7 @@ public class MultiSetLocalizerTests
     [TestCase(false, true)]
     [TestCase(true, false)]
     [TestCase(true, true)]
-    public void ManualRetryResetsTimeoutWithoutReleasingOutstandingRequest(bool signsFirst, bool completedBeforeRetry)
+    public void AutomaticRetryResetsTimeoutWithoutReleasingOutstandingRequest(bool signsFirst, bool completedBeforeRetry)
     {
         var first = signsFirst ? new SignFirstLocalizer(_adapter) : null;
         var localizer = (IIndoorArLocalizer)first ?? _adapter;
@@ -532,8 +532,6 @@ public class MultiSetLocalizerTests
         LogAssert.Expect(LogType.Log, "[IndoorAr] multiset fallback unavailable: prior request unresolved");
         _adapter.Tick(MultiSetLocalizer.RequestTimeoutS);
         session.Tick(IndoorArSession.LocalizeTimeoutS);
-        session.Tick(IndoorArSession.LocalizeTimeoutS);
-        Assert.IsTrue(LiveDoorHud.LocalizationFailed(session));
         if (completedBeforeRetry)
         {
             LogAssert.Expect(LogType.Log, "[IndoorAr] stale localization response ignored");
@@ -541,13 +539,15 @@ public class MultiSetLocalizerTests
         }
         Assert.IsFalse(_adapter.FallbackAvailable);
         session.LocalizeRequested += localizer.Localize;
+        session.Retrying += () => typeof(IndoorArRunner).GetMethod("OnLocalizationRetry", flags).Invoke(runner, null);
         var callback = FailureCallback(_adapter);
         _manager.LocalizationFailure.RemoveListener(callback);
         try
         {
             if (!signsFirst && completedBeforeRetry)
                 LogAssert.Expect(LogType.Error, "SimulationDataManager not found in scene!");
-            typeof(IndoorArRunner).GetMethod("OnHudRetry", flags).Invoke(runner, null);
+            session.Tick(IndoorArSession.LocalizeTimeoutS);
+            Assert.IsTrue(LiveDoorHud.LocalizationFailed(session));
             Assert.IsTrue(_adapter.FallbackAvailable);
             Assert.AreEqual(IndoorArState.Localizing, session.State);
             Assert.IsNull(session.ResultJson);
@@ -732,18 +732,16 @@ public class MultiSetLocalizerTests
         Assert.IsNull(session.ResultJson);
     }
 
-    [TestCase(false, false)]
-    [TestCase(false, true)]
-    [TestCase(true, false)]
-    [TestCase(true, true)]
-    public void SessionDeadlineDropsQueuedIntentButKeepsSdkOwnershipUntilCallback(bool recoverSigns, bool success)
+    [TestCase(false)]
+    [TestCase(true)]
+    public void SessionDeadlineDropsQueuedIntentButKeepsSdkOwnershipUntilCallback(bool success)
     {
         var session = new IndoorArSession(new IndoorArRequest
         {
             frame = IndoorArContract.Frame, mapCode = _adapter.MapCode,
             position = new IndoorArVector3()
-        }, _adapter.MapCode, recoverSigns);
-        session.FallbackStopped += _adapter.DropQueuedFallback;
+        }, _adapter.MapCode);
+        session.Retrying += _adapter.AbandonPending;
         _adapter.CandidatePoseValidator = _ => true;
         _adapter.Localized += session.OnLocalized;
         var attempts = 0;
@@ -755,7 +753,7 @@ public class MultiSetLocalizerTests
         Assert.AreEqual(1, attempts);
         session.Tick(IndoorArSession.LocalizeTimeoutS);
         session.Tick(IndoorArSession.LocalizeTimeoutS);
-        Assert.AreEqual(recoverSigns ? IndoorArState.Localizing : IndoorArState.Done, session.State);
+        Assert.AreEqual(IndoorArState.Localizing, session.State);
         Assert.IsTrue(_adapter.HasLiveRequest);
         _adapter.Tick(0f);
         Assert.AreEqual(1, attempts);
@@ -766,7 +764,7 @@ public class MultiSetLocalizerTests
         else _manager.LocalizationFailure.Invoke();
         Assert.IsFalse(_adapter.HasLiveRequest);
         Assert.AreEqual(Vector3.zero, _adapter.MapSpace.position);
-        Assert.AreEqual(recoverSigns ? IndoorArState.Localizing : IndoorArState.Done, session.State);
+        Assert.AreEqual(IndoorArState.Localizing, session.State);
         _adapter.Tick(0f);
         Assert.AreEqual(1, attempts, "the cancelled queue must not dispatch after the real callback");
         _adapter.AbandonPending();
@@ -929,7 +927,6 @@ public class MultiSetLocalizerTests
             hasDelta && hasStamp ? 1 : 0, sentAt: hasStamp ? 100 : null,
             afterFirst: session =>
             {
-                Assert.IsTrue(session.LaunchedWithFloorEvidence);
                 if (noPoseResponse) ReportSuccess(poseFound: false);
                 else _manager.LocalizationFailure.Invoke();
                 Assert.AreEqual(1, session.TrustedStartFloor);
