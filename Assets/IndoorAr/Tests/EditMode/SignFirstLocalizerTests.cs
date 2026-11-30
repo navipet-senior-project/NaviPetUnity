@@ -285,7 +285,7 @@ public class SignFirstLocalizerTests
     }
 
     [Test]
-    public void TerminalTimeoutCannotDispatchLateAuthWhileFailureCardRemains()
+    public void FailureCardRetriesInsideArOnceLateAuthArrives()
     {
         var host = new GameObject("Delayed authentication");
         try
@@ -301,6 +301,7 @@ public class SignFirstLocalizerTests
             first.Authenticated += session.OnAuthenticated;
             session.LocalizeRequested += first.Localize;
             session.FallbackStopped += first.StopFallback;
+            session.Retrying += first.Reset; // as the runner does
             session.OnArSupport(true);
             first.Authenticate();
             first.Tick(SignFirstLocalizer.HoldS);
@@ -309,14 +310,12 @@ public class SignFirstLocalizerTests
             Assert.IsTrue(LiveDoorHud.LocalizationFailed(session));
             Assert.AreEqual(IndoorHudState.NotFound,
                 LiveDoorHud.Compose(session, Vector3.zero, Vector3.forward, 0f).State);
-            inner.CompleteAuth();
-            first.Tick(300f);
             Assert.AreEqual(0, inner.AttemptCount);
-            Assert.IsFalse(first.FallbackAvailable);
-            first.Reset();
-            session.Retry();
+            Assert.IsTrue(first.FallbackAvailable, "the failure card does not stop the fallback");
+            inner.CompleteAuth();
             first.Tick(SignFirstLocalizer.HoldS);
             Assert.AreEqual(1, inner.AttemptCount);
+            Assert.AreEqual(IndoorArState.Localizing, session.State);
         }
         finally { Object.DestroyImmediate(host); }
     }

@@ -502,7 +502,7 @@ public class MultiSetLocalizerTests
     [TestCase(false, true)]
     [TestCase(true, false)]
     [TestCase(true, true)]
-    public void ManualRetryResetsTimeoutWithoutReleasingOutstandingRequest(bool signsFirst, bool completedBeforeRetry)
+    public void AutomaticRetryResetsTimeoutWithoutReleasingOutstandingRequest(bool signsFirst, bool completedBeforeRetry)
     {
         var first = signsFirst ? new SignFirstLocalizer(_adapter) : null;
         var localizer = (IIndoorArLocalizer)first ?? _adapter;
@@ -532,8 +532,6 @@ public class MultiSetLocalizerTests
         LogAssert.Expect(LogType.Log, "[IndoorAr] multiset fallback unavailable: prior request unresolved");
         _adapter.Tick(MultiSetLocalizer.RequestTimeoutS);
         session.Tick(IndoorArSession.LocalizeTimeoutS);
-        session.Tick(IndoorArSession.LocalizeTimeoutS);
-        Assert.IsTrue(LiveDoorHud.LocalizationFailed(session));
         if (completedBeforeRetry)
         {
             LogAssert.Expect(LogType.Log, "[IndoorAr] stale localization response ignored");
@@ -541,13 +539,15 @@ public class MultiSetLocalizerTests
         }
         Assert.IsFalse(_adapter.FallbackAvailable);
         session.LocalizeRequested += localizer.Localize;
+        session.Retrying += () => typeof(IndoorArRunner).GetMethod("OnLocalizationRetry", flags).Invoke(runner, null);
         var callback = FailureCallback(_adapter);
         _manager.LocalizationFailure.RemoveListener(callback);
         try
         {
             if (!signsFirst && completedBeforeRetry)
                 LogAssert.Expect(LogType.Error, "SimulationDataManager not found in scene!");
-            typeof(IndoorArRunner).GetMethod("OnHudRetry", flags).Invoke(runner, null);
+            session.Tick(IndoorArSession.LocalizeTimeoutS);
+            Assert.IsTrue(LiveDoorHud.LocalizationFailed(session));
             Assert.IsTrue(_adapter.FallbackAvailable);
             Assert.AreEqual(IndoorArState.Localizing, session.State);
             Assert.IsNull(session.ResultJson);
@@ -929,7 +929,6 @@ public class MultiSetLocalizerTests
             hasDelta && hasStamp ? 1 : 0, sentAt: hasStamp ? 100 : null,
             afterFirst: session =>
             {
-                Assert.IsTrue(session.LaunchedWithFloorEvidence);
                 if (noPoseResponse) ReportSuccess(poseFound: false);
                 else _manager.LocalizationFailure.Invoke();
                 Assert.AreEqual(1, session.TrustedStartFloor);

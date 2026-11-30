@@ -96,11 +96,15 @@ public class IndoorArSessionTests
     }
 
     [Test]
-    public void TimeoutRetriesOnceThenFails()
+    public void TimeoutRetriesOnceThenFailsInsideArAndStartsOver()
     {
         var session = new IndoorArSession(Vec119(), MapCode);
         var requests = 0;
+        var retrying = 0;
+        var stopped = 0;
         session.LocalizeRequested += () => requests++;
+        session.Retrying += () => retrying++;
+        session.FallbackStopped += () => stopped++;
         session.OnArSupport(true);
         session.OnAuthenticated();
         session.OnAttemptStarted();
@@ -108,11 +112,40 @@ public class IndoorArSessionTests
         session.Tick(IndoorArSession.LocalizeTimeoutS);
         Assert.AreEqual(IndoorArState.Localizing, session.State);
         Assert.AreEqual(2, requests);
+        Assert.IsFalse(session.LocalizationFailed);
 
         session.Tick(IndoorArSession.LocalizeTimeoutS);
-        Assert.AreEqual(
-            "{\"status\":\"localizationFailed\",\"localizationQueries\":1,\"durationMs\":60000}",
-            session.ResultJson);
+        Assert.IsTrue(session.LocalizationFailed);
+        Assert.AreEqual(IndoorArState.Localizing, session.State, "the failure stays in AR");
+        Assert.IsNull(session.ResultJson, "nothing goes to the host");
+        Assert.AreEqual(3, requests, "the next attempt pair starts by itself");
+        Assert.AreEqual((1, 0), (retrying, stopped));
+        Assert.AreEqual(IndoorHudState.NotFound, LiveDoorHud.Compose(session, Vector3.zero, Vector3.forward, 0f).State);
+
+        session.Tick(IndoorArSession.LocalizeTimeoutS);
+        Assert.AreEqual(4, requests, "the new pair keeps its one retry");
+        session.Tick(IndoorArSession.LocalizeTimeoutS);
+        Assert.AreEqual((5, 2), (requests, retrying));
+        Assert.IsNull(session.ResultJson);
+
+        session.OnLocalized();
+        Assert.IsFalse(session.LocalizationFailed);
+        Assert.AreEqual(IndoorArState.Pinned, session.State);
+    }
+
+    [Test]
+    public void ExitFromTheFailureCardIsTheOnlyResultAndItIsCancelled()
+    {
+        var session = Localizing(out _);
+        session.Tick(IndoorArSession.LocalizeTimeoutS);
+        session.Tick(IndoorArSession.LocalizeTimeoutS);
+        Assert.IsTrue(session.LocalizationFailed);
+        session.Tick(600f);
+        Assert.IsNull(session.ResultJson);
+
+        session.Cancel();
+        Assert.AreEqual(IndoorArState.Done, session.State);
+        StringAssert.StartsWith("{\"status\":\"cancelled\"", session.ResultJson);
     }
 
     [Test]
@@ -137,7 +170,7 @@ public class IndoorArSessionTests
         Assert.AreEqual(2, requests, "the attempt budget is unchanged");
         Assert.AreEqual(IndoorArState.Localizing, session.State);
         session.Tick(IndoorArSession.LocalizeTimeoutS);
-        StringAssert.StartsWith("{\"status\":\"localizationFailed\"", session.ResultJson);
+        Assert.IsTrue(session.LocalizationFailed);
     }
 
     [Test]
@@ -190,7 +223,6 @@ public class IndoorArSessionTests
         Assert.AreEqual(IndoorArState.Done, session.State);
     }
 
-    [TestCase("timeout")]
     [TestCase("auth")]
     [TestCase("cancel")]
     [TestCase("arrival")]
@@ -207,10 +239,6 @@ public class IndoorArSessionTests
             session.OnAuthenticated();
             switch (terminal)
             {
-                case "timeout":
-                    session.Tick(IndoorArSession.LocalizeTimeoutS);
-                    session.Tick(IndoorArSession.LocalizeTimeoutS);
-                    break;
                 case "cancel": session.Cancel(); break;
                 case "arrival":
                     session.OnLocalized();
@@ -276,7 +304,7 @@ public class IndoorArSessionTests
     }
 
     [Test]
-    public void FailedScanCanRetryAndLocalizeOnlyCannotArrive()
+    public void FailedScanRetriesAndLocalizeOnlyCannotArrive()
     {
         var request = new IndoorArRequest { schemaVersion = 1, mode = "localize", mapCode = MapCode, frame = IndoorArContract.Frame };
         var session = new IndoorArSession(request, MapCode);
@@ -286,8 +314,7 @@ public class IndoorArSessionTests
         session.OnAuthenticated();
         session.Tick(IndoorArSession.LocalizeTimeoutS);
         session.Tick(IndoorArSession.LocalizeTimeoutS);
-        Assert.AreEqual(IndoorArState.Done, session.State);
-        session.Retry();
+        Assert.IsTrue(session.LocalizationFailed);
         Assert.AreEqual(3, attempts);
         session.OnLocalized();
         session.ImHere(Vector3.zero);
@@ -580,8 +607,10 @@ public class IndoorArSessionTests
         Assert.AreEqual(2, requests, "one retry per localizing pass");
 
         session.Tick(IndoorArSession.LocalizeTimeoutS);
-        Assert.AreEqual(IndoorArState.Done, session.State, "the attempt budget is unchanged");
-        StringAssert.StartsWith("{\"status\":\"localizationFailed\"", session.ResultJson);
+        Assert.IsTrue(session.LocalizationFailed, "the attempt budget is unchanged");
+        Assert.AreEqual(3, requests);
+        session.Cancel();
+        StringAssert.StartsWith("{\"status\":\"cancelled\"", session.ResultJson);
         StringAssert.EndsWith(",\"signRoom\":\"VEC120\"}", session.ResultJson);
     }
 

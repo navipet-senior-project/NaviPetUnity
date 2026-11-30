@@ -15,10 +15,9 @@ namespace IndoorAr
         public const string CameraFrozenTitle = "Camera stopped updating";
         public const string CameraFrozenDetail = "Close AR and open it again to restart.";
 
-        public static bool LocalizationFailed(IndoorArSession session) =>
-            session.State == IndoorArState.Done
-            && session.ResultJson != null
-            && session.ResultJson.Contains("\"status\":\"localizationFailed\"");
+        public const string LookAtSignsTitle = "Look around at room signs";
+
+        public static bool LocalizationFailed(IndoorArSession session) => session.LocalizationFailed;
 
         public static bool AuthFailed(IndoorArSession session) =>
             session.State == IndoorArState.Done
@@ -69,6 +68,7 @@ namespace IndoorAr
                     : floorUnknown && session.State == IndoorArState.Pinned ? IndoorHudState.Localized : StateFor(session, pinnedForS),
                 Destination = Destination(request),
                 CurrentFloor = session.FloorSign?.Floor ?? currentFloor,
+                FloorTrend = session.FloorTrend,
                 Floor = int.TryParse(request.floor, out var floor) ? floor : 0,
                 ArrowYaw = route == null ? 0f : GuidanceCue.ArrowYawDegrees(cameraForwardInMap, cameraInMap, target),
                 LocalizeOnly = request.LocalizeOnly,
@@ -89,6 +89,7 @@ namespace IndoorAr
                     : session.ArrivedBySign ? "Found the " + RoomLabel(session.SignRoom.Id) + " sign · Floor " + session.SignRoom.Floor
                     : authFailed ? "The session could not use the AR token." : null,
             };
+            if (view.State == IndoorHudState.Scanning && session.AwaitingSign) view.TitleOverride = LookAtSignsTitle;
             if (view.State == IndoorHudState.Scanning && session.FloorSign != null)
             {
                 view.TitleOverride = SignDetected(session.FloorSign);
@@ -137,6 +138,26 @@ namespace IndoorAr
                 return session.Request.LocalizeOnly || pinnedForS < LocationFoundHoldS ? IndoorHudState.Localized : IndoorHudState.Straight;
             if (LocalizationFailed(session) || AuthFailed(session)) return IndoorHudState.NotFound;
             return IndoorHudState.Scanning;
+        }
+    }
+
+    /// <summary>The "You're on Floor N" banner: shown for ShowS after the known floor changes, not for the first one.</summary>
+    public sealed class IndoorFloorBanner
+    {
+        public const float ShowS = 2f;
+        int _floor;
+        float _left;
+
+        /// <param name="floor">The floor the HUD shows; 0 (unknown or between floors) keeps the last one.</param>
+        public bool Update(int floor, float dt)
+        {
+            _left = Mathf.Max(0f, _left - dt);
+            if (floor > 0 && floor != _floor)
+            {
+                if (_floor > 0) _left = ShowS;
+                _floor = floor;
+            }
+            return _left > 0f;
         }
     }
 
