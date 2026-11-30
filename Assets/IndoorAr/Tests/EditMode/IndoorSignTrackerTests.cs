@@ -59,4 +59,38 @@ public class IndoorSignTrackerTests
         Assert.IsTrue(tracker.Observe(Read("VEC 215"), 1.5f));
         Assert.AreEqual("floor_2", tracker.Confirmed.FloorId);
     }
+    [Test]
+    public void TwoReadsOfOneFloorInTheWindowConfirmIt()
+    {
+        var tracker = new IndoorSignTracker();
+        Assert.IsFalse(tracker.ObserveFloor(5, 0f));
+        Assert.AreEqual(0, tracker.Floor);
+        Assert.IsFalse(tracker.ObserveFloor(5, IndoorSignTracker.ReadWindowS + 1f), "stale first read");
+        Assert.IsTrue(tracker.ObserveFloor(5, IndoorSignTracker.ReadWindowS + 2f));
+        Assert.AreEqual(5, tracker.Floor);
+    }
+
+    [Test]
+    public void ASweepAcrossSignsOnOneFloorKeepsConfirming()
+    {
+        var tracker = new IndoorSignTracker();
+        tracker.ObserveFloor(5, 0f); // VEC 512
+        Assert.IsTrue(tracker.ObserveFloor(5, .3f)); // VEC 524
+        Assert.IsTrue(tracker.ObserveFloor(5, .6f), "every later read on the floor still confirms");
+        Assert.IsFalse(tracker.ObserveFloor(0, .9f), "a frame without one floor");
+        Assert.IsTrue(tracker.ObserveFloor(5, 1.2f), "an ignored frame does not reset");
+        Assert.AreEqual(5, tracker.Floor);
+    }
+
+    [Test]
+    public void AnotherFloorNeedsItsOwnTwoReads()
+    {
+        var tracker = new IndoorSignTracker();
+        tracker.ObserveFloor(5, 0f);
+        tracker.ObserveFloor(5, .3f);
+        Assert.IsFalse(tracker.ObserveFloor(3, .6f));
+        Assert.AreEqual(5, tracker.Floor, "one read keeps the confirmed floor");
+        Assert.IsTrue(tracker.ObserveFloor(3, .9f));
+        Assert.AreEqual(3, tracker.Floor);
+    }
 }

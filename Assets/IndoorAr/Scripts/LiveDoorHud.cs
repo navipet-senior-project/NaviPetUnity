@@ -89,18 +89,10 @@ namespace IndoorAr
                     : session.ArrivedBySign ? "Found the " + RoomLabel(session.SignRoom.Id) + " sign · Floor " + session.SignRoom.Floor
                     : authFailed ? "The session could not use the AR token." : null,
             };
-            if (view.State == IndoorHudState.Scanning && session.FloorSign != null)
-            {
-                view.TitleOverride = SignDetected(session.FloorSign);
-                view.DetailOverride = view.WrongFloor ? view.Destination + " is on Floor " + view.Floor
-                    : "From the room sign. AR is still aligning";
-            }
+            if (view.State == IndoorHudState.Scanning && session.FloorSign != null && view.WrongFloor)
+                view.DetailOverride = view.Destination + " is on Floor " + view.Floor;
             return view;
         }
-
-        /// <summary>"Room VEC 127 detected · Floor 1": the sign that was read, not where the camera is.</summary>
-        public static string SignDetected(IndoorRoomLandmark sign) =>
-            "Room " + RoomLabel(sign.Id) + " detected · Floor " + sign.Floor;
 
         public static string Destination(IndoorArRequest request)
         {

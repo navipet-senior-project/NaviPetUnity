@@ -1023,7 +1023,7 @@ public class IndoorArRunnerTests
             Call(runner, "Update");
             var hud = _host.GetComponentInChildren<IndoorHud>();
             var labels = hud.GetComponentsInChildren<UnityEngine.UI.Text>(true).Select(t => t.text).ToArray();
-            Assert.IsTrue(labels.Any(t => t.Contains("Room VEC 127 detected")), string.Join(" | ", labels));
+            Assert.IsFalse(labels.Any(t => t.Contains("detected") || t.Contains("room sign")), string.Join(" | ", labels));
             CollectionAssert.Contains(labels, "You're on Floor 1");
             Assert.IsFalse(labels.Any(t => t.StartsWith("Walk ")));
             Assert.IsNull(hud.transform.Find("HUD Canvas/Safe area/Guide arrow"), "no arrow before a validated pose");
@@ -1790,6 +1790,7 @@ public class IndoorArRunnerTests
             System.IO.Path.Combine(Application.dataPath, "IndoorNavigation/Data/vec_floors12345.json"));
         var started = Field<float>(runner, "_sessionStarted");
         const string occupancy = "MAXIMUM OCCUPANCY FOR THIS\nROOM\n119\nPERSONS";
+        // Any 3-digit number gives the floor, but only a labelled room sign names the destination.
         foreach (var text in new[] { occupancy, occupancy, "119", "119" })
         {
             Call(runner, "OnSignRead", text, IndoorRoomIdentityMatcher.MatchSign(text, directory), started, null);
@@ -1798,10 +1799,17 @@ public class IndoorArRunnerTests
         }
         var floors = Field<(int Floor, float Y)[]>(runner, "_floorHeights");
         var floorThreeEyeHeight = floors.Single(f => f.Floor == 3).Y + 1.5f;
-        Assert.IsFalse(session.PoseConflictsWithSign(floorThreeEyeHeight, floors));
-        Assert.AreEqual(3, session.CurrentFloor(floorThreeEyeHeight, floors));
+        Assert.IsTrue(session.PoseConflictsWithSign(floorThreeEyeHeight, floors));
+        Assert.AreEqual(1, session.CurrentFloor(floorThreeEyeHeight, floors));
 
-        const string floorThreePlacard = "VEC 301\nMAXIMUM OCCUPANCY 119";
+        const string twoFloorPlacard = "VEC 301\nMAXIMUM OCCUPANCY 119";
+        var twoFloorMatch = IndoorRoomIdentityMatcher.MatchSign(twoFloorPlacard, directory);
+        Call(runner, "OnSignRead", twoFloorPlacard, twoFloorMatch, started, null);
+        Call(runner, "OnSignRead", twoFloorPlacard, twoFloorMatch, started, null);
+        Assert.IsNull(session.FloorSign, "a frame naming two floors is ignored");
+        Assert.AreEqual(1, session.CurrentFloor(floorThreeEyeHeight, floors));
+
+        const string floorThreePlacard = "VEC 301\nMAXIMUM OCCUPANCY 49";
         var floorThreeMatch = IndoorRoomIdentityMatcher.MatchSign(floorThreePlacard, directory);
         Call(runner, "OnSignRead", floorThreePlacard, floorThreeMatch, started, null);
         Call(runner, "OnSignRead", floorThreePlacard, floorThreeMatch, started, null);
@@ -1832,4 +1840,92 @@ public class IndoorArRunnerTests
 
     static string[] Labels(IndoorArRunner runner) =>
         runner.GetComponentsInChildren<UnityEngine.UI.Text>().Select(t => t.text).ToArray();
+
+    static readonly string VecDirectory = System.IO.File.ReadAllText(
+        System.IO.Path.Combine(Application.dataPath, "IndoorNavigation/Data/vec_floors12345.json"));
+
+    // A MultiSet session waiting on its first answer, and a way to feed it OCR frames.
+    (IndoorArSession Session, Action<string> Read) LocalizingWithSigns()
+    {
+        var runner = Runner();
+        _host.GetComponent<RunnerFakeLocalizer>().DeferAnswer = true;
+        ((IEnumerator)Call(runner, "Start")).MoveNext();
+        var session = Field<IndoorArSession>(runner, "_session");
+        session.OnArSupport(true);
+        session.OnAuthenticated();
+        Assert.AreEqual(IndoorArState.Localizing, session.State);
+        var started = Field<float>(runner, "_sessionStarted");
+        return (session, text => Call(runner, "OnSignRead", text,
+            IndoorRoomIdentityMatcher.MatchSign(text, VecDirectory), started, null));
+    }
+
+    static Vector3 DoorOf(string room) => IndoorRoomIdentityMatcher.MatchSign(room, VecDirectory).Landmark.DoorPositionInMap;
+
+    [Test]
+    public void ARoomMissingFromTheDirectoryStillGivesTheFloorHint()
+    {
+        var (session, read) = LocalizingWithSigns();
+        Assert.AreEqual(IndoorRoomMatchStatus.NoMatch, IndoorRoomIdentityMatcher.MatchSign("VEC 512", VecDirectory).Status);
+        read("512");
+        Assert.AreEqual(0, session.HintFloor(null, out _), "one read is not confirmed");
+        read("512");
+        Assert.AreEqual(5, session.HintFloor(null, out var position));
+        Assert.IsNull(position, "only a directory room gives a position");
+        Assert.IsNull(session.SignRoom);
+    }
+
+    [Test]
+    public void ADirectoryRoomIsPreferredAndAddsItsDoorAsThePositionHint()
+    {
+        var (session, read) = LocalizingWithSigns();
+        read("VEC 512");
+        read("VEC 524");
+        Assert.AreEqual(5, session.HintFloor(null, out var position), "a sweep across two signs on one floor confirms it");
+        Assert.IsNull(position);
+        read("VEC 523");
+        Assert.AreEqual(5, session.HintFloor(null, out position), "the sweep keeps confirming");
+        Assert.IsNull(position, "one read of a directory room is not that room yet");
+        read("VEC 523");
+        Assert.AreEqual(5, session.HintFloor(null, out position));
+        Assert.AreEqual(DoorOf("VEC523"), position);
+        Assert.AreEqual("VEC523", session.SignRoom.Id);
+    }
+
+    [Test]
+    public void AFrameWithNumbersOnTwoFloorsIsIgnored()
+    {
+        var (session, read) = LocalizingWithSigns();
+        read("VEC 312\nVEC 523");
+        read("VEC 312\nVEC 523");
+        Assert.AreEqual(0, session.HintFloor(null, out _));
+        read("VEC 331");
+        read("VEC 301\nMAXIMUM OCCUPANCY 119");
+        read("VEC 331");
+        Assert.AreEqual(3, session.HintFloor(null, out var position), "the ignored frame did not reset the count");
+        Assert.AreEqual(DoorOf("VEC331"), position);
+    }
+
+    [Test]
+    public void AConfirmedSignReanchorsTheBarometerAndChangesTheNextHint()
+    {
+        var (session, read) = LocalizingWithSigns();
+        double clock = 0;
+        session.PressureClock = () => clock;
+        for (var i = 1; i <= 21; i++) session.OnPressure(1000f, clock = i);
+        read("VEC 523");
+        read("VEC 523");
+        Assert.AreEqual(5, session.HintFloor(null, out var position));
+        Assert.AreEqual(DoorOf("VEC523"), position);
+
+        for (var i = 22; i <= 45; i++) session.OnPressure(999.4f, clock = i); // walked down two storeys, settled
+        Assert.AreEqual(IndoorBarometerStatus.Moved, session.Fusion.Barometer.Status(clock));
+        session.HintFloor(null, out position);
+        Assert.IsNull(position, "the moved pressure expired the sign");
+
+        read("312");
+        read("312");
+        Assert.AreEqual(IndoorBarometerStatus.Unchanged, session.Fusion.Barometer.Status(clock), "anchored at the new sign");
+        Assert.AreEqual(3, session.HintFloor(null, out position));
+        Assert.IsNull(position);
+    }
 }
