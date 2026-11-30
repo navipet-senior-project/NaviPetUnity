@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <UIKit/UIKit.h>
+#import <objc/runtime.h>
 #if __has_include(<MLKitTextRecognition/MLKitTextRecognition.h>)
 #import <MLKitTextRecognition/MLKitTextRecognition.h>
 #import <MLKitTextRecognitionCommon/MLKitTextRecognitionCommon.h>
@@ -35,6 +36,9 @@ static CGImageRef CreateImage(NSData *pixels, int width, int height) {
 }
 
 #ifdef INDOOR_AR_MLKIT
+// ML Kit 6 calls the method removed in GoogleUtilities 8; NSUserDefaults saves automatically.
+static void MlKitLegacySynchronize(id self, SEL selector) {}
+
 static bool MlKitModelPresent() {
     static bool present;
     static dispatch_once_t once;
@@ -77,6 +81,10 @@ static NSDictionary *RecognizeWithMlKit(NSData *pixels, int width, int height, i
     static MLKTextRecognizer *recognizer;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        Class defaults = NSClassFromString(@"GULUserDefaults");
+        if (defaults && !class_getInstanceMethod(defaults, @selector(synchronize))) {
+            class_addMethod(defaults, @selector(synchronize), (IMP)MlKitLegacySynchronize, "v@:");
+        }
         recognizer = [MLKTextRecognizer textRecognizerWithOptions:[[MLKTextRecognizerOptions alloc] init]];
     });
     NSError *error = nil;
