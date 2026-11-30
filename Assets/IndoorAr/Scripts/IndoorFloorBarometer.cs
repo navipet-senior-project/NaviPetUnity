@@ -58,6 +58,7 @@ namespace IndoorAr
         double _anchoredAtS;
 
         public bool HasAnchor => _baseline != null;
+        internal bool HasFreshAnchor(double nowS) => HasAnchor && nowS - _anchoredAtS <= MaxAnchorAgeS;
 
         public void Sample(float hpa, double capturedAtS)
         {

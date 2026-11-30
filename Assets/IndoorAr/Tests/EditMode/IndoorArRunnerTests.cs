@@ -940,6 +940,8 @@ public class IndoorArRunnerTests
         runner.SetSignCalibration(new IndoorSignCalibration { signs = new[] { sign } });
         ((IEnumerator)Call(runner, "Start")).MoveNext();
         var session = Field<IndoorArSession>(runner, "_session");
+        double clock = 0;
+        session.PressureClock = () => clock;
         session.OnArSupport(true);
         Field<SignFirstLocalizer>(runner, "_signFirst").Authenticate();
         var match = IndoorRoomIdentityMatcher.MatchSign("VEC120",
@@ -956,6 +958,8 @@ public class IndoorArRunnerTests
 
         session.OnTrackedPose(floorY + 1.5f, new[] { (1, floorY), (2, floorY + 4f) });
         session.OnTrackedPose(floorY + 5.5f, new[] { (1, floorY), (2, floorY + 4f) });
+        Assert.IsNotNull(session.FloorSign, "the tracked pose cannot expire the sign");
+        clock += IndoorFloorBarometer.MaxAnchorAgeS + 1;
         Assert.IsNull(session.FloorSign);
         session.OnTrackingLost();
         _host.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
@@ -1478,6 +1482,13 @@ public class IndoorArRunnerTests
         Call(runner, "UpdateHud");
         Assert.AreSame(cached, Field<Vector3[]>(runner, "_route"), "recovery reuses the same hallway plan");
         AssertGuiding(runner);
+
+        var started = Field<float>(runner, "_sessionStarted");
+        LogAssert.Expect(LogType.Log, "[IndoorAr] floor conflict sign=none pose=1");
+        Call(runner, "OnSignRead", "215", null, started, null);
+        Call(runner, "OnSignRead", "215", null, started, null);
+        Assert.AreEqual(IndoorArState.Localizing, session.State);
+        Assert.AreEqual(0, Field<int>(runner, "_routeStartFloor"), "a sign correcting the starting floor invalidates the old plan");
     }
 
     [Test]
@@ -1556,7 +1567,7 @@ public class IndoorArRunnerTests
     }
 
     [Test]
-    public void TrackedClimbAfterAFloorOneSignLetsAFloorTwoVpsPoseThroughUntilASignIsReadAgain()
+    public void TrackedClimbNeedsSettledPressureOrANewSignToReleaseTheOldSign()
     {
         var state = typeof(UnityEngine.XR.ARFoundation.ARSession).GetProperty("state").GetSetMethod(true);
         var previous = UnityEngine.XR.ARFoundation.ARSession.state;
@@ -1578,6 +1589,9 @@ public class IndoorArRunnerTests
             var sign = new IndoorRoomLandmark("VEC120", "VEC", "floor_1");
             session.OnArSupport(true);
             session.OnAuthenticated();
+            double clock = 0;
+            session.PressureClock = () => clock;
+            for (; clock < 15; clock++) session.OnPressure(1000f, clock);
             session.OnSignConfirmed(sign);
             camera.transform.localPosition = floor1;
             localizer.CompleteLocalized(0.73f);
@@ -1585,9 +1599,9 @@ public class IndoorArRunnerTests
             Call(runner, "Update");
             camera.transform.localPosition = floor2;
             Call(runner, "Update");
-            Assert.IsNull(session.FloorSign, "the tracked climb outranks the floor-1 sign");
-            Assert.IsTrue(session.IsWrongFloor(session.CurrentFloor(floor2.y, Field<(int, float)[]>(runner, "_floorHeights"))),
-                "floor-1 destination from floor 2 needs the stairs or elevator");
+            Assert.AreSame(sign, session.FloorSign, "tracked height does not supersede a fresh sign");
+            for (; clock < 30; clock++) session.OnPressure(999.53f, clock);
+            Assert.IsNull(session.FloorSign, "the settled one-storey pressure change supersedes the sign");
 
             state.Invoke(null, new object[] { UnityEngine.XR.ARFoundation.ARSessionState.SessionInitializing });
             Call(runner, "Update");
@@ -1714,11 +1728,21 @@ public class IndoorArRunnerTests
         Assert.AreSame(route, Field<Vector3[]>(runner, "_route"), "walking off and back does not rebuild the plan");
 
         var stairs = Field<IndoorStairsLeg.Route>(runner, "_stairsRoute");
+        var scanOnStairs = selected.Type == "stairs" && fromFloor == 3 && toFloor == 5;
         if (selected.Type == "stairs")
         {
             camera.transform.position = (stairs.Points[1] + stairs.Points[2]) * .5f + Vector3.up * 1.6f;
             Call(runner, "UpdateHud");
             Assert.AreSame(stairs.Points, Field<Vector3[]>(runner, "_route"), "the cached three-dimensional flight is active");
+            if (scanOnStairs)
+            {
+                var started = Field<float>(runner, "_sessionStarted");
+                var sign = IndoorRoomIdentityMatcher.MatchSign("VEC 499", directory);
+                Call(runner, "OnSignRead", "VEC 499", sign, started, null);
+                Call(runner, "OnSignRead", "VEC 499", sign, started, null);
+                Assert.AreEqual(4, session.EvidenceFloor);
+                Assert.AreEqual(IndoorArState.Pinned, session.State, "an OCR floor change does not interrupt a tracked flight");
+            }
             Assert.AreEqual(1, _host.GetComponent<RunnerFakeLocalizer>().AttemptCount);
         }
 
@@ -1776,6 +1800,13 @@ public class IndoorArRunnerTests
         Assert.AreEqual(door, pin.position);
         Assert.IsTrue(pin.gameObject.activeSelf);
         AssertGuiding(runner);
+        if (scanOnStairs)
+        {
+            CollectionAssert.Contains(Labels(runner), "Floor 4");
+            session.OnSignFloor(toFloor);
+            Call(runner, "UpdateHud");
+            Assert.AreSame(stairs.Exit, Field<Vector3[]>(runner, "_route"));
+        }
         CollectionAssert.Contains(Labels(runner), "Floor " + toFloor);
         Assert.AreEqual(Time.unscaledDeltaTime < IndoorFloorBanner.ShowS, Labels(runner).Contains("You're on Floor " + toFloor),
             "the banner follows the floor change");

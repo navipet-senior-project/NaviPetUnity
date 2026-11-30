@@ -136,14 +136,28 @@ public class IndoorFloorFusionTests
 
     [TestCase(-Step, IndoorFloorTrend.Up)]
     [TestCase(Step, IndoorFloorTrend.Down)]
-    public void MidTravelNothingIsHintedEvenWithASign(float to, IndoorFloorTrend trend)
+    public void MidTravelKeepsTheSignHintUntilPressureSettles(float to, IndoorFloorTrend trend)
     {
         Hold(0f, 15f);
         _fusion.OnSign(3, SignAt, _t);
         Ramp(0f, to, 6f);
         Assert.AreEqual(trend, _fusion.Trend(_t));
+        Assert.AreEqual((true, 3, (Vector3?)SignAt), Hint());
+        Assert.IsTrue(_fusion.Contradicts(4, _t), "an unsettled pressure change cannot expire a sign");
+        Hold(to, 15f);
+        Assert.IsFalse(_fusion.SignValid(_t));
+        Assert.IsNull(Hint().Position);
+    }
+
+    [Test]
+    public void PressureAboveTheTopFloorCannotVetoASupportedPose()
+    {
+        Hold(0f, 15f);
+        _fusion.OnSign(5, SignAt, _t);
+        Hold(-Step, 15f);
+        Assert.AreEqual(0, _fusion.Floor(_t));
+        Assert.IsFalse(_fusion.Contradicts(5, _t));
         Assert.IsFalse(Hint().Ok);
-        Assert.IsFalse(_fusion.Contradicts(4, _t), "no veto while moving");
     }
 
     [Test]
@@ -227,12 +241,12 @@ public class IndoorFloorFusionTests
     }
 
     [Test]
-    public void TrackedMoveToAnotherFloorDropsSignAndAnchor()
+    public void TrackedPoseCanSetANewAnchorAfterTheSignAndAnchorAgeOut()
     {
         Hold(0f, 15f);
         _fusion.OnSign(3, SignAt, _t);
-        _fusion.ExpireSign();
-        Assert.AreEqual(0, _fusion.SignFloor);
+        _t += IndoorFloorBarometer.MaxAnchorAgeS + 1;
+        Hold(-Step, 15f);
         Assert.IsFalse(Hint().Ok);
         _fusion.OnPoseFix(4, _t);
         Assert.AreEqual((true, 4, (Vector3?)null), Hint());

@@ -88,13 +88,13 @@ Optionally, `[IndoorArHost setStatusHandler:^(NSString *json) { ... }]` receives
 
 ## Floor-change pressure
 
-The iOS reader uses the Core Motion altimeter in `IndoorArPressure.mm`. See the [floor evidence contract](floor-evidence-contract.md#what-unity-does) for sampling consent and the host retry handoff.
+The iOS reader uses the Core Motion altimeter in `IndoorArPressure.mm`. See the [floor evidence contract](floor-evidence-contract.md#evidence-on-the-device) for on-device sampling and in-AR retries.
 
 Proposed `NSMotionUsageDescription` for the host app’s Info.plist
 
-> NaviPet uses Motion & Fitness data to count your steps and, only if you confirm which floor you are starting on, to detect when you change floors indoors using the barometer. Barometer readings stay on your device and are used only during indoor navigation.
+> NaviPet uses Motion & Fitness data to count your steps and uses the on-device barometer during indoor AR to help detect floor changes. Barometer readings stay on your device and are used only during indoor navigation.
 
-Verify `UnityFramework` linking in an iOS export. On a device, verify Motion & Fitness permission behavior and the Core Motion measurement timestamp. The [native timestamp checks](floor-evidence-contract.md#known-limits-and-disclosed-gaps) identify the Android and iOS boundaries beyond EditMode coverage.
+Verify `UnityFramework` linking in an iOS export. On a device, verify Motion & Fitness permission behavior and the Core Motion measurement timestamp. The [native timestamp checks](floor-evidence-contract.md#device-verification) identify the Android and iOS boundaries beyond EditMode coverage.
 
 ## Not verified here
 
