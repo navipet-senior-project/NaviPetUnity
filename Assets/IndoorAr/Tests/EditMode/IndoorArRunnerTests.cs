@@ -154,7 +154,7 @@ public class IndoorArRunnerTests
         LogAssert.NoUnexpectedReceived();
     }
 
-    [TestCase(2, "", "", false, 0, TestName = "SkippedFloorConfirmationDoesNotStartPressure")]
+    [TestCase(2, "", "", false, 0, TestName = "SkippedFloorConfirmationIsNotFloorEvidence")]
     [TestCase(2, "\"floorEvidenceVersion\":1", "\"floorEvidenceVersion\":2", false, 0)]
     [TestCase(2, "\"startFloor\":\"1\"", "\"startFloor\":\"unknown\"", false, 0)]
     [TestCase(2, ",\"moved\":false", "", false, 0)]
@@ -166,22 +166,23 @@ public class IndoorArRunnerTests
     [TestCase(2, "\"startFloorAgeS\":0", "\"startFloorAgeS\":1200", true, 1, TestName = "AStartAgeAtTheLimitIsFresh")]
     [TestCase(2, "\"sampleAgeS\":0", "\"sampleAgeS\":10", true, 1, TestName = "ASampleAgeAtTheLimitIsFresh")]
     [TestCase(1, null, null, false, 0, TestName = "SchemaOneIgnoresCompleteFloorEvidence")]
-    [TestCase(2, null, null, true, 1, TestName = "CompleteFloorConfirmationStartsPressure")]
-    [TestCase(2, "\"moved\":false", "\"moved\":true", true, 0, TestName = "MovedPressureAllowsSamplingWithoutTrustingTheStartFloor")]
-    public void LaunchPressureRequiresCompleteFloorConfirmation(int schemaVersion, string field, string replacement,
-        bool starts, int trustedFloor)
+    [TestCase(2, null, null, true, 1, TestName = "CompleteFloorConfirmationIsFloorEvidence")]
+    [TestCase(2, "\"moved\":false", "\"moved\":true", true, 0, TestName = "MovedPressureIsFloorEvidenceWithoutTrustingTheStartFloor")]
+    public void LaunchFloorEvidenceRequiresCompleteFloorConfirmation(int schemaVersion, string field, string replacement,
+        bool evidence, int trustedFloor)
     {
-        var evidence = field == null ? ConfirmedFloorEvidence
+        var evidenceJson = field == null ? ConfirmedFloorEvidence
             : field.Length == 0 ? "" : ConfirmedFloorEvidence.Replace(field, replacement);
         IndoorArBridge.EditorRequestJson = _request.Replace("\"schemaVersion\":1", $"\"schemaVersion\":{schemaVersion}").TrimEnd('}') +
-            evidence + "}";
+            evidenceJson + "}";
         var runner = Runner();
         var sensorStarts = 0;
         runner.StartPressureSampling = () => sensorStarts++;
 
         Assert.IsTrue(((IEnumerator)Call(runner, "Start")).MoveNext());
-        Assert.AreEqual(starts ? 1 : 0, sensorStarts);
+        Assert.AreEqual(1, sensorStarts, "on-device floor fusion samples pressure with or without host evidence");
         var session = Field<IndoorArSession>(runner, "_session");
+        Assert.AreEqual(evidence, session.LaunchedWithFloorEvidence);
         var heights = Field<(int Floor, float Y)[]>(runner, "_floorHeights");
         var floor2CameraY = heights.Single(floor => floor.Floor == 2).Y + 1.5f;
         Assert.AreEqual(trustedFloor, session.TrustedStartFloor);
@@ -192,7 +193,7 @@ public class IndoorArRunnerTests
         Assert.IsTrue(session.PoseConflictsWithSign(floor2CameraY, heights));
 
         Call(runner, "BeginSession", _request, runner.RequestClock());
-        Assert.AreEqual(starts ? 1 : 0, sensorStarts, "A warm launch without confirmation must skip pressure.");
+        Assert.AreEqual(2, sensorStarts, "every launch samples pressure");
     }
 
     [Test]
@@ -252,19 +253,19 @@ public class IndoorArRunnerTests
     }
 
     [Test]
-    public void TryAgainWithoutFloorEvidenceRetriesInPlaceWithoutPressure()
+    public void TryAgainWithoutFloorEvidenceRetriesInPlace()
     {
         var starts = 0;
         var stops = 0;
         var (runner, session, _, sign, _) = RunnerAtFailureCard(false, () => starts++, () => stops++);
-        Assert.AreEqual(0, starts);
+        Assert.AreEqual(1, starts, "on-device floor fusion samples pressure");
         Assert.AreEqual(2, session.Queries);
 
         Call(runner, "OnHudRetry");
         Assert.AreEqual(IndoorArState.Localizing, session.State);
         Assert.AreEqual(3, session.Queries);
-        Assert.AreEqual(0, starts);
-        Assert.AreEqual(0, stops);
+        Assert.AreEqual(1, starts);
+        Assert.AreEqual(1, stops, "the failure card stopped sampling (restart is #48)");
         Assert.AreSame(sign, session.FloorSign);
     }
 
@@ -339,12 +340,12 @@ public class IndoorArRunnerTests
             Call(runner, "Update");
         }
 
-        for (var t = 22; t <= 32; t++) Deliver(t, t);
-        Deliver(32 + IndoorFloorBarometer.MinSpacingS, 33.4);
-        Deliver(42.9, 42.9);
+        for (var t = 22; t <= 29; t++) Deliver(t, t); // still mixed with the old level: unsettled
+        Deliver(29 + IndoorFloorBarometer.MinSpacingS, 30.4);
+        Deliver(39.9, 39.9);
         Assert.AreSame(sign, session.FloorSign, "the 10.4 s capture gap cleared the window despite a 9.5 s delivery gap");
 
-        for (var t = 44; t <= 61; t++) Deliver(t, t);
+        for (var t = 41; t <= 58; t++) Deliver(t, t);
         Assert.IsNull(session.FloorSign, "a new settled window releases the sign");
     }
 
@@ -1668,6 +1669,7 @@ public class IndoorArRunnerTests
         var session = Field<IndoorArSession>(runner, "_session");
         session.OnArSupport(true);
         session.OnAuthenticated();
+        session.Tick(IndoorFloorFusion.FirstFixWaitS); // no sign in view: the first request goes out unhinted
         Assert.AreEqual(IndoorArState.Pinned, session.State);
         runner.GetType().GetField("_pinnedFor", BindingFlags.Instance | BindingFlags.NonPublic)
             .SetValue(runner, LiveDoorHud.LocationFoundHoldS);

@@ -605,4 +605,229 @@ public class IndoorArSessionTests
         Assert.IsTrue(session.PoseConflictsWithSign(1f, new[] { (1, -2f), (2, 2.3f) }), "a sign cannot make an unknown pose acceptable");
         Assert.IsFalse(session.PoseConflictsWithSign(-0.5f, new[] { (1, -2f), (2, 2.3f) }), "a supported floor-1 pose remains acceptable");
     }
+
+    // ---- floor fusion: hints on every request, first fix, rejection ----
+
+    // Floor-level Y of the VEC walk grid (Resources/IndoorWalkGrid.json), rounded.
+    static readonly (int Floor, float Y)[] VecFloors = { (1, -2f), (2, 2.08f), (3, 6.03f), (4, 9.97f), (5, 14.31f) };
+    static float CameraOn(int floor) => VecFloors[floor - 1].Y + 1.5f;
+    static readonly Vector3 DoorAt = new Vector3(-5.8f, 2.1f, 22.7f);
+    double _clock;
+
+    sealed class Fixture
+    {
+        public IndoorArSession Session;
+        public int Requests;
+    }
+
+    Fixture Started(float firstFixWaitS = 0f)
+    {
+        _clock = 0;
+        var f = new Fixture();
+        f.Session = new IndoorArSession(Vec119(), MapCode, firstFixWaitS: firstFixWaitS) { PressureClock = () => _clock };
+        f.Session.LocalizeRequested += () => f.Requests++;
+        f.Session.OnArSupport(true);
+        f.Session.OnAuthenticated();
+        return f;
+    }
+
+    // Pressure at 1 Hz with a small wobble, on the session's clock.
+    void Pressure(IndoorArSession s, float hpa, float seconds)
+    {
+        for (var end = _clock + seconds; _clock < end; _clock += 1)
+            s.OnPressure(hpa + ((int)_clock % 2 == 0 ? 0.01f : -0.01f), _clock);
+    }
+
+    static (int Floor, Vector3? Position) Hint(IndoorArSession s) => (s.HintFloor(null, out var at), at);
+
+    static void Pin(IndoorArSession s, int floor)
+    {
+        s.OnAttemptStarted();
+        s.OnLocalized();
+        s.OnTrackedPose(CameraOn(floor), VecFloors);
+    }
+
+    static void Relocalize(IndoorArSession s)
+    {
+        s.OnTrackingLost();
+        Assert.AreEqual(IndoorArState.Localizing, s.State);
+    }
+
+    [TestCase(1)]
+    [TestCase(2)]
+    [TestCase(3)]
+    [TestCase(4)]
+    [TestCase(5)]
+    public void DirectorySignHintsFloorAndPositionOnFirstRequestAndRelocalization(int floor)
+    {
+        var f = Started();
+        Pressure(f.Session, 0f, 15f);
+        f.Session.OnSignConfirmed(new IndoorRoomLandmark($"VEC{floor}20", "VEC", $"floor_{floor}", DoorAt));
+        Assert.AreEqual((floor, (Vector3?)DoorAt), Hint(f.Session), "first request");
+        Pin(f.Session, floor);
+        Pressure(f.Session, 0f, 30f);
+        Relocalize(f.Session);
+        Assert.AreEqual((floor, (Vector3?)DoorAt), Hint(f.Session), "relocalization");
+    }
+
+    [TestCase(1)]
+    [TestCase(3)]
+    [TestCase(5)]
+    public void OtherRoomSignHintsTheFloorOnlyOnFirstRequestAndRelocalization(int floor)
+    {
+        var f = Started();
+        Pressure(f.Session, 0f, 15f);
+        f.Session.OnSignFloor(floor);
+        Assert.AreEqual((floor, (Vector3?)null), Hint(f.Session));
+        Pin(f.Session, floor);
+        Relocalize(f.Session);
+        Assert.AreEqual((floor, (Vector3?)null), Hint(f.Session));
+    }
+
+    [TestCase(1, -0.47f, 2)]
+    [TestCase(2, -0.94f, 4)]
+    [TestCase(3, -0.94f, 5)]
+    [TestCase(5, 0.47f, 4)]
+    [TestCase(4, 1.41f, 1)]
+    public void BarometerFloorHintsTheBandOnRelocalization(int signFloor, float delta, int expected)
+    {
+        var f = Started();
+        Pressure(f.Session, 0f, 15f);
+        f.Session.OnSignFloor(signFloor, DoorAt);
+        Pin(f.Session, signFloor);
+        _clock += 30; // stairs: no tracked pose, no samples
+        Pressure(f.Session, delta, 15f);
+        Relocalize(f.Session);
+        Assert.AreEqual((expected, (Vector3?)null), Hint(f.Session));
+    }
+
+    [Test]
+    public void BarometerFloorFromAProvisionalFixHintsTheBand()
+    {
+        var f = Started();
+        Pressure(f.Session, 0f, 15f);
+        Assert.AreEqual((0, (Vector3?)null), Hint(f.Session), "no evidence: unhinted");
+        Pin(f.Session, 3);
+        Assert.IsTrue(f.Session.Fusion.Provisional);
+        Relocalize(f.Session);
+        Assert.AreEqual((3, (Vector3?)null), Hint(f.Session));
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void UnsettledPressureWithoutAFreshSignIsUnhinted(bool hadSign)
+    {
+        var f = Started();
+        Pressure(f.Session, 0f, 15f);
+        if (hadSign) f.Session.OnSignFloor(3, DoorAt);
+        Pin(f.Session, 3);
+        for (var k = 0; k < 6; k++, _clock += 1) f.Session.OnPressure(-0.08f * k, _clock); // climbing
+        Relocalize(f.Session);
+        Assert.AreEqual((0, (Vector3?)null), Hint(f.Session));
+        Assert.IsFalse(f.Session.PoseConflictsWithSign(CameraOn(4), VecFloors), "no veto mid-travel");
+    }
+
+    [Test]
+    public void WorksWithoutHostFloorFields()
+    {
+        var f = Started();
+        Assert.IsTrue(f.Session.PressureSamplingAllowed, "pressure is sampled on device without host evidence");
+        Assert.AreEqual(0, f.Session.TrustedStartFloor);
+        Assert.AreEqual(1, f.Requests);
+    }
+
+    [Test]
+    public void FirstRequestWaitsForASignThenGoesOutHinted()
+    {
+        var f = Started(IndoorFloorFusion.FirstFixWaitS);
+        Assert.AreEqual(0, f.Requests);
+        Assert.IsTrue(f.Session.AwaitingSign);
+        f.Session.Tick(2f);
+        f.Session.OnSignFloor(4, DoorAt);
+        Assert.AreEqual(1, f.Requests);
+        Assert.IsFalse(f.Session.AwaitingSign);
+        Assert.AreEqual((4, (Vector3?)DoorAt), Hint(f.Session));
+    }
+
+    [Test]
+    public void FirstRequestGoesOutUnhintedAfterFiveSecondsAndItsFloorIsProvisional()
+    {
+        var f = Started(IndoorFloorFusion.FirstFixWaitS);
+        Pressure(f.Session, 0f, 15f);
+        f.Session.Tick(4.9f);
+        Assert.AreEqual(0, f.Requests);
+        f.Session.Tick(0.2f);
+        Assert.AreEqual(1, f.Requests);
+        Assert.AreEqual((0, (Vector3?)null), Hint(f.Session));
+        Pin(f.Session, 2);
+        Assert.IsTrue(f.Session.Fusion.Provisional);
+        Assert.AreEqual(2, f.Session.CurrentFloor(CameraOn(2), VecFloors));
+    }
+
+    [Test]
+    public void ASignOnTheProvisionalFloorConfirmsIt()
+    {
+        var f = Started();
+        Pressure(f.Session, 0f, 15f);
+        Pin(f.Session, 2);
+        f.Session.OnSignFloor(2, DoorAt);
+        Assert.IsFalse(f.Session.Fusion.Provisional);
+        Assert.IsFalse(f.Session.PoseConflictsWithSign(CameraOn(2), VecFloors), "the held pose stays");
+    }
+
+    [Test]
+    public void ASignOnAnotherFloorCorrectsTheProvisionalFixWithAHintedRelocalization()
+    {
+        var f = Started();
+        Pressure(f.Session, 0f, 15f);
+        Pin(f.Session, 2);
+        f.Session.OnSignFloor(3, DoorAt);
+        Assert.IsFalse(f.Session.Fusion.Provisional);
+        Assert.IsTrue(f.Session.PoseConflictsWithSign(CameraOn(2), VecFloors), "the runner drops this pose");
+        Relocalize(f.Session);
+        Assert.AreEqual((3, (Vector3?)DoorAt), Hint(f.Session));
+    }
+
+    [Test]
+    public void ContradictedPoseIsRejectedAndRetriedWithTheHint()
+    {
+        var f = Started();
+        Pressure(f.Session, 0f, 15f);
+        f.Session.OnSignFloor(5, DoorAt);
+        f.Session.OnAttemptStarted();
+        Assert.IsTrue(f.Session.PoseConflictsWithSign(CameraOn(3), VecFloors));
+        f.Session.OnNotLocalized(); // what the runner does with a conflicting pose
+        f.Session.Tick(IndoorArSession.NoPoseRetryS);
+        Assert.AreEqual(2, f.Requests);
+        Assert.AreEqual((5, (Vector3?)DoorAt), Hint(f.Session));
+        Assert.IsFalse(f.Session.PoseConflictsWithSign(CameraOn(5), VecFloors));
+    }
+
+    [Test]
+    public void SignExpiresAfterASettledChangeAndTheFloorBecomesSignPlusOffset()
+    {
+        var f = Started();
+        Pressure(f.Session, 0f, 15f);
+        f.Session.OnSignConfirmed(new IndoorRoomLandmark("VEC320", "VEC", "floor_3", DoorAt));
+        Pin(f.Session, 3);
+        _clock += 30;
+        Pressure(f.Session, -0.47f, 15f);
+        Assert.IsNull(f.Session.FloorSign);
+        Assert.AreEqual(4, f.Session.CurrentFloor(CameraOn(3), VecFloors));
+        Assert.IsTrue(f.Session.PoseConflictsWithSign(CameraOn(3), VecFloors));
+        Assert.IsFalse(f.Session.PoseConflictsWithSign(CameraOn(4), VecFloors));
+    }
+
+    [Test]
+    public void SignExpiresAfterTwentyMinutes()
+    {
+        var f = Started();
+        Pressure(f.Session, 0f, 15f);
+        f.Session.OnSignConfirmed(new IndoorRoomLandmark("VEC320", "VEC", "floor_3", DoorAt));
+        Pin(f.Session, 3);
+        Pressure(f.Session, 0f, IndoorFloorBarometer.MaxAnchorAgeS + 5f);
+        Assert.IsNull(f.Session.FloorSign);
+        Relocalize(f.Session);
+        Assert.AreEqual((0, (Vector3?)null), Hint(f.Session), "anchor too old to compare");
+    }
 }

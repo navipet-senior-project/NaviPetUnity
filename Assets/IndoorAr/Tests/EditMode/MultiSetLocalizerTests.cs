@@ -858,6 +858,7 @@ public class MultiSetLocalizerTests
         Assert.AreEqual("", ManagerHint(_manager, "hintMapCodes"));
     }
 
+    // Floors 1-5 are hinted; a confirmed sign (floor 2 below) outranks any host start floor.
     [TestCase(1, 42, "false", ",\"deltaHpa\":0.05", 0, false, false, 1)]
     [TestCase(1, 42, "true", ",\"deltaHpa\":-0.47", 0, false, false, 2)]
     [TestCase(1, 42, "false", ",\"deltaHpa\":0.05", 15, false, false, 0)]
@@ -867,16 +868,16 @@ public class MultiSetLocalizerTests
     [TestCase(1, 42, "true", ",\"deltaHpa\":-1.15", 0, false, false, 0)]
     [TestCase(4, 42, "true", ",\"deltaHpa\":1.15", 0, false, false, 0)]
     [TestCase(3, 42, "true", ",\"deltaHpa\":1.15", 0, false, false, 0)]
-    [TestCase(3, 42, "true", ",\"deltaHpa\":-0.47", 0, false, false, 0)]
-    [TestCase(4, 42, "true", ",\"deltaHpa\":-0.47", 0, false, false, 0)]
-    [TestCase(4, 42, "false", ",\"deltaHpa\":0.05", 0, false, false, 0)]
-    [TestCase(5, 42, "false", ",\"deltaHpa\":0.05", 0, false, false, 0)]
+    [TestCase(3, 42, "true", ",\"deltaHpa\":-0.47", 0, false, false, 4)]
+    [TestCase(4, 42, "true", ",\"deltaHpa\":-0.47", 0, false, false, 5)]
+    [TestCase(4, 42, "false", ",\"deltaHpa\":0.05", 0, false, false, 4)]
+    [TestCase(5, 42, "false", ",\"deltaHpa\":0.05", 0, false, false, 5)]
     [TestCase(4, 42, "true", ",\"deltaHpa\":0.47", 0, false, false, 3)]
     [TestCase(1, 42, "false", ",\"deltaHpa\":-0.47", 0, false, false, 0)]
     [TestCase(1, 42, "false", ",\"deltaHpa\":0.05", 0, true, false, 0)]
     [TestCase(1, 42, "true", ",\"deltaHpa\":-0.47", 0, true, false, 0)]
-    [TestCase(0, 42, "false", ",\"deltaHpa\":0.05", 0, false, true, 0)]
-    [TestCase(1, 42, "false", ",\"deltaHpa\":0.05", 0, false, true, 0)]
+    [TestCase(0, 42, "false", ",\"deltaHpa\":0.05", 0, false, true, 2)]
+    [TestCase(1, 42, "false", ",\"deltaHpa\":0.05", 0, false, true, 2)]
     public void RunnerDispatchUsesOnlyFreshUnambiguousHostEvidence(int startFloor, int startAge, string moved,
         string deltaField, int dispatchDelay, bool spendRetry, bool confirmSign, int expectedFloor) =>
         AssertRunnerHint(startFloor, startAge, moved, deltaField, dispatchDelay, spendRetry, confirmSign, expectedFloor);
@@ -936,8 +937,10 @@ public class MultiSetLocalizerTests
 
                 LocalizeWithoutEditorFailure(() => session.Tick(IndoorArSession.NoPoseRetryS));
                 Assert.AreEqual(2, session.Queries);
-                Assert.AreEqual("", ManagerHint(_manager, "hintFloorHeight"));
                 var grids = IndoorWalkGrid.LoadFloors(Resources.Load<TextAsset>("IndoorWalkGrid").text);
+                var signBand = new MultiSetHint(grids[1].FloorY);
+                Assert.AreEqual(confirmSign ? System.FormattableString.Invariant($"[{signBand.MinY:0.##}, {signBand.MaxY:0.##}]") : "",
+                    ManagerHint(_manager, "hintFloorHeight"), "a sign hints the relocalization; the failed host hint does not");
                 var cameraY = retryFloor > 0 ? grids[retryFloor].FloorY + 1.5f : 1000f;
                 _adapter.SdkMapSpace.position = Vector3.down * cameraY;
                 ReportSuccess();
