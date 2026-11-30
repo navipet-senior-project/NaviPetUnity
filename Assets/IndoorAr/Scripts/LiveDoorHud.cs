@@ -29,12 +29,13 @@ namespace IndoorAr
             session.State == IndoorArState.Done && session.ResultJson != null
             && session.ResultJson.Contains("\"errorCode\":\"STEP_FREE_UNVERIFIED\"");
 
-        /// <param name="route">Hallway waypoints from the camera to the door in the MapSet frame, or null for none.</param>
-        /// <param name="floorChange">"stairs" or "elevator" when the route ends there instead of at the door.</param>
+        /// <param name="route">Hallway or stair waypoints in the MapSet frame, or null for none.</param>
+        /// <param name="floorChange">"stairs" or "elevator" while following a connector to another floor.</param>
+        /// <param name="stairWaypoint">Next authored waypoint while on the stairs, or -1 while using a walk grid.</param>
         /// <param name="cameraFrozen">The camera pose has stopped following the phone.</param>
         public static IndoorHudView Compose(IndoorArSession session, Vector3 cameraInMap, Vector3 cameraForwardInMap,
             float pinnedForS, Vector3[] route = null, string floorChange = null, bool floorUnknown = false,
-            bool wrongFloorEvidence = false, IndoorWalkGrid routeGrid = null, int currentFloor = 0, bool cameraFrozen = false)
+            bool wrongFloorEvidence = false, IndoorWalkGrid routeGrid = null, int currentFloor = 0, bool cameraFrozen = false, int stairWaypoint = -1)
         {
             var request = session.Request;
             var door = request.position;
@@ -47,6 +48,12 @@ namespace IndoorAr
             // On the wrong floor only a route to stairs or an elevator helps; one to the door would cross floors.
             if (session.State != IndoorArState.Pinned || door == null || route == null || route.Length < 2 || request.LocalizeOnly || floorUnknown
                 || wrongFloor != (floorChange != null)) route = null;
+            else if (floorChange == "stairs" && stairWaypoint >= 1 && stairWaypoint < route.Length)
+            {
+                waypointIndex = stairWaypoint;
+                origin = route[waypointIndex - 1];
+                target = route[waypointIndex];
+            }
             else if (routeGrid == null) route = null;
             else if (!routeGrid.TryNextWaypoint(route, cameraInMap, RouteLookAheadM, out target, out waypointIndex, out origin))
             {
