@@ -421,31 +421,37 @@ namespace IndoorAr
             var now = Time.unscaledTime;
             var ocrMs = (long)((Time.realtimeSinceStartup - recognitionStarted) * 1000);
             _baseline?.NoteOcrRead(ocrMs);
-            // Status, room id and timing only: the raw recognized text never reaches the log.
+            IndoorSignFloor.TryFrameFloor(text, out var floor);
+            // Status, room id, floor and timing only: the raw recognized text never reaches the log.
             if (!Application.isEditor)
-                Debug.Log($"[IndoorAr] sign read status={match?.Status} room={match?.Landmark?.Id ?? "none"} ocrMs={ocrMs} corners={observation != null}");
+                Debug.Log($"[IndoorAr] sign read status={match?.Status} room={match?.Landmark?.Id ?? "none"} floor={floor} ocrMs={ocrMs} corners={observation != null}");
+            if (floor == 0) return; // no number, or numbers on two floors: the whole frame is ignored
             if (_signs.Observe(match, now))
             {
                 if (!Application.isEditor) Debug.Log($"[IndoorAr] sign confirmed room={_signs.Confirmed.Id}");
                 _baseline?.NoteSignConfirmed(NowMs());
                 LogBaseline();
             }
-            if (match?.Status == IndoorRoomMatchStatus.Matched && _signs.InView(now)
-                && match.Landmark.Id == _signs.Confirmed.Id)
+            var floorBefore = _signs.Floor;
+            if (!_signs.ObserveFloor(floor, now)) return;
+            // A directory room confirmed in this frame is preferred: it also names the room and its position.
+            var roomInView = match?.Status == IndoorRoomMatchStatus.Matched && _signs.InView(now)
+                && match.Landmark.Id == _signs.Confirmed.Id;
+            if (floorBefore != floor && !Application.isEditor)
+                Debug.Log($"[IndoorAr] sign floor confirmed floor={floor} room={(roomInView ? _signs.Confirmed.Id : "none")}");
+            if (roomInView) _session.OnSignConfirmed(_signs.Confirmed);
+            else _session.OnSignFloor(floor);
+            if (_session.State == IndoorArState.Arrived)
             {
-                _session.OnSignConfirmed(_signs.Confirmed);
-                if (_session.State == IndoorArState.Arrived)
-                {
-                    UpdateSignOcr();
-                    UpdateHud();
-                    return;
-                }
-                if (_session.State == IndoorArState.Pinned && RejectMultiSetFloorConflict(CameraInMap()))
-                    _session.OnTrackingLost();
-                _session.OnSignInView();
-                if (_signFirst != null && observation != null && observation.RoomId == _signs.Confirmed.Id)
-                    ObserveSignPose(observation);
+                UpdateSignOcr();
+                UpdateHud();
+                return;
             }
+            if (_session.State == IndoorArState.Pinned && RejectMultiSetFloorConflict(CameraInMap()))
+                _session.OnTrackingLost();
+            _session.OnSignInView();
+            if (roomInView && _signFirst != null && observation != null && observation.RoomId == _signs.Confirmed.Id)
+                ObserveSignPose(observation);
         }
 
         bool RejectMultiSetFloorConflict(Vector3 cameraInMap)
@@ -601,10 +607,6 @@ namespace IndoorAr
             NoteRoute(view);
             UpdatePath(view, route, grid);
             UpdatePin(view, currentFloor);
-            // Names the sign the camera reads now. It is not the camera's position.
-            if (view.State == IndoorHudState.Straight && !view.RouteBlocked && !view.FollowingRoute && _session.SignRoom != null
-                && _signs != null && _signs.InView(Time.unscaledTime))
-                view.DetailOverride = LiveDoorHud.SignDetected(_session.SignRoom);
             if (view.State == IndoorHudState.Scanning && _signFirst != null && _session.SignRoom == null)
                 view.DetailOverride ??= "Point the camera at room signs as you walk";
             if (view.State == IndoorHudState.Scanning)
