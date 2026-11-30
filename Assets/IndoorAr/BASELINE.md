@@ -10,7 +10,7 @@
 | `arrowShownMs` | session opened | HUD first shows route guidance using the ribbon or arrow, after the 1.5 s “Location found” hold. The timestamp comes from the HUD state update. |
 | `arrowAlignment` | — | Always `unmeasured`. Arrow display is not evidence the arrow matches the real doorway. |
 | `attempts` | — | Session localization requests dispatched after tracking through `IndoorArRunner.RequestLocalization`, including requests held for signs or queued for MultiSet. Not SDK calls; the result's `localizationQueries` separately counts actual SDK starts. |
-| `retries` | — | Session localization requests after the first, including the timeout retry, tracking-loss restart, and in-place retries. A host relaunch starts a fresh session. [Try again behavior](../../docs/floor-evidence-contract.md#what-unity-does) |
+| `retries` | — | Session localization requests after the first, including the timeout retry, tracking-loss restart, and in-place retries. A host relaunch starts a fresh session. [In-AR retries](../../docs/floor-evidence-contract.md#evidence-on-the-device) |
 | `trackingLosses` | — | Pinned sessions that left `SessionTracking`. |
 | `unansweredAttempts` | — | Requests superseded without a recorded first pose, plus any open request. Only the first accepted pose closes a request in this baseline; this is not the number of outstanding SDK requests. |
 | `timeToSignMs` | session opened | OCR first confirms a room sign. Room identity only, not a pose; it never sets `timeToFirstLocalizationMs`. |

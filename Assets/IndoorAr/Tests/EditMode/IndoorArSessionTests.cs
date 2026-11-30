@@ -365,40 +365,31 @@ public class IndoorArSessionTests
         session.OnTrackedPose(overlap, floors);
         Assert.AreSame(Sign120, session.FloorSign);
         session.OnTrackedPose(5f, floors);
-        Assert.IsNull(session.FloorSign);
-        Assert.AreEqual(3, session.CurrentFloor(5f, floors));
+        Assert.AreSame(Sign120, session.FloorSign);
+        Assert.AreEqual(1, session.CurrentFloor(5f, floors));
+        Assert.AreEqual(3, session.PoseFloor(5f, floors));
     }
 
     [Test]
-    public void TrackedWalkToAnotherFloorSupersedesTheLastSignUntilASignIsReadAgain()
+    public void FreshSignWinsOverTrackedHeightUntilItExpires()
     {
-        const float floor1 = 0f, floor2 = 4f, between = 2f;
+        const float floor1 = 0f, floor2 = 4f;
+        var floors = new[] { (1, -2f), (2, 2.2f) };
+        double now = 0;
         var session = Localizing(out _);
+        session.PressureClock = () => now;
         session.OnSignConfirmed(Sign120);
-        session.OnTrackedPose(floor2, new[] { (1, -2f), (2, 2.2f) });
-        Assert.AreSame(Sign120, session.FloorSign, "no accepted pose yet: height is not tracked motion");
-
         session.OnLocalized();
-        session.OnTrackedPose(floor1, new[] { (1, -2f), (2, 2.2f) });
-        session.OnTrackedPose(between, new[] { (1, -2f), (2, 2.2f) });
-        session.OnTrackedPose(20f, new[] { (1, -2f), (2, 2.2f) });
-        Assert.AreSame(Sign120, session.FloorSign, "between or outside floors changes nothing");
-        session.OnTrackedPose(floor2, new[] { (1, -2f), (2, 2.2f) });
-        Assert.IsNull(session.FloorSign, "tracked ascent supersedes the floor-1 sign");
-        Assert.AreSame(Sign120, session.SignRoom, "the sign that was read is still shown");
-        Assert.AreEqual(2, session.CurrentFloor(floor2, new[] { (1, -2f), (2, 2.2f) }));
-        Assert.IsFalse(session.PoseConflictsWithSign(floor2, new[] { (1, -2f), (2, 2.2f) }));
+        session.OnTrackedPose(floor1, floors);
+        session.OnTrackedPose(floor2, floors);
+        Assert.AreSame(Sign120, session.FloorSign);
+        Assert.AreEqual(1, session.CurrentFloor(floor2, floors));
+        Assert.IsTrue(session.PoseConflictsWithSign(floor2, floors));
 
-        session.OnSignConfirmed(Sign120);
-        Assert.AreEqual(1, session.CurrentFloor(floor2, new[] { (1, -2f), (2, 2.2f) }), "a fresh sign wins again");
-        Assert.IsTrue(session.PoseConflictsWithSign(floor2, new[] { (1, -2f), (2, 2.2f) }));
-
-        // Tracked floor is 2. Tracking loss breaks continuity: the first height after the next pose is a new baseline.
-        session.OnTrackingLost();
-        session.OnTrackedPose(floor1, new[] { (1, -2f), (2, 2.2f) });
-        session.OnLocalized();
-        session.OnTrackedPose(floor1, new[] { (1, -2f), (2, 2.2f) });
-        Assert.AreSame(Sign120, session.FloorSign, "a jump across a tracking gap is not a tracked walk");
+        now += IndoorFloorBarometer.MaxAnchorAgeS + 1;
+        Assert.IsNull(session.FloorSign);
+        Assert.AreEqual(2, session.CurrentFloor(floor2, floors));
+        Assert.IsFalse(session.PoseConflictsWithSign(floor2, floors));
     }
 
     [TestCase(1, 2)]
@@ -712,16 +703,16 @@ public class IndoorArSessionTests
 
     [TestCase(true)]
     [TestCase(false)]
-    public void UnsettledPressureWithoutAFreshSignIsUnhinted(bool hadSign)
+    public void UnsettledPressureOnlyHintsIfASignIsStillFresh(bool freshSign)
     {
         var f = Started();
         Pressure(f.Session, 0f, 15f);
-        if (hadSign) f.Session.OnSignFloor(3, DoorAt);
+        if (freshSign) f.Session.OnSignFloor(3, DoorAt);
         Pin(f.Session, 3);
         for (var k = 0; k < 6; k++, _clock += 1) f.Session.OnPressure(-0.08f * k, _clock); // climbing
         Relocalize(f.Session);
-        Assert.AreEqual((0, (Vector3?)null), Hint(f.Session));
-        Assert.IsFalse(f.Session.PoseConflictsWithSign(CameraOn(4), VecFloors), "no veto mid-travel");
+        Assert.AreEqual(freshSign ? (3, (Vector3?)DoorAt) : (0, (Vector3?)null), Hint(f.Session));
+        Assert.AreEqual(freshSign, f.Session.PoseConflictsWithSign(CameraOn(4), VecFloors));
     }
 
     [Test]

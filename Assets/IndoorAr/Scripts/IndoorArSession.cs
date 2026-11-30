@@ -218,20 +218,15 @@ namespace IndoorAr
         }
 
         /// <summary>
-        /// Camera height under the accepted pose while tracking holds. Walking it to another supported floor supersedes
-        /// the last sign's floor; between floors, outside them or across a tracking gap nothing changes.
-        /// With nothing better held, the pose floor is the provisional floor the barometer anchors to.
+        /// Camera height supplies a provisional floor when sign and pressure evidence are unavailable.
+        /// Continuous tracking can also release the legacy host start-floor veto.
         /// </summary>
         public void OnTrackedPose(float cameraY, IReadOnlyList<(int Floor, float Y)> floors)
         {
             if (State != IndoorArState.Pinned) return;
             var floor = PoseFloor(cameraY, floors);
             if (floor <= 0) return;
-            if (_trackedFloor > 0 && floor != _trackedFloor)
-            {
-                if (Fusion.SignFloor != floor) Fusion.ExpireSign();
-                if (StartFloor != floor) _startSuperseded = true;
-            }
+            if (_trackedFloor > 0 && floor != _trackedFloor && StartFloor != floor) _startSuperseded = true;
             _trackedFloor = floor;
             Fusion.OnPoseFix(floor, PressureClock());
         }
@@ -283,7 +278,8 @@ namespace IndoorAr
         /// </summary>
         public void OnSignFloor(int floor, Vector3? positionInMap = null)
         {
-            if (State is IndoorArState.Done or IndoorArState.Arrived || floor <= 0) return;
+            if (State is IndoorArState.Done or IndoorArState.Arrived
+                || floor is < IndoorFloorFusion.MinFloor or > IndoorFloorFusion.MaxFloor) return;
             _startSuperseded = true;
             Fusion.OnSign(floor, positionInMap, PressureClock());
             if (!AwaitingSign) return;

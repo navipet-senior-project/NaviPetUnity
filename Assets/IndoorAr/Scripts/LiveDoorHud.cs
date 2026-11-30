@@ -34,7 +34,7 @@ namespace IndoorAr
         /// <param name="cameraFrozen">The camera pose has stopped following the phone.</param>
         public static IndoorHudView Compose(IndoorArSession session, Vector3 cameraInMap, Vector3 cameraForwardInMap,
             float pinnedForS, Vector3[] route = null, string floorChange = null, bool floorUnknown = false,
-            bool wrongFloorEvidence = false, IndoorWalkGrid routeGrid = null, int currentFloor = 0, bool cameraFrozen = false, int stairWaypoint = -1)
+            bool wrongFloorEvidence = false, IndoorWalkGrid routeGrid = null, int currentFloor = 0, bool cameraFrozen = false, int stairWaypoint = -1, int routeFloor = 0)
         {
             var request = session.Request;
             var door = request.position;
@@ -43,7 +43,7 @@ namespace IndoorAr
             var origin = Vector3.zero;
             var floorEstimate = session.EvidenceFloor;
             if (floorEstimate <= 0) floorEstimate = currentFloor;
-            var wrongFloor = wrongFloorEvidence || session.IsWrongFloor(floorEstimate);
+            var wrongFloor = wrongFloorEvidence || session.IsWrongFloor(route != null && routeFloor > 0 ? routeFloor : floorEstimate);
             var waypointIndex = -1;
             var cause = IndoorRouteBlockedCause.NoRoute;
             // On the wrong floor only a route to stairs or an elevator helps; one to the door would cross floors.
