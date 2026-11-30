@@ -62,6 +62,19 @@ namespace IndoorAr.Tests
             Assert.IsFalse(_path.Root.activeSelf);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void StairRibbonKeepsBothEndpointHeights(bool descent)
+        {
+            var start = Vector3.zero;
+            var end = new Vector3(3f, 2f, 0f);
+            if (descent) (start, end) = (end, start);
+            _path.PlaceSlope(start, end);
+            var vertices = Mesh.vertices.Select(_path.Root.transform.TransformPoint).ToArray();
+            Assert.That(vertices[0].y, Is.EqualTo(start.y + IndoorRoutePath.LiftM).Within(1e-4f));
+            Assert.That(vertices[1].y, Is.EqualTo(end.y + IndoorRoutePath.LiftM).Within(1e-4f));
+        }
+
         [Test]
         public void ShortRibbonKeepsAFullChevron()
         {

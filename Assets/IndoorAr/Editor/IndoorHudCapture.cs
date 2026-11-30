@@ -25,6 +25,8 @@ namespace IndoorAr.Editor
             Selection.activeGameObject = preview.gameObject;
         }
 
+        public static void CaptureRoutes() => IndoorRouteCapture.Capture();
+
         // Batch-render a deliberately illustrative corridor and each agreed HUD state.
         public static void Capture()
         {
