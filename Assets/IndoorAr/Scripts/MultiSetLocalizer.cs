@@ -11,27 +11,35 @@ using UnityEngine.XR.ARFoundation;
 namespace IndoorAr
 {
     /// <summary>
-    /// Height band the first MultiSet request may be narrowed to, from trusted evidence for floors 1-3 only.
+    /// Height band a MultiSet request may be narrowed to, from fused floor evidence for floors 1-5, plus the sign's
+    /// position for a directory sign.
     /// The Y band is in the MapSet frame: <see cref="BandBelowM"/> under the floor surface to <see cref="BandAboveM"/>
     /// above it. Measured on this building's mesh (portal, one pass): floor-to-floor slab spacing 3.91-4.32 m, so the
     /// top sits at least 0.6 m below the next slab. That is NOT a measured ceiling: the mesh has none, and the 3.3 m
     /// is an assumed bound. Unverified on device and server: MultiSet documents a filter on frame Y but not whether
     /// it compares the camera or the floor under a stored frame, nor what an empty band returns. The band is advisory.
     /// A pressure estimate can favor the wrong floor. The pose validator decides whether to accept a returned pose.
+    /// The SDK sends hintPosition as given; its string format is not documented, so "[x, y, z]" mirrors the band format.
     /// </summary>
     public readonly struct MultiSetHint
     {
         public const float BandBelowM = 0.3f;
         public const float BandAboveM = 3.3f;
 
-        public MultiSetHint(float floorY)
+        /// <summary>Search radius around <see cref="Position"/>.</summary>
+        public const int PositionRadiusM = IndoorFloorFusion.SignHintRadiusM;
+
+        public MultiSetHint(float floorY, Vector3? position = null)
         {
             MinY = floorY - BandBelowM;
             MaxY = floorY + BandAboveM;
+            Position = position;
         }
 
         public float MinY { get; }
         public float MaxY { get; }
+        /// <summary>Sign position in the MapSet frame, or null for a band-only hint.</summary>
+        public Vector3? Position { get; }
     }
 
     /// <summary>
@@ -55,6 +63,10 @@ namespace IndoorAr
         static readonly FieldInfo HintMapCodesField = typeof(SingleFrameLocalizationManager).GetField("hintMapCodes",
             BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         static readonly FieldInfo HintFloorHeightField = typeof(SingleFrameLocalizationManager).GetField("hintFloorHeight",
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        static readonly FieldInfo HintPositionField = typeof(SingleFrameLocalizationManager).GetField("hintPosition",
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        static readonly FieldInfo HintRadiusField = typeof(SingleFrameLocalizationManager).GetField("hintRadius",
             BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
         static bool s_requestLive;
         static MultiSetLocalizer s_requestOwner;
@@ -286,7 +298,20 @@ namespace IndoorAr
             HintFloorHeightField.SetValue(manager, hint is { } band
                 ? string.Format(CultureInfo.InvariantCulture, "[{0:0.##}, {1:0.##}]", band.MinY, band.MaxY)
                 : "");
-            return hint.HasValue ? IndoorArDiagnostics.LocalizationHint.Height : null;
+            var position = hint?.Position;
+            if (HintPositionField?.FieldType != typeof(string) || HintRadiusField?.FieldType != typeof(int)) position = null;
+            else
+            {
+                HintPositionField.SetValue(manager, position is { } at
+                    ? string.Format(CultureInfo.InvariantCulture, "[{0:0.##}, {1:0.##}, {2:0.##}]", at.x, at.y, at.z)
+                    : "");
+                // The radius only applies with a position (SDK tooltip), so the inspector value can stay otherwise.
+                if (position.HasValue) HintRadiusField.SetValue(manager, MultiSetHint.PositionRadiusM);
+            }
+            if (!hint.HasValue) return null;
+            return position.HasValue
+                ? IndoorArDiagnostics.LocalizationHint.HeightAndPosition
+                : IndoorArDiagnostics.LocalizationHint.Height;
         }
 
         void OnLocalized(LocalizationSuccessResponse result)

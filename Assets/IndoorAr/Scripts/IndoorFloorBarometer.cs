@@ -3,6 +3,7 @@ using System.Collections.Generic;
 namespace IndoorAr
 {
     public enum IndoorBarometerStatus { Unanchored, Unknown, Unchanged, Moved }
+    public enum IndoorFloorTrend { None, Up, Down }
 
     /// <summary>
     /// Compares settled pressure to a launch or sign anchor. Pressure is relative, so
@@ -15,8 +16,11 @@ namespace IndoorAr
     /// </summary>
     public sealed class IndoorFloorBarometer
     {
-        /// <summary>Seconds of steady pressure before a level is trusted. Arrival settling took up to about 45 s.</summary>
-        public const float SettleWindowS = 20f;
+        /// <summary>
+        /// Seconds of steady pressure before a level is trusted. Arrival settling took up to about 45 s; shortened from
+        /// 20 s so a floor change shows in the live HUD. Checked against synthetic vectors only.
+        /// </summary>
+        public const float SettleWindowS = 10f;
         /// <summary>Largest peak-to-peak spread in that window. Settled holds measured 0.02-0.06 hPa.</summary>
         public const float SettleRangeHpa = 0.06f;
         /// <summary>
@@ -43,6 +47,11 @@ namespace IndoorAr
         public const int MaxStoreys = 4;
         /// <summary>Larger settled changes than this are rejected as a sensor or unit error, not a floor change.</summary>
         public const float MaxDeltaHpa = 3f;
+        /// <summary>
+        /// Half a level change in one window reads as travel, not posture (shifts measured about 0.12 hPa).
+        /// Not calibrated: derived from MoveHpa until a recorded 3-5-3 walk exists.
+        /// </summary>
+        public const float TrendHpa = MoveHpa / 2f;
 
         readonly List<(double T, float Hpa)> _window = new List<(double, float)>();
         float? _baseline;
@@ -85,6 +94,30 @@ namespace IndoorAr
             return System.Math.Abs(level.Value - _baseline.Value) >= MoveHpa
                 ? IndoorBarometerStatus.Moved
                 : IndoorBarometerStatus.Unchanged;
+        }
+
+        /// <summary>
+        /// Up or Down while unsettled pressure ran at least TrendHpa across the window (pressure falls going up).
+        /// None when settled, flat, or without enough samples.
+        /// </summary>
+        public IndoorFloorTrend Trend(double nowS)
+        {
+            var first = _window.FindIndex(sample => sample.T >= nowS - SettleWindowS);
+            if (first < 0 || _window.Count - first < 2 || SettledLevel(nowS) != null) return IndoorFloorTrend.None;
+            var change = _window[_window.Count - 1].Hpa - _window[first].Hpa;
+            if (System.Math.Abs(change) < TrendHpa) return IndoorFloorTrend.None;
+            return change < 0 ? IndoorFloorTrend.Up : IndoorFloorTrend.Down;
+        }
+
+        /// <summary>Signed settled change since the anchor, while the anchor is still comparable.</summary>
+        public bool TryChange(double nowS, out double deltaHpa)
+        {
+            deltaHpa = 0;
+            if (_baseline == null || nowS - _anchoredAtS > MaxAnchorAgeS) return false;
+            var level = SettledLevel(nowS);
+            if (level == null) return false;
+            deltaHpa = level.Value - _baseline.Value;
+            return true;
         }
 
         /// <summary>

@@ -221,7 +221,8 @@ namespace IndoorAr
                 return;
             }
             if (!Application.isEditor && ArSessionLifecycle.LoaderActive) ArXrInputProbe.Probe();
-            _session = new IndoorArSession(request, _localizer.MapCode, _signFirst != null && signLocalization);
+            var signWaitS = signLocalization && (_mlKitOcr != null || _iosOcr != null) ? IndoorFloorFusion.FirstFixWaitS : 0f;
+            _session = new IndoorArSession(request, _localizer.MapCode, _signFirst != null && signLocalization, signWaitS);
             if (_session.State == IndoorArState.Done) return; // MAP_MISMATCH, delivered in Update
             _session.PressureSamplingStopped += StopPressureSampling;
             if (_session.PressureSamplingAllowed) StartPressureSampling();
@@ -467,15 +468,19 @@ namespace IndoorAr
             return !_session.PoseConflictsWithSign(cameraInMap.y, _floorHeights);
         }
 
+        // Every MultiSet request (first and relocalizations) asks the session; host evidence age is optional.
         MultiSetHint? FloorHint()
         {
-            if (_session?.Request.RequestSentAtBootS is not double sentAt || !(sentAt <= _requestObservedAt))
-                return null;
-            var now = RequestClock();
-            if (!double.IsFinite(now) || !(now >= _requestObservedAt)) return null;
-            var floor = _session.HintFloor(now - sentAt);
-            var grid = floor is >= 1 and <= 3 ? Grid(floor) : null;
-            return grid == null ? null : new MultiSetHint(grid.FloorY);
+            if (_session == null) return null;
+            double? sinceLaunch = null;
+            if (_session.Request.RequestSentAtBootS is double sentAt && sentAt <= _requestObservedAt)
+            {
+                var now = RequestClock();
+                if (double.IsFinite(now) && now >= _requestObservedAt) sinceLaunch = now - sentAt;
+            }
+            var floor = _session.HintFloor(sinceLaunch, out var position);
+            var grid = floor is >= IndoorFloorFusion.MinFloor and <= IndoorFloorFusion.MaxFloor ? Grid(floor) : null;
+            return grid == null ? null : new MultiSetHint(grid.FloorY, position);
         }
 
         IndoorWalkGrid Grid(int floor) => _grids.GetValueOrDefault(floor);

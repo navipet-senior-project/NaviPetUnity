@@ -1,0 +1,112 @@
+using UnityEngine;
+
+namespace IndoorAr
+{
+    /// <summary>
+    /// On-device floor estimate. Trust order, highest first: a confirmed sign (until a settled pressure change of
+    /// MoveHpa or MaxAnchorAgeS), then the barometer storey offset from the last anchor (a sign or a provisional pose
+    /// fix), then the caller's own pose height. A lower source never overrides a higher one.
+    /// Pure C# so EditMode tests can drive it; times are seconds on the pressure clock.
+    /// </summary>
+    public sealed class IndoorFloorFusion
+    {
+        /// <summary>How long the first MultiSet request waits for a sign before it goes out unhinted.</summary>
+        public const float FirstFixWaitS = 5f;
+        /// <summary>Hint radius around a directory sign: a sign is readable from a few metres, plus map error.</summary>
+        public const int SignHintRadiusM = 15;
+        /// <summary>Floors the building has; hints outside this range are never sent.</summary>
+        public const int MinFloor = 1;
+        public const int MaxFloor = 5;
+
+        // Floor the barometer anchor belongs to: the last sign, or a provisional pose fix; 0 when none.
+        int _anchorFloor;
+        int _signFloor;
+        Vector3? _signPosition;
+        double _signAtS;
+        bool _signExpired;
+
+        public IndoorFloorBarometer Barometer { get; } = new IndoorFloorBarometer();
+        /// <summary>Floor of the last confirmed sign, valid or not; 0 when none was read since the last tracked move.</summary>
+        public int SignFloor => _signFloor;
+        /// <summary>True while the floor comes from an unhinted pose fix that no sign has confirmed yet.</summary>
+        public bool Provisional { get; private set; }
+
+        /// <summary>
+        /// A confirmed sign. Confirms or corrects a provisional floor and anchors the barometer here (keeping a good
+        /// baseline when the same floor is re-read while unsettled).
+        /// </summary>
+        public void OnSign(int floor, Vector3? positionInMap, double nowS)
+        {
+            if (floor <= 0) return;
+            Barometer.Anchor(nowS, keepIfUnsettled: SignValid(nowS) && _signFloor == floor);
+            _signFloor = floor;
+            _signPosition = positionInMap;
+            _signAtS = nowS;
+            _signExpired = false;
+            _anchorFloor = floor;
+            Provisional = false;
+        }
+
+        public void OnPressure(float hpa, double capturedAtS, double nowS)
+        {
+            Barometer.Sample(hpa, capturedAtS);
+            SignValid(nowS); // latch expiry now, so a later return to the old level cannot revive the sign
+        }
+
+        /// <summary>
+        /// Floor of an accepted pose. Becomes the provisional anchor only when nothing better is held; retried each
+        /// call until pressure is settled enough to anchor.
+        /// </summary>
+        public void OnPoseFix(int floor, double nowS)
+        {
+            if (floor <= 0 || _anchorFloor > 0 && (!Provisional || Barometer.HasAnchor)) return;
+            _anchorFloor = floor;
+            Provisional = true;
+            Barometer.Anchor(nowS);
+        }
+
+        /// <summary>Tracking walked to another floor: the sign and its anchor no longer describe the user.</summary>
+        public void ExpireSign()
+        {
+            _signFloor = 0;
+            _signPosition = null;
+            _anchorFloor = 0;
+            Provisional = false;
+        }
+
+        public bool SignValid(double nowS)
+        {
+            if (_signFloor <= 0 || _signExpired) return false;
+            if (nowS - _signAtS > IndoorFloorBarometer.MaxAnchorAgeS
+                || Barometer.Status(nowS) == IndoorBarometerStatus.Moved) _signExpired = true;
+            return !_signExpired;
+        }
+
+        public IndoorFloorTrend Trend(double nowS) => Barometer.Trend(nowS);
+
+        /// <summary>Best floor from sign or barometer, 0 when neither knows (mid-travel, no anchor, or too old).</summary>
+        public int Floor(double nowS)
+        {
+            if (Trend(nowS) != IndoorFloorTrend.None) return 0;
+            if (SignValid(nowS)) return _signFloor;
+            if (_anchorFloor <= 0 || !Barometer.TryChange(nowS, out var delta)) return 0;
+            if (Mathf.Abs((float)delta) < IndoorFloorBarometer.MoveHpa) return _anchorFloor;
+            return IndoorFloorBarometer.TryStoreyOffset(delta, out var offset) ? Mathf.Max(0, _anchorFloor + offset) : 0;
+        }
+
+        /// <summary>A pose on another floor than the fused one is rejected.</summary>
+        public bool Contradicts(int poseFloor, double nowS)
+        {
+            var floor = Floor(nowS);
+            return floor > 0 && poseFloor != floor;
+        }
+
+        /// <summary>Hint for the next MultiSet request: a floor in 1-5, plus the sign position while the sign is valid.</summary>
+        public bool TryHint(double nowS, out int floor, out Vector3? positionInMap)
+        {
+            floor = Floor(nowS);
+            positionInMap = floor > 0 && SignValid(nowS) ? _signPosition : null;
+            return floor is >= MinFloor and <= MaxFloor;
+        }
+    }
+}
