@@ -619,7 +619,7 @@ public class IndoorArRunnerTests
             Assert.Less(Vector3.Distance((vertices[1] + vertices[2]) * .5f, target + Vector3.up * IndoorRoutePath.LiftM), 1e-4f,
                 "the ribbon stops at the waypoint checked for clearance");
             // Camera height is in the supported eye-height band above Floor 1.
-            Assert.IsTrue(hud.GetComponentsInChildren<UnityEngine.UI.Text>().Any(t => t.text.Contains("Hallway route to VEC 119")));
+            Assert.IsTrue(hud.GetComponentsInChildren<UnityEngine.UI.Text>().Any(t => t.text.Contains("Next: follow the hallway to VEC 119")));
             Assert.IsTrue(hud.GetComponentsInChildren<UnityEngine.UI.Text>(true).Any(t => t.text.Contains("VEC 119")));
 
             camObject.transform.localRotation = Quaternion.LookRotation(Vector3.right);
@@ -1468,6 +1468,16 @@ public class IndoorArRunnerTests
         AssertPath(runner, false);
         AssertGuiding(runner);
         CollectionAssert.Contains(Labels(runner), "Follow the arrow");
+
+        session.OnTrackingLost();
+        Call(runner, "UpdateHud");
+        CollectionAssert.Contains(Labels(runner), "Continue to VEC 136");
+        Assert.IsNull(Field<Vector3[]>(runner, "_route"));
+        AssertPath(runner, false);
+        session.OnLocalized();
+        Call(runner, "UpdateHud");
+        Assert.AreSame(cached, Field<Vector3[]>(runner, "_route"), "recovery reuses the same hallway plan");
+        AssertGuiding(runner);
     }
 
     [Test]
@@ -1618,6 +1628,8 @@ public class IndoorArRunnerTests
     [TestCase(1, "VECelev1B", 2, "VEC217", "elevator")]
     [TestCase(3, "VECelev3B", 2, "VEC217", "elevator")]
     [TestCase(3, "VECstairsF3A", 2, "VEC217", "stairs")]
+    [TestCase(3, "VECstairsF3A", 5, "VEC523", "stairs")]
+    [TestCase(5, "VECstairsF5A", 3, "VEC331", "stairs")]
     [TestCase(3, "VECstairsF3B", 5, "VEC523", "elevator", true)]
     [TestCase(5, "VECelev5B", 3, "VEC331", "elevator", true)]
     public void CrossFloorNavigationFollowsTheSelectedConnectorThroughItsLanding(
@@ -1676,12 +1688,15 @@ public class IndoorArRunnerTests
         if (connectorType == "elevator" && !stepFree) // stairs may legitimately win beside both, so only an elevator case proves the landing check
             Assert.AreEqual(startId, selected.Id, "the elevator the user stands at is not skipped for the stairs");
         if (stepFree) Assert.AreEqual("elevator", selected.Type);
+        if (connectorType == "stairs" && Math.Abs(fromFloor - toFloor) > 1)
+            Assert.AreEqual("stairs", selected.Type);
         var connectorId = selected.Id.Replace(fromFloor.ToString(), toFloor.ToString());
         var hudArea = Field<IndoorHud>(runner, "_hud").transform.Find("HUD Canvas/Safe area");
         StringAssert.Contains(" · to Floor " + toFloor, hudArea.Find("Pin label")
             .GetComponentInChildren<UnityEngine.UI.Text>().text);
         AssertGuiding(runner);
         CollectionAssert.Contains(Labels(runner), "Floor " + fromFloor);
+        CollectionAssert.Contains(Labels(runner), "Next: take the " + selected.Type + " to Floor " + toFloor);
 
         // Far off the scan the camera cannot snap to a walkable cell, so there is no route and no guidance.
         camera.transform.position = startCell + new Vector3(200f, 1.5f, 0f);
@@ -1696,10 +1711,21 @@ public class IndoorArRunnerTests
         Call(runner, "UpdateHud");
         AssertGuiding(runner);
         Assert.IsTrue(hudArea.Find("Pin label").gameObject.activeSelf);
+        Assert.AreSame(route, Field<Vector3[]>(runner, "_route"), "walking off and back does not rebuild the plan");
+
+        var stairs = Field<IndoorStairsLeg.Route>(runner, "_stairsRoute");
+        if (selected.Type == "stairs")
+        {
+            camera.transform.position = (stairs.Points[1] + stairs.Points[2]) * .5f + Vector3.up * 1.6f;
+            Call(runner, "UpdateHud");
+            Assert.AreSame(stairs.Points, Field<Vector3[]>(runner, "_route"), "the cached three-dimensional flight is active");
+            Assert.AreEqual(1, _host.GetComponent<RunnerFakeLocalizer>().AttemptCount);
+        }
 
         var landing = IndoorRoomIdentityMatcher.FloorConnectors(directory, toFloor)
             .Single(c => c.Id == connectorId).PositionInMap;
         Assert.IsTrue(grids[toFloor].TryApproach(landing, out var landingCell));
+        if (selected.Type == "stairs") landingCell = stairs.Exit[0];
         camera.transform.position = landingCell + Vector3.up * 1.5f;
         camera.transform.LookAt(door);
         Call(runner, "UpdateHud");
@@ -1708,6 +1734,7 @@ public class IndoorArRunnerTests
             var localizer = _host.GetComponent<RunnerFakeLocalizer>();
             Assert.IsNull(Field<Vector3[]>(runner, "_route"), "pose height alone cannot unlock the exit");
             AssertPath(runner, false);
+            CollectionAssert.Contains(Labels(runner), "Take the elevator");
             Assert.AreEqual(1, localizer.AttemptCount);
 
             localizer.DeferAnswer = true;
@@ -1743,6 +1770,8 @@ public class IndoorArRunnerTests
             Call(runner, "UpdateHud");
         }
         Assert.IsNotNull(Field<Vector3[]>(runner, "_route"));
+        if (selected.Type == "stairs")
+            Assert.AreSame(stairs.Exit, Field<Vector3[]>(runner, "_route"), "the destination hallway was planned at launch");
         Assert.IsNull(Field<string>(runner, "_floorChange"));
         Assert.AreEqual(door, pin.position);
         Assert.IsTrue(pin.gameObject.activeSelf);

@@ -339,8 +339,8 @@ namespace IndoorAr
                     }
                     if (view.WrongFloor)
                         return view.FloorChange == null ? "You are on a different floor"
-                            : DistanceLabel(view.DistanceM) + " · Take the " + view.FloorChange + " to Floor " + view.Floor;
-                    if (view.FollowingRoute) return DistanceLabel(view.DistanceM) + " · Hallway route to " + view.Destination;
+                            : "Next: take the " + view.FloorChange + " to Floor " + view.Floor;
+                    if (view.FollowingRoute) return "Next: follow the hallway to " + view.Destination;
                     return "Arrow points to the room";
                 default: return RoomLine(view);
             }
