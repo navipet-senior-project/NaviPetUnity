@@ -775,15 +775,15 @@ namespace IndoorAr.Tests
         }
 
         [Test]
-        public void RoomSignCopyIsApproximateAndCatchesTheWrongFloor()
+        public void RoomSignShowsNoSignCopyAndCatchesTheWrongFloor()
         {
             var near = SignView("VEC120", "floor_1");
             Assert.AreEqual(IndoorHudState.Scanning, near.State, "a sign never shows the arrow");
-            Assert.AreEqual("Room VEC 120 detected · Floor 1", near.TitleOverride);
-            Assert.AreEqual("From the room sign. AR is still aligning", near.DetailOverride);
+            Assert.IsNull(near.TitleOverride, "no OCR UI");
+            Assert.IsNull(near.DetailOverride);
 
             var upstairs = SignView("VEC215", "floor_2");
-            Assert.AreEqual("Room VEC 215 detected · Floor 2", upstairs.TitleOverride);
+            Assert.IsNull(upstairs.TitleOverride);
             Assert.AreEqual("VEC 119 is on Floor 1", upstairs.DetailOverride);
             Assert.IsTrue(upstairs.WrongFloor, "the sign's floor, not the camera height, decides");
 
@@ -792,8 +792,8 @@ namespace IndoorAr.Tests
             Assert.AreEqual("Found the VEC 119 sign · Floor 1", door.DetailOverride);
 
             var localize = SignView("VEC215", "floor_2", localizeOnly: true);
-            Assert.AreEqual("Room VEC 215 detected · Floor 2", localize.TitleOverride, "localize mode has no wrong floor");
-            Assert.AreEqual("From the room sign. AR is still aligning", localize.DetailOverride);
+            Assert.IsNull(localize.TitleOverride);
+            Assert.IsNull(localize.DetailOverride, "localize mode has no wrong floor");
         }
 }
 }
