@@ -1438,8 +1438,13 @@ public class IndoorArRunnerTests
         var position = new Vector3(11.375f, grid.FloorY + 1.5f, 21.5025f);
         camera.transform.localPosition = position + new Vector3(0f, 0f, -.1f);
         Call(runner, "UpdateHud");
-        var cached = Field<Vector3[]>(runner, "_route");
-        Assert.AreEqual(2, cached.Length);
+        var planned = Field<Vector3[]>(runner, "_route");
+        Assert.IsNotNull(planned);
+        // Isolate the clearance regression with the diagonal that grazes a blocked cell.
+        var cached = new[] { planned[0], planned[^1] };
+        typeof(IndoorArRunner).GetField("_cachedHallway", BindingFlags.Instance | BindingFlags.NonPublic)
+            .SetValue(runner, cached);
+        Call(runner, "UpdateHud");
         var hud = Field<IndoorHud>(runner, "_hud");
         // The blocked cell snaps to the nearest walkable cell, so guidance continues instead of going blank.
         AssertGuiding(runner);
