@@ -51,8 +51,13 @@ namespace IndoorAr.Editor
                 Box("Ceiling light", new Vector3(0, 2.9f, 1 + i * 3), new Vector3(1.2f, .04f, .35f), Color.white);
             }
             var pin = Pin(camera);
+            var motion = pin.GetComponent<IndoorPinMotion>();
             var states = (IndoorHudPreview[])Enum.GetValues(typeof(IndoorHudPreview));
+            const int pinFrames = 24;
+            var framesFolder = Path.Combine(folder, "pin-frames");
+            var webpPath = Path.Combine(folder, "destination-pin.webp");
             int index = 0, frames = 0;
+            bool animating = false;
             IndoorHud hud = null;
             IndoorRoutePath path = null;
             // Floor top is y = -.02: the corridor box. The route walks down the hallway to the pin.
@@ -63,6 +68,7 @@ namespace IndoorAr.Editor
             {
                 try
                 {
+                    var state = animating ? IndoorHudPreview.DirectionToRoom : states[index];
                     if (hud == null)
                     {
                         hud = new GameObject("HUD").AddComponent<IndoorHud>();
@@ -72,10 +78,10 @@ namespace IndoorAr.Editor
                         canvas.renderMode = RenderMode.ScreenSpaceCamera;
                         canvas.planeDistance = .5f;
                         Canvas.ForceUpdateCanvases();
-                        var view = MockIndoorRoute.Snapshot(states[index], 1, IndoorArRunner.PinLabelAnchor(pin));
+                        var view = MockIndoorRoute.Snapshot(state, 1, IndoorArRunner.PinLabelAnchor(pin));
                         view.WorldPin = pin;
                         // Only the route state draws the floor path, as on the phone.
-                        if (states[index] == IndoorHudPreview.DirectionToRoom)
+                        if (state == IndoorHudPreview.DirectionToRoom)
                         {
                             path = new IndoorRoutePath(null);
                             view.FollowingRoute = true;
@@ -85,21 +91,40 @@ namespace IndoorAr.Editor
                         hud.Show(view, path);
                     }
                     Canvas.ForceUpdateCanvases();
+                    if (animating) motion.Apply(index * IndoorPinMotion.PeriodSeconds / pinFrames);
                     camera.Render();
                     if (++frames < 4) { EditorApplication.QueuePlayerLoopUpdate(); return; }
                     RenderTexture.active = camera.targetTexture;
                     var image = new Texture2D(720, 1280, TextureFormat.RGB24, false);
                     image.ReadPixels(new Rect(0, 0, 720, 1280), 0, 0); image.Apply();
-                    File.WriteAllBytes(Path.Combine(folder, states[index].ToString().ToLowerInvariant() + ".png"), image.EncodeToPNG());
+                    var file = animating
+                        ? Path.Combine(framesFolder, "pin-" + index.ToString("000") + ".png")
+                        : Path.Combine(folder, state.ToString().ToLowerInvariant() + ".png");
+                    File.WriteAllBytes(file, image.EncodeToPNG());
                     UnityEngine.Object.DestroyImmediate(image);
+                    frames = 0;
+                    if (animating)
+                    {
+                        if (++index < pinFrames) { EditorApplication.QueuePlayerLoopUpdate(); return; }
+                        motion.Apply(0f);
+                        EncodeWebp(framesFolder, pinFrames, webpPath);
+                        Directory.Delete(framesFolder, true);
+                        UnityEngine.Object.DestroyImmediate(hud.gameObject);
+                        path?.Dispose(); path = null; hud = null;
+                        EditorApplication.update -= update;
+                        RenderTexture.active = null; camera.targetTexture.Release();
+                        Debug.Log("[IndoorHud] screenshots and pin WebP saved to " + folder);
+                        EditorApplication.Exit(0);
+                        return;
+                    }
                     UnityEngine.Object.DestroyImmediate(hud.gameObject);
                     path?.Dispose(); path = null;
-                    hud = null; frames = 0;
+                    hud = null;
                     if (++index < states.Length) { EditorApplication.QueuePlayerLoopUpdate(); return; }
-                    EditorApplication.update -= update;
-                    RenderTexture.active = null; camera.targetTexture.Release();
-                    Debug.Log("[IndoorHud] screenshots saved to " + folder);
-                    EditorApplication.Exit(0);
+                    index = 0;
+                    animating = true;
+                    Directory.CreateDirectory(framesFolder);
+                    EditorApplication.QueuePlayerLoopUpdate();
                 }
                 catch (Exception error)
                 {
@@ -111,6 +136,30 @@ namespace IndoorAr.Editor
             EditorApplication.update += update;
             EditorApplication.QueuePlayerLoopUpdate();
         }
+
+        // A looping WebP of the pin over one animation period, built with WebP's own encoder.
+        static void EncodeWebp(string framesFolder, int frameCount, string output)
+        {
+            var encoder = File.Exists("/opt/homebrew/bin/img2webp") ? "/opt/homebrew/bin/img2webp" : "img2webp";
+            var arguments = "-loop 0 -d 42 -lossy -q 75 -m 6 -o \"" + output + "\"";
+            for (var i = 0; i < frameCount; i++)
+                arguments += " \"" + Path.Combine(framesFolder, "pin-" + i.ToString("000") + ".png") + "\"";
+            var start = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = encoder,
+                Arguments = arguments,
+                UseShellExecute = false,
+                RedirectStandardError = true,
+                RedirectStandardOutput = true,
+                CreateNoWindow = true
+            };
+            using var process = System.Diagnostics.Process.Start(start);
+            var error = process.StandardError.ReadToEnd();
+            process.WaitForExit();
+            if (process.ExitCode != 0)
+                throw new Exception("img2webp failed (" + process.ExitCode + "): " + error);
+        }
+
         // The runner's own pin, core turned to the camera as on the phone.
         static Transform Pin(Camera camera)
         {

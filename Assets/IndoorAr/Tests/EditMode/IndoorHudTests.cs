@@ -517,6 +517,30 @@ namespace IndoorAr.Tests
         }
 
         [Test]
+        public void PinBobAndSwayStayBoundedAndRepeatEveryPeriod()
+        {
+            var lowest = float.MaxValue;
+            var highest = float.MinValue;
+            var mostSway = 0f;
+            for (var i = 0; i <= 100; i++)
+            {
+                var time = i * .013f;
+                var bob = IndoorPinMotion.BobOffset(time);
+                var sway = IndoorPinMotion.SwayYaw(time);
+                Assert.That(bob, Is.InRange(0f, IndoorPinMotion.BobMeters));
+                Assert.That(Mathf.Abs(sway), Is.LessThanOrEqualTo(IndoorPinMotion.SwayDegrees));
+                Assert.AreEqual(bob, IndoorPinMotion.BobOffset(time + IndoorPinMotion.PeriodSeconds), 1e-4f);
+                Assert.AreEqual(sway, IndoorPinMotion.SwayYaw(time + IndoorPinMotion.PeriodSeconds), 1e-4f);
+                lowest = Mathf.Min(lowest, bob);
+                highest = Mathf.Max(highest, bob);
+                mostSway = Mathf.Max(mostSway, Mathf.Abs(sway));
+            }
+            Assert.AreEqual(0f, lowest, .01f);
+            Assert.AreEqual(IndoorPinMotion.BobMeters, highest, .01f);
+            Assert.AreEqual(IndoorPinMotion.SwayDegrees, mostSway, .5f);
+        }
+
+        [Test]
         public void PinIgnoresTinyCorrectionsAndEasesLargerOnes()
         {
             var at = Vector3.zero;
