@@ -33,6 +33,7 @@ namespace IndoorAr
     {
         public const float SnapRadiusM = 1.6f;
         const float TurnCost = 12f;
+        const float MinSideStepM = .5f;
         static readonly Vector2Int[] Directions =
         {
             Vector2Int.right, Vector2Int.up, Vector2Int.left, Vector2Int.down
@@ -179,7 +180,7 @@ namespace IndoorAr
 
         /// <summary>
         /// A* over 4-connected cells and headings, with a cost for turns and for walking close to walls.
-        /// The first point is where the camera snapped onto the floor and the last is where the goal snapped.
+        /// Hallway legs use grid axes and meet the camera and goal with short perpendicular steps when needed.
         /// </summary>
         public bool TryRoute(Vector3 from, Vector3 to, out Vector3[] waypoints)
         {
@@ -194,8 +195,76 @@ namespace IndoorAr
                     kept.Add(CenterOf(cells[i].x, cells[i].y));
             }
             kept.Add(CenterOf(cells[cells.Count - 1].x, cells[cells.Count - 1].y));
+            if (kept.Count == 2 && cells.Count > 1)
+                CenterStraightLeg(cells[0], cells[^1], kept);
+            FitSideStep(kept, from, atStart: true);
+            FitSideStep(kept, to, atStart: false);
             waypoints = kept.ToArray();
             return true;
+        }
+
+        void CenterStraightLeg(Vector2Int start, Vector2Int goal, List<Vector3> route)
+        {
+            var delta = goal - start;
+            var along = new Vector2Int(Math.Sign(delta.x), Math.Sign(delta.y));
+            var side = new Vector2Int(-along.y, along.x);
+            var length = Mathf.Abs(delta.x) + Mathf.Abs(delta.y);
+            var maxShift = Mathf.Min(Mathf.FloorToInt(SnapRadiusM / _floor.cell), length - 1);
+            var lane = Vector2Int.zero;
+            var best = LaneCost(lane);
+            for (var sign = -1; sign <= 1; sign += 2)
+                for (var shift = 1; shift <= maxShift; shift++)
+                {
+                    var offset = side * (shift * sign);
+                    var entry = start + offset;
+                    var exit = goal + offset;
+                    if (!IsWalkable(entry.x, entry.y) || !IsWalkable(exit.x, exit.y)) break;
+                    // Side steps add distance, but count as part of getting onto or off the lane.
+                    var cost = LaneCost(offset) + 2f * shift;
+                    if (cost >= best) continue;
+                    lane = offset;
+                    best = cost;
+                }
+            if (lane == Vector2Int.zero) return;
+            route.Insert(1, CenterOf(start.x + lane.x, start.y + lane.y));
+            route.Insert(2, CenterOf(goal.x + lane.x, goal.y + lane.y));
+
+            float LaneCost(Vector2Int offset)
+            {
+                var cost = 0f;
+                var cell = start + offset;
+                for (var i = 0; i <= length; i++, cell += along)
+                {
+                    if (!IsWalkable(cell.x, cell.y)) return float.PositiveInfinity;
+                    cost += _wallCost[cell.y * _floor.width + cell.x];
+                }
+                return cost;
+            }
+        }
+
+        void FitSideStep(List<Vector3> route, Vector3 endpoint, bool atStart)
+        {
+            if (route.Count < 3) return;
+            var end = atStart ? 0 : route.Count - 1;
+            var direction = atStart ? 1 : -1;
+            var joint = end + direction;
+            var next = joint + direction;
+            var step = Vector3.Distance(route[end], route[joint]);
+            var leg = route[next] - route[joint];
+            if (step > SnapRadiusM || step >= leg.magnitude) return;
+
+            endpoint.y = FloorY;
+            var axis = leg.normalized;
+            var foot = route[joint] + Vector3.Dot(endpoint - route[joint], axis) * axis;
+            if (LineIsClear(endpoint, foot) && LineIsClear(foot, route[next]))
+            {
+                route[end] = endpoint;
+                route[joint] = foot;
+                step = Vector3.Distance(endpoint, foot);
+            }
+            // Keep a short corner if the camera needs it to get around a wall.
+            if (step < MinSideStepM - 1e-5f && (!atStart || LineIsClear(route[end], route[next])))
+                route.RemoveAt(end);
         }
 
         List<Vector2Int> Search(int sx, int sz, int gx, int gz)
