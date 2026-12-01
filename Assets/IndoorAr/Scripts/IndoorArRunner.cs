@@ -632,6 +632,8 @@ namespace IndoorAr
                 HasSignLocalizer = localizationMode == IndoorLocalizationMode.SignFirst,
                 ElevatorExitPending = _elevatorExitPending && _session.State == IndoorArState.Localizing,
                 ElevatorExitOffline = _session.ElevatorExitOffline,
+                ElevatorBarometerFloor = _plan.ElevatorLeg is { AwaitingExit: true }
+                    ? _session.Fusion.SettledBarometerFloor(_session.PressureClock()) : 0,
                 SignsCanPose = signLocalization && _signFirst?.SignsCanPose == true,
                 ScanTooFast = SampleScanMotion(),
             };

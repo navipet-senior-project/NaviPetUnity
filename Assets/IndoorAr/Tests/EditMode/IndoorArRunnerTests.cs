@@ -1816,20 +1816,36 @@ public class IndoorArRunnerTests
             Assert.AreEqual(1, localizer.AttemptCount);
 
             localizer.DeferAnswer = true;
+            const string wrongFloorPrompt = "This is the 4th floor. Take the elevator to the 3rd floor.";
             if (usePressure)
             {
+                void SettleAt(float pressure)
+                {
+                    var until = clock + 12;
+                    for (; clock < until; clock++) session.OnPressure(pressure, clock);
+                    Call(runner, "Update");
+                }
+
                 camera.transform.position = new Vector3(landingCell.x, grids[4].FloorY + 1.5f, landingCell.z);
                 for (; clock < 20; clock++) session.OnPressure(1000f + .16f * (float)(clock - 14), clock);
                 Call(runner, "Update");
+                CollectionAssert.DoesNotContain(Labels(runner), wrongFloorPrompt);
                 Assert.AreEqual(1, localizer.AttemptCount, "no request while the elevator is moving");
                 AssertPath(runner, false);
+
+                SettleAt(1000.47f);
+                CollectionAssert.Contains(Labels(runner), wrongFloorPrompt);
+                Assert.AreEqual(1, localizer.AttemptCount, "no request on the wrong floor");
+                AssertPath(runner, false);
+
                 camera.transform.position = landingCell + Vector3.up * 1.5f;
-                for (; clock < 35; clock++) session.OnPressure(1000.94f, clock);
+                SettleAt(1000.94f);
             }
             else session.OnSignFloor(toFloor, door);
             Call(runner, "Update");
             Assert.AreEqual(IndoorArState.Localizing, session.State);
             Assert.AreEqual(2, localizer.AttemptCount, "one relocalization after arrival evidence");
+            CollectionAssert.DoesNotContain(Labels(runner), wrongFloorPrompt);
             if (!signFirst) Assert.AreEqual(1, localizer.ElevatorExitCalls);
             Assert.AreEqual(toFloor, session.HintFloor(null, out var position));
             Assert.AreEqual(usePressure ? (Vector3?)null : door, position);
@@ -2178,6 +2194,42 @@ public class IndoorArRunnerTests
     }
 
     [Test]
+    public void SettledWrongFloorTakesPriorityOverThePendingElevatorExitPrompt()
+    {
+        var exit = AtElevatorExit(signsCanPose: true, online: true);
+        CollectionAssert.Contains(Labels(exit.Runner), LiveDoorHud.PointAtSignDetail);
+        double clock = 0;
+        exit.Session.PressureClock = () => clock;
+        void SettleAt(float pressure)
+        {
+            var until = clock + 12;
+            for (; clock < until; clock++) exit.Session.OnPressure(pressure, clock);
+            Call(exit.Runner, "Update");
+        }
+
+        SettleAt(1000f);
+        exit.Session.OnSignFloor(5); // Anchor pressure at the target before leaving it.
+        SettleAt(1000.47f);
+        const string wrongFloorPrompt = "This is the 4th floor. Take the elevator to the 5th floor.";
+        CollectionAssert.Contains(Labels(exit.Runner), wrongFloorPrompt);
+        CollectionAssert.DoesNotContain(Labels(exit.Runner), LiveDoorHud.PointAtSignDetail);
+        Assert.AreEqual(2, exit.Inner.AttemptCount);
+        AssertPath(exit.Runner, false);
+
+        SettleAt(1000.94f);
+        CollectionAssert.DoesNotContain(Labels(exit.Runner), wrongFloorPrompt);
+        CollectionAssert.Contains(Labels(exit.Runner), "Take the elevator");
+        AssertPath(exit.Runner, false);
+
+        SettleAt(1000f);
+        CollectionAssert.Contains(Labels(exit.Runner), LiveDoorHud.PointAtSignDetail);
+        CollectionAssert.DoesNotContain(Labels(exit.Runner), wrongFloorPrompt);
+        Assert.AreEqual(2, exit.Inner.AttemptCount);
+        exit.Inner.CompleteLocalized(.73f);
+        AssertExitPathDrawn(exit);
+    }
+
+    [Test]
     public void ASignFixOnAnotherFloorDoesNotConfirmTheElevatorExit()
     {
         var exit = AtElevatorExit(signsCanPose: true, online: false);
@@ -2189,6 +2241,8 @@ public class IndoorArRunnerTests
         Assert.AreEqual(IndoorArState.Localizing, exit.Session.State);
         Assert.IsNull(Plan(exit.Runner).Route);
         AssertPath(exit.Runner, false);
+        CollectionAssert.Contains(Labels(exit.Runner), LiveDoorHud.PointAtSignDetail);
+        CollectionAssert.DoesNotContain(Labels(exit.Runner), "This is the 4th floor. Take the elevator to the 5th floor.");
         exit.Session.OnSignFloor(5);
         Assert.AreEqual(IndoorSignPoseStatus.Ok, exit.Signs.ObservePose(SignAt(exit, 5)));
         AssertExitPathDrawn(exit);

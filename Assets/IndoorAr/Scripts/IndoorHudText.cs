@@ -23,6 +23,9 @@ namespace IndoorAr
         /// <summary>The one wording for the user's own floor: "You're on the 3rd floor".</summary>
         public static string CurrentFloorLine(int floor) => "You're on the " + Ordinal(floor) + " floor";
 
+        internal static string WrongElevatorFloorLine(int currentFloor, int targetFloor) =>
+            $"This is the {Ordinal(currentFloor)} floor. Take the elevator to the {Ordinal(targetFloor)} floor.";
+
         static string Ordinal(int n) => n + (n % 100 / 10 == 1 ? "th" : (n % 10) switch { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" });
 
         static string RoomLine(IndoorHudView view) => view.Outdoor ? view.Destination : view.Destination + " · Floor " + view.Floor;
