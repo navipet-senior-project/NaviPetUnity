@@ -12,6 +12,7 @@ namespace IndoorAr
         public float cell;
         public float originX;
         public float originZ;
+        public float hallwayAngleDeg; // Unity yaw about (originX, floorY, originZ).
         public int width;
         public int height;
         /// <summary>One string per z row, '1' walkable, '0' not. Built from the scan mesh by IndoorWalkGridExport.</summary>
@@ -33,7 +34,16 @@ namespace IndoorAr
         public const float SnapRadiusM = 1.6f;
         readonly IndoorWalkFloor _floor;
 
-        IndoorWalkGrid(IndoorWalkFloor floor) { _floor = floor; }
+        readonly float _cos;
+        readonly float _sin;
+
+        IndoorWalkGrid(IndoorWalkFloor floor)
+        {
+            _floor = floor;
+            var radians = floor.hallwayAngleDeg * Mathf.Deg2Rad;
+            _cos = Mathf.Cos(radians);
+            _sin = Mathf.Sin(radians);
+        }
 
         public float FloorY => _floor.floorY;
 
@@ -47,6 +57,7 @@ namespace IndoorAr
                 foreach (var f in floors)
                     if (f != null && f.floor > 0 && f.cell > 0f && f.width > 0 && f.height > 0
                         && f.rows != null && f.rows.Length == f.height && Array.TrueForAll(f.rows, row => row?.Length == f.width)
+                        && !float.IsNaN(f.hallwayAngleDeg) && !float.IsInfinity(f.hallwayAngleDeg)
                         && !float.IsNaN(f.floorY) && !float.IsInfinity(f.floorY))
                         grids[f.floor] = new IndoorWalkGrid(f);
             return grids;
@@ -55,17 +66,37 @@ namespace IndoorAr
         public bool IsWalkable(int x, int z) =>
             x >= 0 && z >= 0 && x < _floor.width && z < _floor.height && _floor.rows[z][x] == '1';
 
-        public int ColumnOf(float worldX) => Mathf.FloorToInt((worldX - _floor.originX) / _floor.cell);
-        public int RowOf(float worldZ) => Mathf.FloorToInt((worldZ - _floor.originZ) / _floor.cell);
+        // Single-coordinate overloads are for the unrotated grid.
+        public int ColumnOf(float worldX) => ColumnOfOffset(worldX - _floor.originX);
+        public int RowOf(float worldZ) => RowOfOffset(worldZ - _floor.originZ);
+        public int ColumnOf(Vector3 world) => ColumnOfOffset(GridOffset(world).x);
+        public int RowOf(Vector3 world) => RowOfOffset(GridOffset(world).y);
 
-        public Vector3 CenterOf(int x, int z) => new Vector3(
-            _floor.originX + (x + .5f) * _floor.cell, _floor.floorY, _floor.originZ + (z + .5f) * _floor.cell);
+        int ColumnOfOffset(float x) => Mathf.FloorToInt(x / _floor.cell);
+        int RowOfOffset(float z) => Mathf.FloorToInt(z / _floor.cell);
+
+        Vector2 GridOffset(Vector3 world)
+        {
+            var x = world.x - _floor.originX;
+            var z = world.z - _floor.originZ;
+            return new Vector2(_cos * x - _sin * z, _sin * x + _cos * z);
+        }
+
+        Vector2 CenterOffset(int x, int z) => new Vector2((x + .5f) * _floor.cell, (z + .5f) * _floor.cell);
+
+        public Vector3 CenterOf(int x, int z)
+        {
+            var cell = CenterOffset(x, z);
+            return new Vector3(_floor.originX + (_cos * cell.x + _sin * cell.y), _floor.floorY,
+                _floor.originZ + (-_sin * cell.x + _cos * cell.y));
+        }
 
         /// <summary>Nearest walkable cell within the snap radius, or false when the point is not near the scanned floor.</summary>
         public bool TrySnap(Vector3 world, out int cx, out int cz)
         {
-            var x0 = ColumnOf(world.x);
-            var z0 = RowOf(world.z);
+            var offset = GridOffset(world);
+            var x0 = ColumnOfOffset(offset.x);
+            var z0 = RowOfOffset(offset.y);
             var reach = Mathf.CeilToInt(SnapRadiusM / _floor.cell);
             var best = float.MaxValue;
             cx = cz = -1;
@@ -214,23 +245,25 @@ namespace IndoorAr
             return path;
         }
 
-        bool LineIsClear(Vector3 a, Vector3 b)
+        bool LineIsClear(Vector3 start, Vector3 end)
         {
-            var x = ColumnOf(a.x);
-            var z = RowOf(a.z);
-            var gx = ColumnOf(b.x);
-            var gz = RowOf(b.z);
+            var a = GridOffset(start);
+            var b = GridOffset(end);
+            var x = ColumnOfOffset(a.x);
+            var z = RowOfOffset(a.y);
+            var gx = ColumnOfOffset(b.x);
+            var gz = RowOfOffset(b.y);
             if (!IsWalkable(x, z) || !IsWalkable(gx, gz)) return false;
             var dx = (double)b.x - a.x;
-            var dz = (double)b.z - a.z;
+            var dz = (double)b.y - a.y;
             var stepX = Math.Sign(dx);
             var stepZ = Math.Sign(dz);
             var deltaX = stepX == 0 ? double.PositiveInfinity : _floor.cell / Math.Abs(dx);
             var deltaZ = stepZ == 0 ? double.PositiveInfinity : _floor.cell / Math.Abs(dz);
             var nextX = stepX == 0 ? double.PositiveInfinity
-                : (_floor.originX + (x + (stepX > 0 ? 1 : 0)) * (double)_floor.cell - a.x) / dx;
+                : ((x + (stepX > 0 ? 1 : 0)) * (double)_floor.cell - a.x) / dx;
             var nextZ = stepZ == 0 ? double.PositiveInfinity
-                : (_floor.originZ + (z + (stepZ > 0 ? 1 : 0)) * (double)_floor.cell - a.z) / dz;
+                : ((z + (stepZ > 0 ? 1 : 0)) * (double)_floor.cell - a.y) / dz;
             while (x != gx || z != gz)
             {
                 if (Math.Abs(nextX - nextZ) < 1e-10)
@@ -258,8 +291,8 @@ namespace IndoorAr
 
         internal bool IsRibbonClear(Vector3 start, Vector3 end, float width)
         {
-            var a = new Vector2(start.x, start.z);
-            var b = new Vector2(end.x, end.z);
+            var a = GridOffset(start);
+            var b = GridOffset(end);
             var axis = (b - a).normalized;
             var side = new Vector2(-axis.y, axis.x);
             var halfWidth = width * .5f;
@@ -271,12 +304,11 @@ namespace IndoorAr
             var cellHalf = _floor.cell * .5f;
             var alongReach = halfLength + cellHalf * (Mathf.Abs(axis.x) + Mathf.Abs(axis.y));
             var acrossReach = halfWidth + cellHalf * (Mathf.Abs(side.x) + Mathf.Abs(side.y));
-            for (var z = RowOf(min.y); z <= RowOf(max.y); z++)
-                for (var x = ColumnOf(min.x); x <= ColumnOf(max.x); x++)
+            for (var z = RowOfOffset(min.y); z <= RowOfOffset(max.y); z++)
+                for (var x = ColumnOfOffset(min.x); x <= ColumnOfOffset(max.x); x++)
                 {
                     if (IsWalkable(x, z)) continue;
-                    var cell = CenterOf(x, z);
-                    var delta = new Vector2(cell.x, cell.z) - mid;
+                    var delta = CenterOffset(x, z) - mid;
                     if (Mathf.Abs(Vector2.Dot(delta, axis)) < alongReach
                         && Mathf.Abs(Vector2.Dot(delta, side)) < acrossReach) return false;
                 }
@@ -300,7 +332,11 @@ namespace IndoorAr
             TryNextWaypoint(route, camera, lookAhead, out waypoint, out _);
 
         /// <summary>The camera's cell is walkable. When it is not, no waypoint has a clear segment from the camera.</summary>
-        public bool IsWalkableAt(Vector3 world) => IsWalkable(ColumnOf(world.x), RowOf(world.z));
+        public bool IsWalkableAt(Vector3 world)
+        {
+            var offset = GridOffset(world);
+            return IsWalkable(ColumnOfOffset(offset.x), RowOfOffset(offset.y));
+        }
 
         /// <param name="index">Index in route of the waypoint returned, or -1.</param>
         public bool TryNextWaypoint(Vector3[] route, Vector3 camera, float lookAhead, out Vector3 waypoint, out int index)
