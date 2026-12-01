@@ -40,11 +40,39 @@ namespace IndoorAr.Tests
             session.OnPressure(1000f, now);
             now = 1;
             session.OnPressure(999.7f, now);
-            var moving = LiveDoorHud.Compose(new IndoorGuidanceFrame(session, Vector3.zero, Vector3.forward, 0f));
+            var moving = LiveDoorHud.Compose(new IndoorGuidanceFrame(session, Vector3.zero, Vector3.forward, 0f) { FloorBanner = true });
             Assert.AreEqual(IndoorFloorTrend.Up, moving.FloorTrend);
+            Assert.AreEqual("Moving up", moving.FloorTrendText);
+            Assert.IsNull(moving.CurrentFloorText);
+            Assert.IsNull(moving.FloorBannerText);
             now = 12;
             Assert.AreEqual(IndoorFloorTrend.None,
                 LiveDoorHud.Compose(new IndoorGuidanceFrame(session, Vector3.zero, Vector3.forward, 0f)).FloorTrend);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void HudKeepsThePoseFloorWithNoBarometerOrOnlyPostureShifts(bool hasBarometer)
+        {
+            var request = new IndoorArRequest { mapCode = "VEC", frame = IndoorArContract.Frame };
+            double now = 0;
+            var session = new IndoorArSession(request, "VEC") { PressureClock = () => now };
+            session.OnArSupport(true);
+            session.OnAuthenticated();
+            session.OnLocalized();
+            var floors = new[] { (3, 0f) };
+            var camera = Vector3.up * 1.5f;
+            session.OnTrackedPose(camera.y, floors);
+
+            for (var second = 0; second < 25; second++)
+            {
+                now = second;
+                if (hasBarometer) session.OnPressure(second < 12 || second % 2 == 0 ? 1000f : 1000.12f, now);
+                var currentFloor = session.CurrentFloor(camera.y, floors);
+                var view = LiveDoorHud.Compose(new IndoorGuidanceFrame(session, camera, Vector3.forward, 0f, currentFloor));
+                Assert.AreEqual("You're on the 3rd floor", view.CurrentFloorText);
+                Assert.IsNull(view.FloorTrendText);
+            }
         }
 
         [Test]
@@ -131,13 +159,18 @@ namespace IndoorAr.Tests
 
         static string[] OutdoorTexts(IndoorHudView view)
         {
+            IndoorHudText.Apply(view);
+            return RenderedTexts(view);
+        }
+
+        static string[] RenderedTexts(IndoorHudView view)
+        {
             var cameraObject = new GameObject("Camera", typeof(Camera));
             var root = new GameObject("HUD");
             try
             {
                 var hud = root.AddComponent<IndoorHud>();
                 hud.Initialize(cameraObject.GetComponent<Camera>());
-                IndoorHudText.Apply(view);
                 hud.Show(view);
                 return Texts(root);
             }
@@ -963,6 +996,60 @@ namespace IndoorAr.Tests
             var localize = SignView("VEC215", "floor_2", localizeOnly: true);
             Assert.AreEqual("Scanning the hallway", localize.Title);
             Assert.AreEqual("Move your phone slowly across the hallway", localize.Detail, "localize mode has no wrong floor");
+        }
+
+        [TestCase("step-free", "Step-free route unavailable")]
+        [TestCase("auth", "AR sign-in failed")]
+        [TestCase("localization", "Couldn't find your position")]
+        public void WrongElevatorFloorDoesNotReplaceAFailureCard(string failure, string title)
+        {
+            var frame = new IndoorGuidanceFrame
+            {
+                State = failure == "localization" ? IndoorArState.Localizing : IndoorArState.Done,
+                Floor = 5,
+                Leg = new IndoorGuidanceLeg
+                {
+                    StartFloor = 3, AwaitingElevatorExit = true, Connector = IndoorRoutePlan.Elevator,
+                },
+                ElevatorExitPending = failure == "localization",
+                ElevatorBarometerFloor = 4,
+                StepFreeUnavailable = failure == "step-free",
+                AuthFailed = failure == "auth",
+                LocalizationFailed = failure == "localization",
+            };
+            var view = LiveDoorHud.Compose(frame);
+            Assert.AreEqual(IndoorHudState.NotFound, view.State);
+            Assert.AreEqual(title, view.Title);
+            StringAssert.DoesNotContain("This is the 4th floor", view.Detail);
+        }
+
+        [Test]
+        public void FloorChangeRendersTheFloorSentenceOnlyOnce()
+        {
+            var texts = RenderedTexts(MockIndoorRoute.Snapshot(IndoorHudPreview.FloorChanged, 1));
+            Assert.AreEqual(1, texts.Count(text => text == "You're on the 1st floor"));
+        }
+
+        [TestCase(1, "You're on the 1st floor")]
+        [TestCase(2, "You're on the 2nd floor")]
+        [TestCase(3, "You're on the 3rd floor")]
+        [TestCase(4, "You're on the 4th floor")]
+        [TestCase(5, "You're on the 5th floor")]
+        public void CurrentFloorReadsAsAnOrdinalSentence(int floor, string expected)
+        {
+            var view = new IndoorHudView { State = IndoorHudState.Straight, Destination = "VEC 119", Floor = 1, CurrentFloor = floor };
+            IndoorHudText.Apply(view, floorBanner: true);
+            Assert.AreEqual(expected, view.CurrentFloorText);
+            Assert.AreEqual(expected, view.FloorBannerText);
+        }
+
+        [Test]
+        public void NoFloorTextBeforeTheFirstFloorIsKnown()
+        {
+            var view = new IndoorHudView { State = IndoorHudState.Scanning, Destination = "VEC 119", Floor = 1, CurrentFloor = 0 };
+            IndoorHudText.Apply(view, floorBanner: true);
+            Assert.IsNull(view.CurrentFloorText);
+            Assert.IsNull(view.FloorBannerText);
         }
 }
 }

@@ -76,10 +76,11 @@ namespace IndoorAr
         public IndoorFloorTrend Trend(double nowS) => Barometer.Trend(nowS);
 
         /// <summary>Best floor from sign or barometer, 0 when neither knows (mid-travel, no anchor, or too old).</summary>
-        public int Floor(double nowS)
+        public int Floor(double nowS) => SignValid(nowS) ? _signFloor : SettledBarometerFloor(nowS);
+
+        /// <summary>Floor from settled pressure relative to the anchor, or 0 without a usable reading.</summary>
+        internal int SettledBarometerFloor(double nowS)
         {
-            if (SignValid(nowS)) return _signFloor;
-            if (Trend(nowS) != IndoorFloorTrend.None) return 0;
             if (_anchorFloor <= 0 || !Barometer.TryChange(nowS, out var delta)) return 0;
             if (Mathf.Abs((float)delta) < IndoorFloorBarometer.MoveHpa) return _anchorFloor;
             if (!IndoorFloorBarometer.TryStoreyOffset(delta, out var offset)) return 0;

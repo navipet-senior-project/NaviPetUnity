@@ -55,6 +55,10 @@ namespace IndoorAr
         public bool CameraFrozen;
         public bool FloorBanner;
         public bool HasSignLocalizer;
+        public bool ElevatorExitPending;
+        public bool ElevatorExitOffline;
+        public int ElevatorBarometerFloor;
+        public bool SignsCanPose;
         public bool ScanTooFast;
 
         public IndoorGuidanceFrame(IndoorArSession session, Vector3 camera, Vector3 forward, float pinnedForS, int currentFloor = 0)
@@ -93,6 +97,8 @@ namespace IndoorAr
         public const string CameraFrozenDetail = "Close AR and open it again to restart.";
 
         public const string LookAtSignsTitle = "Look around at room signs";
+        public const string PointAtSignDetail = "Point camera at a room sign";
+        public const string NoConnectionDetail = "No connection — reconnect to continue the route";
 
         public static bool LocalizationFailed(IndoorArSession session) => session.LocalizationFailed;
 
@@ -166,13 +172,31 @@ namespace IndoorAr
                 : view.RouteBlocked ? "No clear hallway route from your position."
                 : frame.ArrivedBySign ? "Found the " + RoomLabel(frame.SignRoom.Id) + " sign · Floor " + frame.SignRoom.Floor
                 : frame.AuthFailed ? "The session could not use the AR token." : null;
+            if (frame.CameraFrozen || frame.StepFreeUnavailable || frame.AuthFailed)
+            {
+                IndoorHudText.Apply(view, title, detail, frame.FloorBanner);
+                return;
+            }
             var slowScan = view.State == IndoorHudState.Scanning && frame.ScanTooFast;
-            if (view.State == IndoorHudState.Scanning)
+            var elevatorFloor = frame.ElevatorBarometerFloor;
+            var atDeparture = elevatorFloor > 0 && elevatorFloor == frame.Leg.StartFloor;
+            if (!frame.LocalizationFailed && elevatorFloor > 0 && !atDeparture && elevatorFloor != view.Floor)
+            {
+                title = "Wrong floor";
+                detail = IndoorHudText.WrongElevatorFloorLine(elevatorFloor, view.Floor);
+            }
+            else if (view.State == IndoorHudState.Scanning)
             {
                 if (frame.AwaitingSign) title = LookAtSignsTitle;
                 if (view.WrongFloor) detail = view.Destination + " is on Floor " + view.Floor;
                 if (frame.HasSignLocalizer && frame.SignRoom == null) detail ??= "Point the camera at room signs as you walk";
                 if (slowScan && !frame.AwaitingSign) title = detail = null;
+            }
+            else if (frame.ElevatorExitPending && !frame.LocalizationFailed && !atDeparture)
+            {
+                title = "Finding your position";
+                detail = frame.SignsCanPose ? PointAtSignDetail
+                    : frame.ElevatorExitOffline ? NoConnectionDetail : "Move your phone slowly across the hallway";
             }
             else if (NeedsRouteInstruction(frame))
             {

@@ -12,6 +12,7 @@ namespace IndoorAr
         // Room signs lead when OCR is on: the session starts without VPS sign-in and VPS waits HoldS.
         readonly bool _ownAuth;
         bool _open;
+        bool _elevatorExit;
         bool _innerPosed;
         bool _innerReady;
         bool _innerWanted;
@@ -52,7 +53,6 @@ namespace IndoorAr
 
         Func<Transform, bool> IIndoorArLocalizer.CandidatePoseValidator { set => _inner.CandidatePoseValidator = value; }
         public Func<MultiSetHint?> HintProvider { set => _inner.HintProvider = value; }
-        public bool SamplesFloorHintOnDispatch => _inner.SamplesFloorHintOnDispatch;
 
         public Transform MapSpace => _inner.MapSpace;
         public string MapCode => _inner.MapCode;
@@ -79,7 +79,7 @@ namespace IndoorAr
                 if (_holdLeft <= 0f) AskInner();
                 return;
             }
-            FromSigns = _innerPosed = false;
+            _elevatorExit = FromSigns = _innerPosed = false;
             // OCR off: VPS is the only pose source, so it is asked at once. Otherwise room
             // signs get the hold first, with or without calibration, and VPS stays the delayed fallback.
             if (!_ownAuth)
@@ -87,28 +87,42 @@ namespace IndoorAr
                 AskInner();
                 return;
             }
+            OpenSignWindow(HoldS);
+        }
+
+        public void LocalizeElevatorExit() => LocalizeElevatorExit(true);
+
+        public void LocalizeElevatorExit(bool online)
+        {
+            CancelSignTrace();
+            _elevatorExit = true;
+            FromSigns = _innerPosed = false;
+            if (!online) DropQueuedFallback();
+            OpenSignWindow(online ? 0f : float.PositiveInfinity);
+            if (!online) return;
+            if (_ownAuth && _innerAuthFailed)
+            {
+                _innerAuthFailed = false;
+                _innerWanted = true;
+                _inner.Authenticate();
+            }
+            else AskInner();
+        }
+
+        void OpenSignWindow(float holdS)
+        {
             _open = true;
-            _holdLeft = HoldS;
+            _holdLeft = holdS;
             _signAttempt++;
             _signElapsedS = 0f;
             _signTimedOut = false;
             _signTraceClosed = false;
         }
 
-        // The elevator exit already has floor evidence, so send the VPS request without the sign hold.
-        public void LocalizeElevatorExit()
-        {
-            CancelSignTrace();
-            _open = false;
-            _holdLeft = 0f;
-            FromSigns = false;
-            AskInner();
-        }
-
         public void Reset()
         {
             CancelSignTrace();
-            _open = _innerPosed = _innerWanted = false;
+            _open = _elevatorExit = _innerPosed = _innerWanted = false;
             _fallbackStopped = false;
             FromSigns = false;
             _holdLeft = 0f;
@@ -207,6 +221,7 @@ namespace IndoorAr
 
         void OnInnerLocalized(float? confidence)
         {
+            if (_elevatorExit && (!_open || float.IsPositiveInfinity(_holdLeft))) return;
             CancelSignTrace();
             _innerPosed = true;
             FromSigns = false;

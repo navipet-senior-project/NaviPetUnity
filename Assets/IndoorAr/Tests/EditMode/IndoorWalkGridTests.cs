@@ -799,17 +799,10 @@ public class IndoorWalkGridTests
             IndoorWalkGridExport.OffRegionMarkers(data, Directory));
     }
 
-    // ---- Hint walk simulation: REAL floor-2 directory, walk grid and floor heights; MOCKED barometer evidence and server.
+    // ---- Hint walk simulation: REAL floor-2 directory, walk grid and floor heights; SIMULATED sign evidence and server.
     // It shows how the Y band relates to a walk on the scanned floor. It is not proof of MultiSet server or device
     // behavior: the stand-in server below is a pure Y filter, which is the documented hintFloorHeight rule, nothing more.
     const float StandingEyeM = 1.5f, SeatedEyeM = 1.0f, WalkStepM = 0.7f;
-
-    static IndoorArRequest HostMoved(float deltaHpa) => new IndoorArRequest
-    {
-        schemaVersion = 2, room = "215", doorKey = "VEC215", floor = "2", mapCode = "MSET_X", frame = "multiset-mapset",
-        floorEvidenceVersion = 1, startFloor = "1", startFloorAgeS = 60f,
-        pressureSinceStart = new IndoorArPressureSummary { settled = true, moved = true, sampleAgeS = 1f, deltaHpa = deltaHpa, deltaValid = true },
-    };
 
     static List<Vector3> Walk(Vector3[] route)
     {
@@ -850,7 +843,7 @@ public class IndoorWalkGridTests
     }
 
     [Test]
-    public void WalkFromTheFloor2ArrivalToRoom215StaysInsideThePressureHintBand()
+    public void WalkFromTheFloor2ArrivalToRoom215StaysInsideTheHeightHintBand()
     {
         var grids = IndoorWalkGrid.LoadFloors(Scan);
         var heights = new List<(int Floor, float Y)>();
@@ -866,11 +859,15 @@ public class IndoorWalkGridTests
         var walk = Walk(route);
         TestContext.WriteLine($"walk {IndoorWalkGrid.LengthM(route):0.0} m, {walk.Count} steps of {WalkStepM} m, floor 2 Y {floor2.FloorY}\n{Sketch(floor2, walk)}");
 
-        // Mocked barometer: confirmed floor 1, then one storey of pressure drop before launch.
-        var session = new IndoorArSession(HostMoved(-0.47f), "MSET_X");
+        // A confirmed floor-2 sign supplies the height hint.
+        var session = new IndoorArSession(new IndoorArRequest
+        {
+            schemaVersion = 2, room = "215", doorKey = "VEC215", floor = "2", mapCode = "MSET_X", frame = "multiset-mapset",
+        }, "MSET_X");
         session.OnArSupport(true);
         session.OnAuthenticated();
-        var hintedFloor = session.HintFloor(0);
+        session.OnSignFloor(2);
+        var hintedFloor = session.HintFloor(out _);
         Assert.AreEqual(2, hintedFloor);
         var hint = new MultiSetHint(grids[hintedFloor].FloorY);
         TestContext.WriteLine($"hint band Y [{hint.MinY:0.00}, {hint.MaxY:0.00}]");
@@ -887,21 +884,6 @@ public class IndoorWalkGridTests
         {
             if (floor == 2) continue;
             Assert.IsFalse(Passes(y) || Passes(y + StandingEyeM) || Passes(y + SeatedEyeM), $"floor {floor} is outside the band");
-        }
-
-        session.OnAttemptStarted();
-        Assert.AreEqual(0, session.HintFloor(0), "later attempts carry no height hint");
-    }
-
-    [Test]
-    public void WithoutAUsableDeltaTheWalkIsLocalizedUnhinted()
-    {
-        foreach (var delta in new[] { 0f, -0.2f, -0.67f, -3.5f })
-        {
-            var session = new IndoorArSession(HostMoved(delta), "MSET_X");
-            session.OnArSupport(true);
-            session.OnAuthenticated();
-            Assert.AreEqual(0, session.HintFloor(0), $"delta {delta}");
         }
     }
 }

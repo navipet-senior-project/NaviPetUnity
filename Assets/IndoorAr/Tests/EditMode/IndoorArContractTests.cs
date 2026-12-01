@@ -312,4 +312,27 @@ public class IndoorArContractTests
             IndoorArContract.Status("abc", 3, "MSET_XTBY7AM7ZK77", IndoorArState.Pinned, false, null, 0,
                 true, false, "sign", new UnityEngine.Vector3(1.5f, -2f, .25f), UnityEngine.Quaternion.identity));
     }
+
+    [Test]
+    public void OldStartFloorFieldsParseAndChangeNothing()
+    {
+        const string current = "{\"schemaVersion\":2,\"room\":\"215\",\"doorKey\":\"VEC215\",\"floor\":\"2\"," +
+            "\"position\":{\"x\":1,\"y\":2,\"z\":3},\"headingDeg\":0,\"mapCode\":\"MSET_X\",\"frame\":\"multiset-mapset\"}";
+        var old = current.TrimEnd('}') + ",\"floorEvidenceVersion\":1,\"startFloor\":\"1\",\"startFloorAgeS\":0," +
+            "\"pressureSinceStart\":{\"settled\":true,\"moved\":false,\"sampleAgeS\":0,\"deltaHpa\":0.05},\"requestSentAtBootS\":1}";
+        (int Floor, float Y)[] floors = { (1, -2f), (2, 2.2f) };
+        const float floor2CameraY = 3.7f;
+        foreach (var json in new[] { current, old })
+        {
+            Assert.IsTrue(IndoorArContract.TryParseRequest(json, out var request), json);
+            var session = new IndoorArSession(request, "MSET_X");
+            session.OnArSupport(true);
+            session.OnAuthenticated();
+            Assert.AreEqual((0, false), (session.HintFloor(out _), session.PoseConflictsWithSign(floor2CameraY, floors)),
+                "the first request is unhinted and the floor 2 pose is accepted");
+            session.OnLocalized();
+            session.OnTrackedPose(floor2CameraY, floors);
+            Assert.AreEqual(2, session.CurrentFloor(floor2CameraY, floors));
+        }
+    }
 }

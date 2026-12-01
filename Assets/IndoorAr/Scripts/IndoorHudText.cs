@@ -10,15 +10,23 @@ namespace IndoorAr
             view.Title = string.IsNullOrEmpty(title) ? TitleText(view, slowScan) : title;
             view.Detail = string.IsNullOrEmpty(detail) ? DetailText(view, slowScan) : detail;
             view.RoomText = view.LocalizeOnly ? "Location check" : RoomLine(view);
-            view.CurrentFloorText = view.CurrentFloor > 0 ? "Floor " + view.CurrentFloor : null;
             view.FloorTrendText = view.FloorTrend switch
             {
-                IndoorFloorTrend.Up => "↑ Changing floors",
-                IndoorFloorTrend.Down => "↓ Changing floors",
+                IndoorFloorTrend.Up => "Moving up",
+                IndoorFloorTrend.Down => "Moving down",
                 _ => null,
             };
-            view.FloorBannerText = floorBanner && view.CurrentFloor > 0 ? "You're on Floor " + view.CurrentFloor : null;
+            view.CurrentFloorText = view.FloorTrendText == null && view.CurrentFloor > 0 ? CurrentFloorLine(view.CurrentFloor) : null;
+            view.FloorBannerText = floorBanner ? view.CurrentFloorText : null;
         }
+
+        /// <summary>The one wording for the user's own floor: "You're on the 3rd floor".</summary>
+        public static string CurrentFloorLine(int floor) => "You're on the " + Ordinal(floor) + " floor";
+
+        internal static string WrongElevatorFloorLine(int currentFloor, int targetFloor) =>
+            $"This is the {Ordinal(currentFloor)} floor. Take the elevator to the {Ordinal(targetFloor)} floor.";
+
+        static string Ordinal(int n) => n + (n % 100 / 10 == 1 ? "th" : (n % 10) switch { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" });
 
         static string RoomLine(IndoorHudView view) => view.Outdoor ? view.Destination : view.Destination + " · Floor " + view.Floor;
 

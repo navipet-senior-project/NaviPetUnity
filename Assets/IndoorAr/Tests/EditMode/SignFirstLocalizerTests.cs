@@ -340,4 +340,28 @@ public class SignFirstLocalizerTests
         }
         finally { Object.DestroyImmediate(host); }
     }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ElevatorExitOpensTheSignWindowAndAsksMultiSetOnlyWhenOnline(bool online)
+    {
+        var host = new GameObject("fake");
+        try
+        {
+            var inner = host.AddComponent<RunnerFakeLocalizer>();
+            inner.DeferAnswer = true;
+            var first = new SignFirstLocalizer(inner, IndoorSignPoseTests.ValidatedHere(out var sighting, out _));
+            var localized = 0;
+            first.Localized += _ => localized++;
+            first.Authenticate();
+            first.LocalizeElevatorExit(online);
+            Assert.AreEqual(online ? 1 : 0, inner.AttemptCount, "online asks MultiSet at once; offline never does");
+            first.Tick(SignFirstLocalizer.HoldS * 10f);
+            Assert.AreEqual(online ? 1 : 0, inner.AttemptCount, "the sign window has no hold expiry");
+            Assert.AreEqual(IndoorSignPoseStatus.Ok, first.ObservePose(sighting));
+            Assert.AreEqual(1, localized, "a sign pose answers the exit request");
+            Assert.IsTrue(first.FromSigns);
+        }
+        finally { Object.DestroyImmediate(host); }
+    }
 }
