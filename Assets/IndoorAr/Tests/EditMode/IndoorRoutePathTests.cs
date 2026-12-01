@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
@@ -181,7 +180,7 @@ namespace IndoorAr.Tests
         }
 
         [Test]
-        public void RenderPoseSwitchesBetweenRibbonAndArrowWithoutReplacingControls()
+        public void RoutePoseKeepsTheRibbonAndOnlyShowsTheArrowOffThePath()
         {
             var root = new GameObject("HUD");
             try
@@ -194,6 +193,7 @@ namespace IndoorAr.Tests
                 hud.Initialize(_camera);
                 var view = MockIndoorRoute.Snapshot(IndoorHudPreview.DirectionToRoom, 1);
                 view.FollowingRoute = true;
+                view.ShowArrow = false;
                 hud.Show(view, _path);
                 var area = root.transform.Find("HUD Canvas/Safe area");
                 var arrow = area.Find("Guide arrow");
@@ -202,32 +202,31 @@ namespace IndoorAr.Tests
                 var here = area.Find("Here");
                 Assert.IsTrue(renderer.enabled);
                 Assert.IsFalse(arrow.gameObject.activeSelf);
-                Assert.AreEqual("Follow the route", title.text);
+                Assert.AreEqual("Follow the path", title.text);
 
-                _camera.transform.rotation = Quaternion.identity;
-                RenderPose(hud);
-                Assert.IsFalse(renderer.enabled);
-                Assert.IsTrue(arrow.gameObject.activeSelf);
-                Assert.AreEqual("Follow the arrow", title.text);
-                Assert.AreSame(exit, area.Find("Exit"));
-                Assert.AreSame(here, area.Find("Here"));
-
+                view.OffRoute = true;
+                view.ShowArrow = true;
+                view.ArrowYaw = 80f;
                 hud.Show(view, _path);
+                Assert.IsTrue(renderer.enabled, "the ribbon stays while the arrow reminds");
+                Assert.IsTrue(arrow.gameObject.activeSelf);
+                Assert.AreEqual("You're off the route", title.text);
+                Assert.IsTrue(area.Find("Look right").gameObject.activeSelf);
                 Assert.AreSame(arrow, area.Find("Guide arrow"));
                 Assert.AreSame(exit, area.Find("Exit"));
                 Assert.AreSame(here, area.Find("Here"));
 
-                AimAt(Vector3.zero, end);
-                RenderPose(hud);
-                Assert.IsTrue(renderer.enabled);
+                view.OffRoute = false;
+                view.ShowArrow = false;
+                hud.Show(view, _path);
                 Assert.IsFalse(arrow.gameObject.activeSelf);
-                Assert.AreEqual("Follow the route", title.text);
+                Assert.IsFalse(area.Find("Look right").gameObject.activeSelf, "the look hint waits for the arrow");
             }
             finally { Object.DestroyImmediate(root); }
         }
 
         [Test]
-        public void SubpixelRibbonAtTheViewportEdgeKeepsTheArrow()
+        public void SubpixelRibbonDoesNotBringBackTheArrow()
         {
             var root = new GameObject("HUD");
             try
@@ -246,19 +245,49 @@ namespace IndoorAr.Tests
                 hud.Initialize(_camera);
                 var view = MockIndoorRoute.Snapshot(IndoorHudPreview.DirectionToRoom, 1);
                 view.FollowingRoute = true;
+                view.ShowArrow = false;
                 hud.Show(view, _path);
                 var arrow = root.transform.Find("HUD Canvas/Safe area/Guide arrow").gameObject;
-                Assert.IsTrue(arrow.activeSelf);
+                Assert.IsFalse(_path.RefreshVisibility(_camera), "less than four pixels of ribbon");
+                Assert.IsFalse(arrow.activeSelf);
 
                 _camera.transform.position -= _camera.transform.up * .05f;
-                RenderPose(hud);
-                Assert.IsFalse(arrow.activeSelf, "several visible pixels restore the ribbon");
+                Assert.IsTrue(_path.RefreshVisibility(_camera), "several visible pixels once the ribbon moves up");
+                hud.Show(view, _path);
+                Assert.IsFalse(arrow.activeSelf, "ribbon coverage never decides the arrow on its own");
             }
             finally { Object.DestroyImmediate(root); }
         }
 
-        void RenderPose(IndoorHud hud) =>
-            typeof(IndoorHud).GetMethod("RefreshForRender", BindingFlags.Instance | BindingFlags.NonPublic)
-                .Invoke(hud, new object[] { default(UnityEngine.Rendering.ScriptableRenderContext), _camera });
+        [Test]
+        public void HallwayRibbonStaysVisibleAtEveryStepOfAMultiTurnRoute()
+        {
+            var route = new[] { Vector3.zero, Vector3.forward * 5f, Vector3.forward * 5f + Vector3.right * 4f };
+            var length = IndoorWalkGrid.LengthM(route);
+            // The walk stops two metres short of the destination, where the pin takes over.
+            for (var distance = 0f; distance <= length - 2f + .01f; distance += .2f)
+            {
+                var foot = Sample(route, distance);
+                var ahead = Sample(route, Mathf.Min(distance + 2.5f, length));
+                _camera.transform.position = _map.transform.TransformPoint(foot + Vector3.up * 1.5f);
+                _camera.transform.LookAt(_map.transform.TransformPoint(new Vector3(ahead.x, foot.y + .55f, ahead.z)));
+                _path.PlaceHallway(foot, route);
+                Assert.IsTrue(_path.RefreshVisibility(_camera), $"ribbon on screen at {distance:0.0} m");
+            }
+
+            static Vector3 Sample(Vector3[] points, float distance)
+            {
+                for (var i = 1; i < points.Length; i++)
+                {
+                    var delta = points[i] - points[i - 1];
+                    var segment = new Vector2(delta.x, delta.z).magnitude;
+                    if (segment == 0f) continue;
+                    if (distance <= segment || i == points.Length - 1)
+                        return points[i - 1] + delta / segment * Mathf.Clamp(distance, 0f, segment);
+                    distance -= segment;
+                }
+                return points[points.Length - 1];
+            }
+        }
     }
 }

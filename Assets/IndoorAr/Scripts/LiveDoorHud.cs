@@ -64,6 +64,10 @@ namespace IndoorAr
             var routeBlocked = session.State == IndoorArState.Pinned && !request.LocalizeOnly && route == null && !cameraFrozen;
             var authFailed = AuthFailed(session);
             var stepFreeUnavailable = StepFreeUnavailable(session);
+            // The ribbon carries the route; the arrow only reminds an off-path or turned-away walker.
+            var offRoute = route != null && !GuidanceCue.OnRoute(cameraInMap, route);
+            var showArrow = route != null && GuidanceCue.ArrowNeeded(cameraInMap, cameraForwardInMap, route, origin, target);
+            var arrowTarget = offRoute ? GuidanceCue.NearestPointOnRoute(cameraInMap, route) : target;
             var view = new IndoorHudView
             {
                 State = cameraFrozen ? IndoorHudState.Localized : stepFreeUnavailable ? IndoorHudState.NotFound
@@ -72,10 +76,12 @@ namespace IndoorAr
                 CurrentFloor = floorEstimate,
                 FloorTrend = session.FloorTrend,
                 Floor = int.TryParse(request.floor, out var floor) ? floor : 0,
-                ArrowYaw = route == null ? 0f : GuidanceCue.ArrowYawDegrees(cameraForwardInMap, cameraInMap, target),
+                ArrowYaw = route == null ? 0f : GuidanceCue.ArrowYawDegrees(cameraForwardInMap, cameraInMap, arrowTarget),
                 LocalizeOnly = request.LocalizeOnly,
                 WrongFloor = !request.LocalizeOnly && door != null && wrongFloor,
                 FollowingRoute = route != null,
+                ShowArrow = showArrow,
+                OffRoute = offRoute,
                 RouteBlocked = routeBlocked,
                 RouteStart = origin,
                 RouteWaypointIndex = route == null ? -1 : waypointIndex,
@@ -158,10 +164,71 @@ namespace IndoorAr
     public static class GuidanceCue
     {
         public const float LookAheadDegrees = 20f;
+        // The ribbon is the guide. The arrow only returns as a reminder.
+        public const float OffRouteM = .5f;
+        public const float FacingAwayDegrees = 60f;
         // shortcut: not measured in the VEC hallway; raise only if a slow scan still times out.
         public const float SlowScanMetersPerSecond = 0.75f;
         public const float SlowScanDegreesPerSecond = 45f;
         public const float SlowScanHoldS = 1f;
+
+        /// <summary>Horizontal distance from a position to the nearest point on the route.</summary>
+        public static float DistanceToRoute(Vector3 position, Vector3[] route)
+        {
+            if (route == null || route.Length < 2) return 0f;
+            var best = float.PositiveInfinity;
+            for (var i = 1; i < route.Length; i++)
+                best = Mathf.Min(best, DistanceToSegment(position, route[i - 1], route[i]));
+            return float.IsInfinity(best) ? 0f : best;
+        }
+
+        /// <summary>The point on the route nearest the position, used as the arrow's way back.</summary>
+        public static Vector3 NearestPointOnRoute(Vector3 position, Vector3[] route)
+        {
+            if (route == null || route.Length == 0) return position;
+            if (route.Length == 1) return route[0];
+            var best = route[0];
+            var bestSq = float.PositiveInfinity;
+            for (var i = 1; i < route.Length; i++)
+            {
+                var point = ClosestPointOnSegment(position, route[i - 1], route[i]);
+                var distanceSq = (new Vector3(point.x - position.x, 0f, point.z - position.z)).sqrMagnitude;
+                if (distanceSq >= bestSq) continue;
+                bestSq = distanceSq;
+                best = point;
+            }
+            return best;
+        }
+
+        public static bool OnRoute(Vector3 position, Vector3[] route) =>
+            DistanceToRoute(position, route) <= OffRouteM;
+
+        /// <summary>The walker is still roughly looking along the hallway leg they are on.</summary>
+        public static bool FacingAlongRoute(Vector3 cameraForward, Vector3 legStart, Vector3 legEnd) =>
+            Mathf.Abs(ArrowYawDegrees(cameraForward, legStart, legEnd)) <= FacingAwayDegrees + 1e-3f;
+
+        /// <summary>Off the path or turned away from it: the only times the reminder arrow shows.</summary>
+        public static bool ArrowNeeded(Vector3 cameraPosition, Vector3 cameraForward, Vector3[] route,
+            Vector3 legStart, Vector3 legEnd)
+        {
+            if (route == null || route.Length < 2) return false;
+            return !OnRoute(cameraPosition, route) || !FacingAlongRoute(cameraForward, legStart, legEnd);
+        }
+
+        static float DistanceToSegment(Vector3 position, Vector3 start, Vector3 end)
+        {
+            var point = ClosestPointOnSegment(position, start, end);
+            return new Vector2(point.x - position.x, point.z - position.z).magnitude;
+        }
+
+        static Vector3 ClosestPointOnSegment(Vector3 position, Vector3 start, Vector3 end)
+        {
+            var p = new Vector2(position.x, position.z);
+            var a = new Vector2(start.x, start.z);
+            var ab = new Vector2(end.x - start.x, end.z - start.z);
+            var t = ab.sqrMagnitude > 1e-8f ? Mathf.Clamp01(Vector2.Dot(p - a, ab) / ab.sqrMagnitude) : 0f;
+            return new Vector3(a.x + ab.x * t, position.y, a.y + ab.y * t);
+        }
 
         /// <summary>Seconds the slow-scan reminder stays up: restarts on every too-fast frame, then counts down.</summary>
         public static float HoldSlowScan(float remaining, bool tooFast, float deltaSeconds) =>

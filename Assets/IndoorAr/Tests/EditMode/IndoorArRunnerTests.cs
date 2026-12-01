@@ -53,7 +53,7 @@ public class IndoorArRunnerTests
 
     static object Call(object target, string name, params object[] args) => target.GetType().GetMethod(name,
         BindingFlags.Instance | BindingFlags.NonPublic).Invoke(target, args);
-    // Only a visible floor path replaces the screen arrow.
+    // The floor path is drawn flat along the current leg and stops at the checked waypoint.
     static void AssertPath(IndoorArRunner runner, bool shown)
     {
         var path = Field<IndoorRoutePath>(runner, "_path");
@@ -61,12 +61,14 @@ public class IndoorArRunnerTests
         if (shown) Assert.IsFalse(ArrowVisible(runner), "no arrow beside the path");
     }
 
-    // A route without a visible ribbon falls back to the screen arrow.
+    // The ribbon carries guidance; without a visible ribbon the route itself is still planned.
     static void AssertGuiding(IndoorArRunner runner)
     {
         var path = Field<IndoorRoutePath>(runner, "_path");
         var visible = path?.RefreshVisibility(Field<Camera>(runner, "arCamera")) == true;
-        Assert.AreNotEqual(visible, ArrowVisible(runner), "exactly one of floor path or arrow");
+        var arrow = ArrowVisible(runner);
+        Assert.IsTrue(visible || arrow || Field<Vector3[]>(runner, "_route") != null, "route guidance remains");
+        if (visible) Assert.IsFalse(arrow, "no reminder arrow beside a visible ribbon");
     }
 
     static bool ArrowVisible(IndoorArRunner runner)
@@ -619,7 +621,7 @@ public class IndoorArRunnerTests
             Assert.Less(Vector3.Distance((vertices[1] + vertices[2]) * .5f, target + Vector3.up * IndoorRoutePath.LiftM), 1e-4f,
                 "the ribbon stops at the waypoint checked for clearance");
             // Camera height is in the supported eye-height band above Floor 1.
-            Assert.IsTrue(hud.GetComponentsInChildren<UnityEngine.UI.Text>().Any(t => t.text.Contains("Next: follow the hallway to VEC 119")));
+            Assert.IsTrue(hud.GetComponentsInChildren<UnityEngine.UI.Text>().Any(t => t.text.Contains("Next: follow the path to VEC 119")));
             Assert.IsTrue(hud.GetComponentsInChildren<UnityEngine.UI.Text>(true).Any(t => t.text.Contains("VEC 119")));
 
             camObject.transform.localRotation = Quaternion.LookRotation(Vector3.right);
@@ -1473,11 +1475,11 @@ public class IndoorArRunnerTests
         Assert.AreEqual(IndoorArState.Pinned, session.State);
 
         camera.transform.localPosition = new Vector3(11.375f, position.y, 21.625f);
-        camera.transform.rotation = Quaternion.LookRotation(new Vector3(.5f, 0f, -.25f));
+        camera.transform.rotation = Quaternion.LookRotation(new Vector3(-.5f, 0f, .25f));
         Call(runner, "UpdateHud");
         AssertPath(runner, false);
         AssertGuiding(runner);
-        CollectionAssert.Contains(Labels(runner), "Follow the arrow");
+        Assert.IsTrue(ArrowVisible(runner), "turning away from the route brings the reminder arrow back");
 
         session.OnTrackingLost();
         Call(runner, "UpdateHud");

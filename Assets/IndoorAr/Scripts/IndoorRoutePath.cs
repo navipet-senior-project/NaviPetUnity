@@ -12,7 +12,8 @@ namespace IndoorAr
     public sealed class IndoorRoutePath : IDisposable
     {
         public const float WidthM = .7f;
-        public const float LiftM = .02f;
+        // Above the scan mesh's uneven floor, so the ribbon reads as one strip.
+        public const float LiftM = .07f;
         public const float TileM = 1f;
         const float TurnPreviewM = 3f;
         const float SideStepThresholdM = .5f;
