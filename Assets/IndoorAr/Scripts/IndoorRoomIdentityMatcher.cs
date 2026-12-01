@@ -63,6 +63,10 @@ namespace IndoorAr
     /// <summary>Matches recognizer text to a room identity. It does not estimate or return a pose.</summary>
     public static class IndoorRoomIdentityMatcher
     {
+        static readonly Regex RoomLabel = new Regex(
+            @"^[ \t]*(?:(?<label>VEC|ROOM)(?:[ \t-]*|[ \t]*\r?\n[ \t]*)(?<number>[0-9]{3})(?:[ \t]+|(?=\r?$)))+\r?$",
+            RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant);
+
         [Serializable]
         sealed class VecDirectory
         {
@@ -127,26 +131,14 @@ namespace IndoorAr
         /// </summary>
         public static IndoorRoomMatch MatchSign(string recognizedText, string vecDirectoryJson)
         {
-            if (string.IsNullOrWhiteSpace(recognizedText))
-                return new IndoorRoomMatch(IndoorRoomMatchStatus.InvalidRoomNumber);
-            const RegexOptions labelOptions = RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant;
-            var numbers = new HashSet<string>();
-            foreach (Match labels in Regex.Matches(recognizedText,
-                         @"^[ \t]*(?:(VEC|ROOM)(?:[ \t-]*|[ \t]*\r?\n[ \t]*)([0-9]{3})(?:[ \t]+|(?=\r?$)))+\r?$",
-                         labelOptions))
+            string room = null;
+            foreach (var candidate in ReadSignLabels(recognizedText))
             {
-                // A label that is the middle of a wrapped notice ("... FOR THIS / ROOM 119 / PERSONS") is a count, not a sign.
-                var before = recognizedText.Substring(0, labels.Index).TrimEnd();
-                var after = recognizedText.Substring(labels.Index + labels.Length).TrimStart();
-                const RegexOptions wholeText = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
-                if (Regex.IsMatch(before, @"(?:^|\s)(?:for|this|the|of|in|to|that|a|an|per|maximum|occupancy|capacity|limit|code)$", wholeText)
-                    || Regex.IsMatch(after, @"^(?:persons|people|occupants|students|seats)\b", wholeText))
-                    continue;
-                foreach (Capture number in labels.Groups[2].Captures)
-                    numbers.Add(number.Value);
+                if (room != null && room != candidate.Number)
+                    return new IndoorRoomMatch(IndoorRoomMatchStatus.Ambiguous);
+                room = candidate.Number;
             }
-            if (numbers.Count > 1) return new IndoorRoomMatch(IndoorRoomMatchStatus.Ambiguous);
-            if (numbers.Count == 0) return new IndoorRoomMatch(IndoorRoomMatchStatus.InvalidRoomNumber);
+            if (room == null) return new IndoorRoomMatch(IndoorRoomMatchStatus.InvalidRoomNumber);
 
             var directory = JsonUtility.FromJson<VecDirectory>(vecDirectoryJson ?? "");
             if (directory == null || string.IsNullOrWhiteSpace(directory.buildingId))
@@ -156,14 +148,37 @@ namespace IndoorAr
             {
                 if (item == null || !string.Equals(item.type, "door", StringComparison.OrdinalIgnoreCase)
                     || string.IsNullOrWhiteSpace(item.floorId)) continue;
-                var number = NormalizeRoomNumber(item.id);
-                if (number == null || !numbers.Contains(number)) continue;
+                if (NormalizeRoomNumber(item.id) != room) continue;
                 if (match != null) return new IndoorRoomMatch(IndoorRoomMatchStatus.Ambiguous);
                 match = Landmark(item, directory.buildingId);
             }
             return match == null
                 ? new IndoorRoomMatch(IndoorRoomMatchStatus.NoMatch)
                 : new IndoorRoomMatch(IndoorRoomMatchStatus.Matched, match);
+        }
+
+        internal static IEnumerable<(string Number, IndoorSignLabel Label)> ReadSignLabels(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) yield break;
+            foreach (Match match in RoomLabel.Matches(text))
+            {
+                // A label that is the middle of a wrapped notice ("... FOR THIS / ROOM 119 / PERSONS") is a count, not a sign.
+                var before = text.Substring(0, match.Index).TrimEnd();
+                var after = text.Substring(match.Index + match.Length).TrimStart();
+                const RegexOptions wholeText = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+                if (Regex.IsMatch(before, @"(?:^|\s)(?:for|this|the|of|in|to|that|a|an|per|maximum|occupancy|capacity|limit|code)$", wholeText)
+                    || Regex.IsMatch(after, @"^(?:persons|people|occupants|students|seats)\b", wholeText))
+                    continue;
+
+                var labels = match.Groups["label"].Captures;
+                var numbers = match.Groups["number"].Captures;
+                for (var i = 0; i < numbers.Count; i++)
+                {
+                    var label = string.Equals(labels[i].Value, "VEC", StringComparison.OrdinalIgnoreCase)
+                        ? IndoorSignLabel.Vec : IndoorSignLabel.Room;
+                    yield return (numbers[i].Value, label);
+                }
+            }
         }
 
         /// <summary>
