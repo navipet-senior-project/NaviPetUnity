@@ -672,7 +672,7 @@ public class IndoorArSessionTests
             s.OnPressure(hpa + ((int)_clock % 2 == 0 ? 0.01f : -0.01f), _clock);
     }
 
-    static (int Floor, Vector3? Position) Hint(IndoorArSession s) => (s.HintFloor(null, out var at), at);
+    static (int Floor, Vector3? Position) Hint(IndoorArSession s) => (s.HintFloor(out var at), at);
 
     static void Pin(IndoorArSession s, int floor)
     {
@@ -766,7 +766,6 @@ public class IndoorArSessionTests
     {
         var f = Started();
         Assert.IsTrue(f.Session.PressureSamplingAllowed, "pressure is sampled on device without host evidence");
-        Assert.AreEqual(0, f.Session.TrustedStartFloor);
         Assert.AreEqual(1, f.Requests);
     }
 

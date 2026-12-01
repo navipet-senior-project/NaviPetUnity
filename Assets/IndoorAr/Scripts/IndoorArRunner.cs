@@ -53,7 +53,6 @@ namespace IndoorAr
         bool _armingEntry;
         bool _localizeWhenTracking;
         float _sessionStarted;
-        double _requestObservedAt;
         IndoorArBaseline _baseline;
         string _baselineLog;
         IndoorSignPoseStatus? _signPoseStatus;
@@ -92,7 +91,7 @@ namespace IndoorAr
         internal Action StopPressureSampling { get; set; } = IndoorArPressure.Stop;
         internal delegate bool PressureRead(out float hpa, out double capturedAtS);
         internal PressureRead ReadPressure { get; set; } = IndoorArPressure.TryRead;
-        internal Func<double> RequestClock { get; set; } = IndoorArBridge.RequestClock;
+        internal Func<string, bool> CanLoadScene { get; set; } = Application.CanStreamedLevelBeLoaded;
 
         public void Configure(MonoBehaviour localizer, GameObject pinPrefab, Camera camera)
         {
@@ -128,7 +127,6 @@ namespace IndoorAr
             if (!Application.isEditor)
                 Debug.Log($"[IndoorAr] mode={localizationMode} signLocalization={signLocalization}");
             var json = IndoorArBridge.ReadRequestJson();
-            var observedAt = RequestClock();
             if (ArSessionLifecycle.StartNeedsLoader(Application.isEditor, ArSessionLifecycle.LoaderActive,
                 IndoorArRouterHold.Holds(json)))
             {
@@ -138,16 +136,11 @@ namespace IndoorAr
                 while (init.MoveNext()) yield return init.Current;
                 _armingEntry = false;
                 ArSessionLifecycle.RestartArComponents();
-                var latest = IndoorArBridge.ReadRequestJson();
-                if (latest != json)
-                {
-                    json = latest;
-                    observedAt = RequestClock();
-                }
+                json = IndoorArBridge.ReadRequestJson();
             }
             // A scene reloaded while a restarted loader still runs has a fresh pose driver with the same fault.
             ArSessionLifecycle.DriveCameraFromXrInput();
-            BeginSession(json, observedAt);
+            BeginSession(json);
             if (_session == null || _session.State == IndoorArState.Done) yield break;
             var started = _session;
             yield return ARSession.CheckAvailability();
@@ -160,12 +153,11 @@ namespace IndoorAr
 
         // A host that only unpauses the player keeps this object. The launch
         // JSON is the new session; the previous door and the delivered flag are not.
-        void BeginSession(string json, double observedAt)
+        void BeginSession(string json)
         {
             var restart = _started;
             _started = true;
             _sessionStarted = Time.realtimeSinceStartup;
-            _requestObservedAt = observedAt;
             _stateLogged = false;
             EndLimitedEpisode(LimitedEpisodeEnd.SessionReplaced);
             ReleaseSession();
@@ -199,7 +191,7 @@ namespace IndoorAr
             if (request.OutdoorOnly)
             {
                 // The outdoor scene reads the same request and answers it. Exports without that scene say so.
-                if (Application.CanStreamedLevelBeLoaded(IndoorArContract.OutdoorScene))
+                if (CanLoadScene(IndoorArContract.OutdoorScene))
                     SceneManager.LoadScene(IndoorArContract.OutdoorScene);
                 else
                     Deliver(IndoorArContract.Unavailable(0, 0));
@@ -246,13 +238,12 @@ namespace IndoorAr
                 var json = IndoorArBridge.ReadRequestJson();
                 if (json != null && json != _requestJson)
                 {
-                    var observedAt = RequestClock();
                     if (Application.isEditor || !ArSessionLifecycle.ShouldInitialize(ArSessionLifecycle.LoaderActive))
-                        BeginSession(json, observedAt);
+                        BeginSession(json);
                     else
                     {
                         _armingEntry = true;
-                        StartCoroutine(ArmEntry(json, observedAt));
+                        StartCoroutine(ArmEntry(json));
                     }
                 }
             }
@@ -453,11 +444,6 @@ namespace IndoorAr
             if (!fromMultiSet) return false;
             if (!_session.PoseConflictsWithSign(cameraInMap.y, _floorHeights)) return false;
             var poseFloor = _session.PoseFloor(cameraInMap.y, _floorHeights);
-            if (poseFloor > 0 && _session.TrustedStartFloor > 0)
-            {
-                _session.NoteStartFloorConflict();
-                if (!_session.PoseConflictsWithSign(cameraInMap.y, _floorHeights)) return false;
-            }
             var pose = poseFloor == -1 ? "unsupported" : poseFloor == 0 ? "unknown" : poseFloor.ToString();
             Debug.Log($"[IndoorAr] floor conflict sign={(_session.FloorSign == null ? "none" : _session.FloorSign.Floor.ToString())} pose={pose}");
             if (_session.State == IndoorArState.Localizing) _session.OnNotLocalized();
@@ -474,17 +460,11 @@ namespace IndoorAr
         bool NeedsElevatorExitFix() => _plan?.ElevatorLeg is { AwaitingExit: true } elevator
             && _session.Fusion.TryHint(_session.PressureClock(), out var floor, out _) && floor == elevator.To;
 
-        // Every MultiSet request (first and relocalizations) asks the session; host evidence age is optional.
+        // Every MultiSet request (first and relocalizations) asks the session.
         MultiSetHint? FloorHint()
         {
             if (_session == null) return null;
-            double? sinceLaunch = null;
-            if (_session.Request.RequestSentAtBootS is double sentAt && sentAt <= _requestObservedAt)
-            {
-                var now = RequestClock();
-                if (double.IsFinite(now) && now >= _requestObservedAt) sinceLaunch = now - sentAt;
-            }
-            var floor = _session.HintFloor(sinceLaunch, out var position);
+            var floor = _session.HintFloor(out var position);
             var grid = floor is >= IndoorFloorFusion.MinFloor and <= IndoorFloorFusion.MaxFloor ? Grid(floor) : null;
             _elevatorHintFloor = grid == null ? 0 : floor;
             return grid == null ? null : new MultiSetHint(grid.FloorY, position);
@@ -924,12 +904,12 @@ namespace IndoorAr
             else DestroyImmediate(obj);
         }
 
-        IEnumerator ArmEntry(string json, double observedAt)
+        IEnumerator ArmEntry(string json)
         {
             var init = ArSessionLifecycle.InitializeOnEntry(true);
             while (init.MoveNext()) yield return init.Current;
             _armingEntry = false;
-            BeginSession(json, observedAt);
+            BeginSession(json);
         }
 
         void Deliver(string resultJson)

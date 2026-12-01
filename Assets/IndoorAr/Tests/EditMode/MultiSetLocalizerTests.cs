@@ -857,131 +857,29 @@ public class MultiSetLocalizerTests
         Assert.AreEqual("", ManagerHint(_manager, "hintMapCodes"));
     }
 
-    // Floors 1-5 are hinted; a confirmed sign (floor 2 below) outranks any host start floor.
-    [TestCase(1, 42, "false", ",\"deltaHpa\":0.05", 0, false, false, 1)]
-    [TestCase(1, 42, "true", ",\"deltaHpa\":-0.47", 0, false, false, 2)]
-    [TestCase(1, 42, "false", ",\"deltaHpa\":0.05", 15, false, false, 0)]
-    [TestCase(1, 42, "true", ",\"deltaHpa\":-0.47", 15, false, false, 0)]
-    [TestCase(1, 1199, "false", ",\"deltaHpa\":0.05", 2, false, false, 0)]
-    [TestCase(1, 1199, "true", ",\"deltaHpa\":-0.47", 2, false, false, 0)]
-    [TestCase(1, 42, "true", ",\"deltaHpa\":-1.15", 0, false, false, 0)]
-    [TestCase(4, 42, "true", ",\"deltaHpa\":1.15", 0, false, false, 0)]
-    [TestCase(3, 42, "true", ",\"deltaHpa\":1.15", 0, false, false, 0)]
-    [TestCase(3, 42, "true", ",\"deltaHpa\":-0.47", 0, false, false, 4)]
-    [TestCase(4, 42, "true", ",\"deltaHpa\":-0.47", 0, false, false, 5)]
-    [TestCase(4, 42, "false", ",\"deltaHpa\":0.05", 0, false, false, 4)]
-    [TestCase(5, 42, "false", ",\"deltaHpa\":0.05", 0, false, false, 5)]
-    [TestCase(4, 42, "true", ",\"deltaHpa\":0.47", 0, false, false, 3)]
-    [TestCase(1, 42, "false", ",\"deltaHpa\":-0.47", 0, false, false, 0)]
-    [TestCase(1, 42, "false", ",\"deltaHpa\":0.05", 0, true, false, 0)]
-    [TestCase(1, 42, "true", ",\"deltaHpa\":-0.47", 0, true, false, 0)]
-    [TestCase(0, 42, "false", ",\"deltaHpa\":0.05", 0, false, true, 2)]
-    [TestCase(1, 42, "false", ",\"deltaHpa\":0.05", 0, false, true, 2)]
-    public void RunnerDispatchUsesOnlyFreshUnambiguousHostEvidence(int startFloor, int startAge, string moved,
-        string deltaField, int dispatchDelay, bool spendRetry, bool confirmSign, int expectedFloor) =>
-        AssertRunnerHint(startFloor, startAge, moved, deltaField, dispatchDelay, spendRetry, confirmSign, expectedFloor);
-
-    [TestCase(100, 0.2, false, 1)]
-    [TestCase(100, 1, false, 0)]
-    [TestCase(100, 1, true, 0)]
-    [TestCase(99.4, 0, false, 0)]
-    [TestCase(100.1, 0.2, false, 0)]
-    [TestCase(-1, 0, false, 0)]
-    public void TransportAndEntryWaitCountAgainstEvidenceAge(double sentAt, double initDelay, bool moved, int expectedFloor)
-    {
-        AssertRunnerHint(1, 42, moved ? "true" : "false", moved ? ",\"deltaHpa\":-0.47" : ",\"deltaHpa\":0.05",
-            0, false, false, expectedFloor, 9.5, sentAt < 0 ? null : sentAt, initDelay);
-    }
-
-    [TestCase("")]
-    [TestCase(",\"deltaHpa\":null")]
-    [TestCase(",\"deltaHpa\":NaN")]
-    [TestCase(",\"deltaHpa\":Infinity")]
-    [TestCase(",\"deltaHpa\":3.01")]
-    [TestCase(",\"deltaHpa\":-0.47")]
-    public void UnusableDeltaLeavesTheFirstRequestUnhintedAndRejectsTheWrongFloor(string deltaField)
-    {
-        AssertRunnerHint(1, 42, "false", deltaField, 0, false, false, 0, afterFirst: session =>
-        {
-            Assert.IsTrue(session.PressureSamplingAllowed);
-            var grids = IndoorWalkGrid.LoadFloors(Resources.Load<TextAsset>("IndoorWalkGrid").text);
-            _adapter.SdkMapSpace.position = Vector3.down * (grids[2].FloorY + 1.5f);
-            ReportSuccess();
-            Assert.AreEqual(1, session.TrustedStartFloor);
-            Assert.AreEqual(IndoorArState.Localizing, session.State);
-        });
-    }
-
-    // The SDK reports a dropped connection and a server no-pose as the same failure, so a failed hinted request
-    // never releases the start-floor veto: a retry pose on another floor stays rejected.
-    [TestCase(true, true, false, false, 2, IndoorArState.Localizing)]
-    [TestCase(true, true, true, false, 2, IndoorArState.Localizing)]
-    [TestCase(true, false, false, false, 2, IndoorArState.Localizing)]
-    [TestCase(false, true, false, false, 2, IndoorArState.Localizing)]
-    [TestCase(true, true, false, true, 2, IndoorArState.Localizing)]
-    [TestCase(true, true, false, false, 0, IndoorArState.Localizing)]
-    [TestCase(true, true, false, false, 1, IndoorArState.Pinned)]
-    public void FailedFirstRequestKeepsTheStartFloorVeto(bool hasDelta, bool hasStamp, bool noPoseResponse, bool confirmSign,
-        int retryFloor, IndoorArState expected)
-    {
-        AssertRunnerHint(1, 42, "false", hasDelta ? ",\"deltaHpa\":0.05" : "", 0, false, false,
-            hasDelta && hasStamp ? 1 : 0, sentAt: hasStamp ? 100 : null,
-            afterFirst: session =>
-            {
-                if (noPoseResponse) ReportSuccess(poseFound: false);
-                else _manager.LocalizationFailure.Invoke();
-                Assert.AreEqual(1, session.TrustedStartFloor);
-                if (confirmSign) session.OnSignConfirmed(new IndoorRoomLandmark("VEC120", "VEC", "floor_1"));
-
-                LocalizeWithoutEditorFailure(() => session.Tick(IndoorArSession.NoPoseRetryS));
-                Assert.AreEqual(2, session.Queries);
-                var grids = IndoorWalkGrid.LoadFloors(Resources.Load<TextAsset>("IndoorWalkGrid").text);
-                var signBand = new MultiSetHint(grids[1].FloorY);
-                Assert.AreEqual(confirmSign ? System.FormattableString.Invariant($"[{signBand.MinY:0.##}, {signBand.MaxY:0.##}]") : "",
-                    ManagerHint(_manager, "hintFloorHeight"), "a sign hints the relocalization; the failed host hint does not");
-                var cameraY = retryFloor > 0 ? grids[retryFloor].FloorY + 1.5f : 1000f;
-                _adapter.SdkMapSpace.position = Vector3.down * cameraY;
-                ReportSuccess();
-                Assert.AreEqual(expected, session.State);
-            });
-    }
-
-    void AssertRunnerHint(int startFloor, int startAge, string moved, string deltaField, int dispatchDelay,
-        bool spendRetry, bool confirmSign, int expectedFloor, double sampleAge = 1, double? sentAt = 100,
-        double initDelay = 0, System.Action<IndoorArSession> afterFirst = null)
+    [TestCase(false, 0)]
+    [TestCase(true, 2)]
+    public void RunnerDispatchUsesTheFirstConfirmedSignForTheHeightHint(bool confirmSign, int expectedFloor)
     {
         const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
         var arState = UnityEngine.XR.ARFoundation.ARSession.state;
         var setArState = typeof(UnityEngine.XR.ARFoundation.ARSession).GetProperty("state").GetSetMethod(true);
         var previousRequest = IndoorArBridge.EditorRequestJson;
         var runner = _host.AddComponent<IndoorArRunner>();
-        var requestClock = 100.0;
-        runner.RequestClock = () => requestClock;
         runner.Configure(_adapter, null, _host.AddComponent<Camera>());
-        var sendTime = sentAt.HasValue ? System.FormattableString.Invariant($",\"requestSentAtBootS\":{sentAt.Value}") : "";
-        IndoorArBridge.EditorRequestJson = System.FormattableString.Invariant($"{{\"schemaVersion\":2,\"mode\":\"localize\",\"mapCode\":\"{_adapter.MapCode}\",") +
-            $"\"frame\":\"multiset-mapset\",\"floorEvidenceVersion\":1,\"startFloor\":\"{startFloor}\",\"startFloorAgeS\":{startAge}," +
-            System.FormattableString.Invariant($"\"pressureSinceStart\":{{\"settled\":true,\"moved\":{moved},\"sampleAgeS\":{sampleAge}{deltaField}}}{sendTime}}}");
+        IndoorArBridge.EditorRequestJson = $"{{\"schemaVersion\":2,\"mode\":\"localize\",\"mapCode\":\"{_adapter.MapCode}\"," +
+            $"\"frame\":\"multiset-mapset\"}}";
         try
         {
             setArState.Invoke(null, new object[] { UnityEngine.XR.ARFoundation.ARSessionState.None });
             var startup = (System.Collections.IEnumerator)typeof(IndoorArRunner).GetMethod("Start", flags).Invoke(runner, null);
             startup.MoveNext();
-            if (initDelay > 0)
-            {
-                var armEntry = (System.Collections.IEnumerator)typeof(IndoorArRunner).GetMethod("ArmEntry", flags)
-                    .Invoke(runner, new object[] { IndoorArBridge.EditorRequestJson, requestClock });
-                requestClock += initDelay;
-                armEntry.MoveNext();
-            }
             var session = (IndoorArSession)typeof(IndoorArRunner).GetField("_session", flags).GetValue(runner);
             session.OnArSupport(true);
             session.OnAuthenticated();
             if (confirmSign)
                 session.OnSignConfirmed(new IndoorRoomLandmark("VEC215", "VEC", "floor_2"));
-            if (spendRetry) session.Tick(IndoorArSession.LocalizeTimeoutS);
             Assert.AreEqual(0, session.Queries);
-            requestClock += dispatchDelay;
             setArState.Invoke(null, new object[] { UnityEngine.XR.ARFoundation.ARSessionState.SessionTracking });
 
             LocalizeWithoutEditorFailure(() => typeof(IndoorArRunner).GetMethod("RequestLocalization", flags).Invoke(runner, null));
@@ -996,7 +894,6 @@ public class MultiSetLocalizerTests
             }
             Assert.AreEqual(expectedBand, ManagerHint(_manager, "hintFloorHeight"));
             Assert.AreEqual("", ManagerHint(_manager, "hintMapCodes"));
-            afterFirst?.Invoke(session);
         }
         finally
         {

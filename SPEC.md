@@ -6,7 +6,7 @@ Status: draft for review. Decisions come from the 2026-11-30 design session and 
 
 NaviPet indoor AR guides a user to a room in VEC (floors 1–5). Two problems on device:
 
-1. **Wrong floor.** VEC floors look alike, so MultiSet often localizes to the wrong floor. The floor-height hint only reaches the first request, only floors 1–3, and only when Flutter's 20 s barometer hold succeeds, which in practice it rarely does.
+1. **Wrong floor.** VEC floors look alike, so MultiSet can localize to the wrong floor before Unity has enough floor evidence to provide a height hint.
 2. **Route cut off between floors.** The route only reaches the nearest stairs or elevator on the current floor. Nothing is drawn on the stairs or on the target floor until a relocalization succeeds, and relocalization needs network, which drops in stairwells and elevators.
 
 We are building:
@@ -93,7 +93,6 @@ NaviPetUnity/Assets/IndoorAr/Resources/IndoorStairs.json     NEW bundled stair f
 NaviPetUnity/Assets/IndoorAr/Tests/EditMode/   one *Tests.cs per runtime file
 NaviPetUnity/docs/floor-evidence-contract.md   update: host no longer sends floor or pressure
 NaviPetFlutter/lib/screens/indoor_ar_launch_screen.dart      remove floor prompt and pressure hold
-NaviPetFlutter/lib/data/indoor_ar_contract.dart              remove startFloor / pressureSinceStart
 NaviPetFlutter/lib/data/ar_floor_pressure_source.dart        delete
 NaviPetFlutter/ios/Runner/IndoorPressureStream.swift          delete
 NaviPetFlutter/android/.../IndoorPressureStream.kt           delete
@@ -206,13 +205,13 @@ public static bool TryFloor(string number, out int floor)
 
 ## Work order (one PR each)
 
-1. **Unity: floor fusion and hints.** `IndoorFloorFusion`, hints on every request for floors 1–5, position and radius hint, 10 s settle, provisional first fix, pose rejection. Reads `startFloor` as optional so the old Flutter keeps working.
+1. **Unity: floor fusion and hints.** `IndoorFloorFusion`, hints on every request for floors 1–5, position and radius hint, 10 s settle, provisional first fix, pose rejection.
 2. **Unity: OCR wiring.** `IndoorSignFloor`, multi-number frames, the sign feeds fusion and re-anchors the barometer, OCR UI removed.
 3. **Unity: HUD.** Floor label and banner, changing-floors trend, sign window prompt, in-AR failure retry. Before/after captures.
 4. **Unity: stairs.** `IndoorStairsLeg`, waypoint authoring and export to `IndoorStairs.json`, sloped ribbon. Before/after captures.
 5. **Unity: elevator.** `IndoorElevatorLeg`, path to the door, exit leg after one hinted relocalization. Before/after captures.
 6. **Unity: cached multi-floor route.** Plan once, per-leg drawing via the stairs or elevator leg, "Next:", instruction card, redraw on pose return. Before/after captures.
-7. **Flutter: cleanup.** Remove the floor prompt and pressure hold, the contract fields, the pressure streams and the re-prompt. Keep the recorder. Update `docs/indoor-ar-floor-evidence.md` and the Unity `docs/floor-evidence-contract.md`.
+7. **Flutter: cleanup.** Remove the floor prompt, pressure hold, pressure streams and re-prompt. Keep the recorder. Update `docs/indoor-ar-floor-evidence.md` and the Unity `docs/floor-evidence-contract.md`.
 
 Each Unity PR also needs a new iOS / Android export before the device check.
 

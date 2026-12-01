@@ -1,10 +1,9 @@
 # Indoor AR floor evidence
 
 Flutter sends the existing schema v2 request when the user opens indoor AR. The
-`floor` field describes the destination or room context. Unity determines the
-current floor. The host sends no `floorEvidenceVersion`, `startFloor`,
-`startFloorAgeS`, `pressureSinceStart`, or `requestSentAtBootS`. Flutter's
-developer pressure recorder is independent of indoor AR.
+`floor` field describes the destination or room context. The first pose fix
+from MultiSet or a room sign establishes the current floor. Unity's barometer
+tracks changes from there. Unity ignores unknown request fields.
 
 ## Evidence on the device
 
@@ -30,16 +29,6 @@ pose that conflicts with trusted floor evidence is rejected.
 Localization retries stay in Unity. The HUD asks the user to point at a room
 sign while another attempt runs. Exit returns a cancellation to Flutter.
 Raw OCR text and pressure samples stay on the device.
-
-## Older Flutter hosts
-
-Unity still parses the optional version 1 floor-evidence fields in older
-schema v2 requests. Valid evidence can supply a legacy height hint and
-start-floor pose check until superseded by Unity evidence. Legacy hinting
-requires finite, fresh ages and a valid signed pressure delta. The send stamp
-must use the same suspend-inclusive boot clock Unity checks. Refer to
-`IndoorArContract` and `IndoorArSession` for validation.
-Older fields never cause Flutter to re-prompt on an in-AR retry.
 
 ## Device verification
 
