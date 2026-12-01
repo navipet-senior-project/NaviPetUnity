@@ -1485,8 +1485,8 @@ public class IndoorArRunnerTests
 
         var started = Field<float>(runner, "_sessionStarted");
         LogAssert.Expect(LogType.Log, "[IndoorAr] floor conflict sign=none pose=1");
-        Call(runner, "OnSignRead", "215", null, started, null);
-        Call(runner, "OnSignRead", "215", null, started, null);
+        Call(runner, "OnSignRead", "VEC 215", null, started, null);
+        Call(runner, "OnSignRead", "VEC 215", null, started, null);
         Assert.AreEqual(IndoorArState.Localizing, session.State);
         Assert.AreEqual(0, Field<int>(runner, "_routeStartFloor"), "a sign correcting the starting floor invalidates the old plan");
     }
@@ -1833,26 +1833,17 @@ public class IndoorArRunnerTests
             System.IO.Path.Combine(Application.dataPath, "IndoorNavigation/Data/vec_floors12345.json"));
         var started = Field<float>(runner, "_sessionStarted");
         const string occupancy = "MAXIMUM OCCUPANCY FOR THIS\nROOM\n119\nPERSONS";
-        // Any 3-digit number gives the floor, but only a labelled room sign names the destination.
         foreach (var text in new[] { occupancy, occupancy, "119", "119" })
         {
             Call(runner, "OnSignRead", text, IndoorRoomIdentityMatcher.MatchSign(text, directory), started, null);
             Assert.AreEqual(IndoorArState.Localizing, session.State);
             Assert.IsNull(session.FloorSign);
+            Assert.AreEqual(0, session.EvidenceFloor);
         }
         var floors = Field<(int Floor, float Y)[]>(runner, "_floorHeights");
         var floorThreeEyeHeight = floors.Single(f => f.Floor == 3).Y + 1.5f;
-        Assert.IsTrue(session.PoseConflictsWithSign(floorThreeEyeHeight, floors));
-        Assert.AreEqual(1, session.CurrentFloor(floorThreeEyeHeight, floors));
 
-        const string twoFloorPlacard = "VEC 301\nMAXIMUM OCCUPANCY 119";
-        var twoFloorMatch = IndoorRoomIdentityMatcher.MatchSign(twoFloorPlacard, directory);
-        Call(runner, "OnSignRead", twoFloorPlacard, twoFloorMatch, started, null);
-        Call(runner, "OnSignRead", twoFloorPlacard, twoFloorMatch, started, null);
-        Assert.IsNull(session.FloorSign, "a frame naming two floors is ignored");
-        Assert.AreEqual(1, session.CurrentFloor(floorThreeEyeHeight, floors));
-
-        const string floorThreePlacard = "VEC 301\nMAXIMUM OCCUPANCY 49";
+        const string floorThreePlacard = "VEC 301\nMAXIMUM OCCUPANCY 119";
         var floorThreeMatch = IndoorRoomIdentityMatcher.MatchSign(floorThreePlacard, directory);
         Call(runner, "OnSignRead", floorThreePlacard, floorThreeMatch, started, null);
         Call(runner, "OnSignRead", floorThreePlacard, floorThreeMatch, started, null);
@@ -1904,14 +1895,15 @@ public class IndoorArRunnerTests
 
     static Vector3 DoorOf(string room) => IndoorRoomIdentityMatcher.MatchSign(room, VecDirectory).Landmark.DoorPositionInMap;
 
-    [Test]
-    public void ARoomMissingFromTheDirectoryStillGivesTheFloorHint()
+    [TestCase("VEC 512")]
+    [TestCase("VEC\n512")]
+    public void ARoomMissingFromTheDirectoryStillGivesTheFloorHint(string text)
     {
         var (session, read) = LocalizingWithSigns();
-        Assert.AreEqual(IndoorRoomMatchStatus.NoMatch, IndoorRoomIdentityMatcher.MatchSign("VEC 512", VecDirectory).Status);
-        read("512");
+        Assert.AreEqual(IndoorRoomMatchStatus.NoMatch, IndoorRoomIdentityMatcher.MatchSign(text, VecDirectory).Status);
+        read(text);
         Assert.AreEqual(0, session.HintFloor(null, out _), "one read is not confirmed");
-        read("512");
+        read(text);
         Assert.AreEqual(5, session.HintFloor(null, out var position));
         Assert.IsNull(position, "only a directory room gives a position");
         Assert.IsNull(session.SignRoom);
@@ -1942,7 +1934,7 @@ public class IndoorArRunnerTests
         read("VEC 312\nVEC 523");
         Assert.AreEqual(0, session.HintFloor(null, out _));
         read("VEC 331");
-        read("VEC 301\nMAXIMUM OCCUPANCY 119");
+        read("VEC 301\nVEC 119");
         read("VEC 331");
         Assert.AreEqual(3, session.HintFloor(null, out var position), "the ignored frame did not reset the count");
         Assert.AreEqual(DoorOf("VEC331"), position);
@@ -1965,8 +1957,8 @@ public class IndoorArRunnerTests
         session.HintFloor(null, out position);
         Assert.IsNull(position, "the moved pressure expired the sign");
 
-        read("312");
-        read("312");
+        read("VEC 312");
+        read("VEC 312");
         Assert.AreEqual(IndoorBarometerStatus.Unchanged, session.Fusion.Barometer.Status(clock), "anchored at the new sign");
         Assert.AreEqual(3, session.HintFloor(null, out position));
         Assert.IsNull(position);

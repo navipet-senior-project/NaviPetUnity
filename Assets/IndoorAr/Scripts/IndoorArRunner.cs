@@ -432,11 +432,11 @@ namespace IndoorAr
             var now = Time.unscaledTime;
             var ocrMs = (long)((Time.realtimeSinceStartup - recognitionStarted) * 1000);
             _baseline?.NoteOcrRead(ocrMs);
-            IndoorSignFloor.TryFrameFloor(text, out var floor);
-            // Status, room id, floor and timing only: the raw recognized text never reaches the log.
+            IndoorSignFloor.TryFrameFloor(text, out var floor, out var label);
+            // Log only derived OCR data so the recognized text stays private.
             if (!Application.isEditor)
-                Debug.Log($"[IndoorAr] sign read status={match?.Status} room={match?.Landmark?.Id ?? "none"} floor={floor} ocrMs={ocrMs} corners={observation != null}");
-            if (floor == 0) return; // no number, or numbers on two floors: the whole frame is ignored
+                Debug.Log($"[IndoorAr] sign read status={match?.Status} room={match?.Landmark?.Id ?? "none"} floor={floor} label={label} ocrMs={ocrMs} corners={observation != null}");
+            if (floor == 0) return; // No labeled room or conflicting floors.
             if (_signs.Observe(match, now))
             {
                 if (!Application.isEditor) Debug.Log($"[IndoorAr] sign confirmed room={_signs.Confirmed.Id}");
