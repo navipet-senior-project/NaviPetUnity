@@ -60,10 +60,11 @@ public class IndoorRoomIdentityMatcherTests
 
     [TestCase("VEC 215", "VEC215", "floor_2")]
     [TestCase("ROOM\nVEC 120\nCLASSROOM", "VEC120", "floor_1")]
+    [TestCase("ROOM\r\n120", "VEC120", "floor_1")]
     [TestCase("VEC 119\nMAXIMUM OCCUPANCY 215", "VEC119", "floor_1")]
     [TestCase("VEC 215\nMAXIMUM OCCUPANCY\nROOM 119\nPERSONS", "VEC215", "floor_2")]
     [TestCase("VEC 301\nMAXIMUM OCCUPANCY 119", "VEC301", "floor_3")]
-    [TestCase("VEC 301 / OCCUPANCY 119", "VEC301", "floor_3")]
+    [TestCase("MAXIMUM OCCUPANCY FOR THIS\nROOM\n119\nPERSONS\nVEC\n301", "VEC301", "floor_3")]
     public void SignMatchesAnyFloorFromAnyLine(string text, string id, string floor)
     {
         var result = IndoorRoomIdentityMatcher.MatchSign(text, VecDirectory);
@@ -74,19 +75,11 @@ public class IndoorRoomIdentityMatcherTests
     }
 
     [Test]
-    public void OnlyTheLabeledRoomOnOneLineCanMatchTheDirectory()
-    {
-        var result = IndoorRoomIdentityMatcher.MatchSign("VEC\n119\nVEC 120", VecDirectory);
-        Assert.AreEqual(IndoorRoomMatchStatus.Matched, result.Status);
-        Assert.AreEqual("VEC120", result.Landmark.Id);
-    }
-
-    [Test]
     public void SignNamingTwoRoomsOrNoneIsNotAGuess()
     {
         Assert.AreEqual(IndoorRoomMatchStatus.Ambiguous,
             IndoorRoomIdentityMatcher.MatchSign("VEC 119\nVEC 120", VecDirectory).Status);
-        Assert.AreEqual(IndoorRoomMatchStatus.InvalidRoomNumber,
+        Assert.AreEqual(IndoorRoomMatchStatus.NoMatch,
             IndoorRoomIdentityMatcher.MatchSign("VEC 999", VecDirectory).Status);
         Assert.AreEqual(IndoorRoomMatchStatus.InvalidRoomNumber,
             IndoorRoomIdentityMatcher.MatchSign("EXIT", VecDirectory).Status);
@@ -100,19 +93,19 @@ public class IndoorRoomIdentityMatcherTests
     public void SignWithUnknownThreeDigitRoomIsAmbiguous()
     {
         Assert.AreEqual(IndoorRoomMatchStatus.Ambiguous,
-            IndoorRoomIdentityMatcher.MatchSign("VEC 120\nVEC 101", VecDirectory).Status);
+            IndoorRoomIdentityMatcher.MatchSign("VEC 120\nVEC 999", VecDirectory).Status);
     }
 
     [Test]
     public void SignIgnoresNonThreeDigitNumbers()
     {
-        var result = IndoorRoomIdentityMatcher.MatchSign("VEC 120\nVEC 12\nVEC 999\nVEC 9999", VecDirectory);
+        var result = IndoorRoomIdentityMatcher.MatchSign("VEC 120\nVEC 12\nVEC 9999", VecDirectory);
         Assert.AreEqual(IndoorRoomMatchStatus.Matched, result.Status);
         Assert.AreEqual("VEC120", result.Landmark.Id);
     }
 
     [TestCase("VEC 119 VEC 120")]
-    [TestCase("VEC 119 120A")]
+    [TestCase("VEC 119 ROOM 120")]
     public void SignWithTwoRoomsOnOneLineIsAmbiguous(string text)
     {
         Assert.AreEqual(IndoorRoomMatchStatus.Ambiguous,
@@ -123,7 +116,7 @@ public class IndoorRoomIdentityMatcherTests
     public void SignDoesNotMatchDigitsEmbeddedInWords()
     {
         Assert.AreEqual(IndoorRoomMatchStatus.InvalidRoomNumber,
-            IndoorRoomIdentityMatcher.MatchSign("VEC119XY", VecDirectory).Status);
+            IndoorRoomIdentityMatcher.MatchSign("VEC119x", VecDirectory).Status);
         Assert.AreEqual(IndoorRoomMatchStatus.InvalidRoomNumber,
             IndoorRoomIdentityMatcher.MatchSign("ABC119", VecDirectory).Status);
         Assert.AreEqual(IndoorRoomMatchStatus.InvalidRoomNumber,
@@ -131,8 +124,10 @@ public class IndoorRoomIdentityMatcherTests
     }
 
     [TestCase("VEC119")]
+    [TestCase("ROOM119")]
     [TestCase("VEC 119")]
-    [TestCase("vec-119")]
+    [TestCase("Room 119")]
+    [TestCase("VEC-119")]
     public void SignMatchesCompactAndSpacedPrefixes(string text)
     {
         var result = IndoorRoomIdentityMatcher.MatchSign(text, VecDirectory);
@@ -150,10 +145,6 @@ public class IndoorRoomIdentityMatcherTests
     [TestCase("ROOM\n119\nPERSONS")]
     [TestCase("THIS ROOM 119")]
     [TestCase("ROOM 119 PERSONS")]
-    [TestCase("ROOM119")]
-    [TestCase("Room 119")]
-    [TestCase("VEC\r\n119")]
-    [TestCase("119\nA")]
     public void TextWithoutACompleteRoomLabelCannotIdentifyAFloor(string text)
     {
         var match = IndoorRoomIdentityMatcher.MatchSign(text, VecDirectory);
@@ -161,9 +152,9 @@ public class IndoorRoomIdentityMatcherTests
         Assert.IsNull(match.Landmark);
     }
 
-    [TestCase("VEC 119\nMAXIMUM OCCUPANCY 40 PERSONS")]
-    [TestCase("MAXIMUM OCCUPANCY 40 PERSONS\nVEC 119")]
-    [TestCase("VEC 119\nROOM 120")]
+    [TestCase("ROOM 119\nMAXIMUM OCCUPANCY 40 PERSONS")]
+    [TestCase("MAXIMUM OCCUPANCY 40 PERSONS\nROOM 119")]
+    [TestCase("ROOM\n119\nMAXIMUM OCCUPANCY 40 PERSONS")]
     public void RoomLabelBesideASeparateOccupancyNoticeStillMatches(string text)
     {
         var match = IndoorRoomIdentityMatcher.MatchSign(text, VecDirectory);
@@ -175,16 +166,6 @@ public class IndoorRoomIdentityMatcherTests
     public void RoomLabelAndAnotherRoomLabelBesideOccupancyNoticeAreAmbiguous()
     {
         Assert.AreEqual(IndoorRoomMatchStatus.Ambiguous,
-            IndoorRoomIdentityMatcher.MatchSign("VEC 119\nMAXIMUM OCCUPANCY 40 PERSONS\nVEC 120", VecDirectory).Status);
-    }
-
-    [Test]
-    public void ARoomSuffixMustMatchTheDirectoryRoomExactly()
-    {
-        const string directory = "{\"buildingId\":\"VEC\",\"objects\":[{\"id\":\"VEC119A\",\"type\":\"door\",\"floorId\":\"floor_1\"}]}";
-        var result = IndoorRoomIdentityMatcher.MatchSign("119a", directory);
-        Assert.AreEqual(IndoorRoomMatchStatus.Matched, result.Status);
-        Assert.AreEqual("VEC119A", result.Landmark.Id);
-        Assert.AreEqual(IndoorRoomMatchStatus.NoMatch, IndoorRoomIdentityMatcher.MatchSign("119A", VecDirectory).Status);
+            IndoorRoomIdentityMatcher.MatchSign("ROOM 119\nMAXIMUM OCCUPANCY 40 PERSONS\nVEC 120", VecDirectory).Status);
     }
 }

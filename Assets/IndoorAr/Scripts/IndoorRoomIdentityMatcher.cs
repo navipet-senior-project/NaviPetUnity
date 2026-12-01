@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.RegularExpressions;
 using UnityEngine;
 
 namespace IndoorAr
@@ -62,6 +63,10 @@ namespace IndoorAr
     /// <summary>Matches recognizer text to a room identity. It does not estimate or return a pose.</summary>
     public static class IndoorRoomIdentityMatcher
     {
+        static readonly Regex RoomLabel = new Regex(
+            @"^[ \t]*(?:(?<label>VEC|ROOM)(?:[ \t-]*|[ \t]*\r?\n[ \t]*)(?<number>[0-9]{3})(?:[ \t]+|(?=\r?$)))+\r?$",
+            RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant);
+
         [Serializable]
         sealed class VecDirectory
         {
@@ -127,11 +132,11 @@ namespace IndoorAr
         public static IndoorRoomMatch MatchSign(string recognizedText, string vecDirectoryJson)
         {
             string room = null;
-            foreach (var candidate in IndoorSignFloor.ReadRooms(recognizedText))
+            foreach (var candidate in ReadSignLabels(recognizedText))
             {
-                if (room != null && !string.Equals(room, candidate.Room, StringComparison.OrdinalIgnoreCase))
+                if (room != null && room != candidate.Number)
                     return new IndoorRoomMatch(IndoorRoomMatchStatus.Ambiguous);
-                room = candidate.Room;
+                room = candidate.Number;
             }
             if (room == null) return new IndoorRoomMatch(IndoorRoomMatchStatus.InvalidRoomNumber);
 
@@ -143,14 +148,37 @@ namespace IndoorAr
             {
                 if (item == null || !string.Equals(item.type, "door", StringComparison.OrdinalIgnoreCase)
                     || string.IsNullOrWhiteSpace(item.floorId)) continue;
-                var number = NormalizeRoomNumber(item.id, allowSuffix: true);
-                if (!string.Equals(number, room, StringComparison.OrdinalIgnoreCase)) continue;
+                if (NormalizeRoomNumber(item.id) != room) continue;
                 if (match != null) return new IndoorRoomMatch(IndoorRoomMatchStatus.Ambiguous);
                 match = Landmark(item, directory.buildingId);
             }
             return match == null
                 ? new IndoorRoomMatch(IndoorRoomMatchStatus.NoMatch)
                 : new IndoorRoomMatch(IndoorRoomMatchStatus.Matched, match);
+        }
+
+        internal static IEnumerable<(string Number, IndoorSignLabel Label)> ReadSignLabels(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) yield break;
+            foreach (Match match in RoomLabel.Matches(text))
+            {
+                // A label that is the middle of a wrapped notice ("... FOR THIS / ROOM 119 / PERSONS") is a count, not a sign.
+                var before = text.Substring(0, match.Index).TrimEnd();
+                var after = text.Substring(match.Index + match.Length).TrimStart();
+                const RegexOptions wholeText = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+                if (Regex.IsMatch(before, @"(?:^|\s)(?:for|this|the|of|in|to|that|a|an|per|maximum|occupancy|capacity|limit|code)$", wholeText)
+                    || Regex.IsMatch(after, @"^(?:persons|people|occupants|students|seats)\b", wholeText))
+                    continue;
+
+                var labels = match.Groups["label"].Captures;
+                var numbers = match.Groups["number"].Captures;
+                for (var i = 0; i < numbers.Count; i++)
+                {
+                    var label = string.Equals(labels[i].Value, "VEC", StringComparison.OrdinalIgnoreCase)
+                        ? IndoorSignLabel.Vec : IndoorSignLabel.Room;
+                    yield return (numbers[i].Value, label);
+                }
+            }
         }
 
         /// <summary>
@@ -175,7 +203,7 @@ namespace IndoorAr
             new IndoorRoomLandmark(item.id, buildingId, item.floorId,
                 IndoorMapFrame.ToMapSet(item.position), IndoorMapFrame.HeadingToMapSet(item.rotationY));
 
-        static string NormalizeRoomNumber(string value, bool allowSuffix = false)
+        static string NormalizeRoomNumber(string value)
         {
             if (string.IsNullOrWhiteSpace(value)) return null;
             var text = value.Trim();
@@ -184,17 +212,11 @@ namespace IndoorAr
             if (text.StartsWith("VEC", StringComparison.OrdinalIgnoreCase))
                 text = text.Substring(3).TrimStart();
 
-            var number = text.Replace(" ", "").Replace("\r", "").Replace("\n", "").Replace("-", "");
-            if (number.Length == 0) return null;
-            for (var i = 0; i < number.Length; i++)
-            {
-                var character = number[i];
-                if (character is >= '0' and <= '9') continue;
-                if (allowSuffix && i > 0 && i == number.Length - 1
-                    && character is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z')) continue;
-                return null;
-            }
-            return number;
+            var digits = text.Replace(" ", "").Replace("\r", "").Replace("\n", "").Replace("-", "");
+            if (digits.Length == 0) return null;
+            for (var i = 0; i < digits.Length; i++)
+                if (digits[i] < '0' || digits[i] > '9') return null;
+            return digits;
         }
     }
 }

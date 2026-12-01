@@ -21,7 +21,7 @@ public class IndoorRoomMlKitOcrTests
         .GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public).Invoke(adapter, args);
 
     // A portrait frame reading VEC 119 with corners, and the camera that took it.
-    const string Sign = "{\"text\":\"VEC 119\",\"width\":1440,\"height\":1920,\"rotation\":90,\"tokens\":["
+    const string Sign = "{\"text\":\"VEC\\n119\",\"width\":1440,\"height\":1920,\"rotation\":90,\"tokens\":["
         + "{\"text\":\"119\",\"corners\":[700,900,760,901,761,930,699,929]}]}";
 
     static IndoorOcrCapture CameraAt(float x) => new IndoorOcrCapture
@@ -216,11 +216,8 @@ public class IndoorRoomMlKitOcrTests
             ocr.Result += (recognizedText, roomMatch, _, _) => { text = recognizedText; match = roomMatch; };
 
             ocr.OnMlKitText(Reply(ocr, "VEC\n119"));
-            Assert.AreEqual("VEC\n119", text);
-            Assert.AreEqual(IndoorRoomMatchStatus.InvalidRoomNumber, match.Status);
 
-            ocr.OnMlKitText(Reply(ocr, "VEC 119"));
-            Assert.AreEqual("VEC 119", text);
+            Assert.AreEqual("VEC\n119", text);
             Assert.AreEqual(IndoorRoomMatchStatus.Matched, match.Status);
             Assert.AreEqual("VEC119", match.Landmark.Id);
             ocr.OnMlKitText(Reply(ocr, "{\"text\":\"VEC 120\"}"));

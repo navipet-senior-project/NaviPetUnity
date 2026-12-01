@@ -124,11 +124,11 @@ public class IndoorVecDirectoryTests
         Assert.AreEqual(IndoorRoomMatchStatus.NoMatch, IndoorRoomIdentityMatcher.MatchSign("VEC 510", Json).Status);
     }
 
-    [TestCase("VEC 119", "VEC119", 1)]
+    [TestCase("ROOM 119", "VEC119", 1)]
     [TestCase("VEC 215", "VEC215", 2)]
     [TestCase("VEC 330", "VEC330", 3)]
     [TestCase("VEC 402", "VEC402", 4)]
-    [TestCase("vec-501", "VEC501", 5)]
+    [TestCase("Room 501", "VEC501", 5)]
     public void MatchesRoomSignOnEachFloor(string text, string id, int floor)
     {
         var match = IndoorRoomIdentityMatcher.MatchSign(text, Json);

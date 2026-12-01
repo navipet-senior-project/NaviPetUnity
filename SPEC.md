@@ -118,8 +118,8 @@ Trust order, highest first. A lower source never overrides a higher one.
 
 ### OCR → floor
 
-- A number from 101 to 599 is a candidate only with a room label on the same OCR line. A case-insensitive `VEC` prefix may touch the number or use spaces or a hyphen, as in `VEC512`, `VEC 512` or `vec-512`. A single letter suffix must touch the number, as in `512A`.
-- The first digit gives the floor. Ignore unlabeled numbers, including occupancy counts, extensions and phone numbers. If the labeled rooms in a frame point to different floors, ignore the frame.
+- A number from 101 to 599 gives floor evidence only with a case-insensitive `VEC` or `ROOM` label on its OCR line or the line directly above. The directory matcher uses the same label rule. Examples are `VEC512`, `VEC 512`, `vec-512`, `VEC\n512` and `ROOM\n120`.
+- The first digit gives the floor. Ignore unlabeled numbers, including extensions and phone numbers, and numbers with letter suffixes. The occupancy guard also ignores labels embedded in wrapped occupancy notices. If the labeled rooms in a frame point to different floors, ignore the frame.
 - A floor is confirmed after 2 matching reads within 4 s (existing `IndoorSignTracker` rule).
 - A directory room (`vec_floors12345.json`) is preferred when it matches. Rooms missing from the directory still give the floor.
 - No OCR UI. The "Sign detected" title and copy are removed.
@@ -180,7 +180,7 @@ public static bool TryFloor(string number, out int floor)
 
 - **EditMode (NUnit)** in `Assets/IndoorAr/Tests/EditMode/`, one test file per new runtime class:
   - `IndoorFloorFusionTests`: trust order, provisional → confirmed / corrected, sign expiry on 0.30 hPa or 20 min, rejection of a contradicted MultiSet pose.
-  - `IndoorSignFloorTests` / `IndoorRoomIdentityMatcherTests`: 101–599 parsing, same-line room labels, unlabeled numbers ignored, conflicting floors ignored, directory matching.
+  - `IndoorSignFloorTests` / `IndoorRoomIdentityMatcherTests`: 101–599 floor parsing, same-line and wrapped room labels, occupancy notices and unlabeled numbers ignored, conflicting floors ignored, directory matching.
   - `IndoorArSessionTests` / `MultiSetLocalizerTests`: the hint built for each case in the hint table, on the first request and on relocalizations, floors 1–5.
   - `IndoorFloorBarometerTests`: 10 s settle, the existing contract vectors adapted, trend direction.
   - `IndoorStairsLegTests`: nearest stairwell pick, waypoints load from `IndoorStairs.json`, ribbon follows waypoint y (sloped, flat landings), up and down.
@@ -237,5 +237,5 @@ Each Unity PR also needs a new iOS / Android export before the device check.
 
 1. Stair waypoints: the agent places them from the scan mesh alone. Verification is the side-view capture plus the device walk.
 2. Capture targets: VEC523 for up (3 → 5) and VEC331 for down (5 → 3), via both stairs and elevator.
-3. OCR room rule: number needs a `VEC` prefix or letter suffix on the same line.
+3. OCR room rule: number needs a `VEC` or `ROOM` label on its line or the line above.
 4. Barometer trend threshold 0.15 hPa approved (2026-11-30).

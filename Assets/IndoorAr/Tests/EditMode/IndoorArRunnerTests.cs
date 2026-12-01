@@ -1485,8 +1485,8 @@ public class IndoorArRunnerTests
 
         var started = Field<float>(runner, "_sessionStarted");
         LogAssert.Expect(LogType.Log, "[IndoorAr] floor conflict sign=none pose=1");
-        Call(runner, "OnSignRead", "215A", null, started, null);
-        Call(runner, "OnSignRead", "215A", null, started, null);
+        Call(runner, "OnSignRead", "VEC 215", null, started, null);
+        Call(runner, "OnSignRead", "VEC 215", null, started, null);
         Assert.AreEqual(IndoorArState.Localizing, session.State);
         Assert.AreEqual(0, Field<int>(runner, "_routeStartFloor"), "a sign correcting the starting floor invalidates the old plan");
     }
@@ -1833,7 +1833,7 @@ public class IndoorArRunnerTests
             System.IO.Path.Combine(Application.dataPath, "IndoorNavigation/Data/vec_floors12345.json"));
         var started = Field<float>(runner, "_sessionStarted");
         const string occupancy = "MAXIMUM OCCUPANCY FOR THIS\nROOM\n119\nPERSONS";
-        foreach (var text in new[] { occupancy, occupancy, "119", "119", "VEC\n119", "VEC\n119" })
+        foreach (var text in new[] { occupancy, occupancy, "119", "119" })
         {
             Call(runner, "OnSignRead", text, IndoorRoomIdentityMatcher.MatchSign(text, directory), started, null);
             Assert.AreEqual(IndoorArState.Localizing, session.State);
@@ -1855,11 +1855,10 @@ public class IndoorArRunnerTests
         CollectionAssert.Contains(Labels(runner), "Floor 3");
         CollectionAssert.Contains(Labels(runner), "VEC 119 is on Floor 1");
 
-        const string destinationSign = "VEC 119";
-        var destinationMatch = IndoorRoomIdentityMatcher.MatchSign(destinationSign, directory);
-        Call(runner, "OnSignRead", destinationSign, destinationMatch, started, null);
+        const string firstRead = "VEC\n119";
+        Call(runner, "OnSignRead", firstRead, IndoorRoomIdentityMatcher.MatchSign(firstRead, directory), started, null);
         Assert.AreEqual(IndoorArState.Localizing, session.State);
-        Call(runner, "OnSignRead", destinationSign, destinationMatch, started, null);
+        Call(runner, "OnSignRead", "ROOM 119", IndoorRoomIdentityMatcher.MatchSign("ROOM 119", directory), started, null);
         Assert.AreEqual(IndoorArState.Arrived, session.State);
         Assert.IsNull(Field<Vector3[]>(runner, "_route"));
         var hud = Field<IndoorHud>(runner, "_hud");
@@ -1897,7 +1896,7 @@ public class IndoorArRunnerTests
     static Vector3 DoorOf(string room) => IndoorRoomIdentityMatcher.MatchSign(room, VecDirectory).Landmark.DoorPositionInMap;
 
     [TestCase("VEC 512")]
-    [TestCase("512A")]
+    [TestCase("VEC\n512")]
     public void ARoomMissingFromTheDirectoryStillGivesTheFloorHint(string text)
     {
         var (session, read) = LocalizingWithSigns();
