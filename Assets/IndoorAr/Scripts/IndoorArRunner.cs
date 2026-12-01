@@ -111,17 +111,14 @@ namespace IndoorAr
         IEnumerator Start()
         {
             _localizer = (IIndoorArLocalizer)localizerBehaviour;
-            if (localizerBehaviour is MultiSetLocalizer multiSet)
-            {
-                multiSet.CandidatePoseValidator = IsCandidateMultiSetPoseAllowed;
-                multiSet.HintProvider = FloorHint;
-            }
             if (localizationMode == IndoorLocalizationMode.SignFirst)
             {
                 _signCalibration ??= IndoorSignCalibration.Parse(Resources.Load<TextAsset>("IndoorSignCalibration")?.text);
                 _localizer = _signFirst = new SignFirstLocalizer(_localizer, _signCalibration, signLocalization)
                     { CandidatePoseValidator = IsCandidateSignPoseAllowed };
             }
+            _localizer.CandidatePoseValidator = IsCandidateMultiSetPoseAllowed;
+            _localizer.HintProvider = FloorHint;
             ArCameraDiagnostics.Attach();
             _cameraFrames = arCamera != null ? arCamera.GetComponent<ARCameraManager>() : null;
             if (_cameraFrames != null) _cameraFrames.frameReceived += OnCameraFrame;
@@ -197,7 +194,7 @@ namespace IndoorAr
             _localizeWhenTracking = false;
             // Localizers outlive a warm launch; nothing they held belongs to this session's AR world.
             _signFirst?.Reset();
-            if (restart && localizerBehaviour is MultiSetLocalizer multiSet) multiSet.AbandonPending();
+            if (restart) _localizer.AbandonPending();
             if (!IndoorArContract.TryParseRequest(json, out var request))
             {
                 Deliver(IndoorArContract.Error(IndoorArContract.BadRequest, 0, 0));
@@ -230,8 +227,7 @@ namespace IndoorAr
             AttachHud();
             _session.LocalizeRequested += RequestLocalization;
             _session.FallbackStopped += StopMultiSetFallback;
-            if (localizerBehaviour is MultiSetLocalizer candidateLocalizer)
-                candidateLocalizer.CandidateLocalized += OnMultiSetCandidateLocalized;
+            _localizer.CandidateLocalized += OnMultiSetCandidateLocalized;
             _localizer.Authenticated += _session.OnAuthenticated;
             _localizer.AuthFailed += _session.OnAuthFailed;
             _localizer.AttemptStarted += OnAttemptStarted;
@@ -304,7 +300,7 @@ namespace IndoorAr
                 _loggedState = _session.State;
                 _stateLogged = true;
                 if (!Application.isEditor)
-                    Debug.Log($"[IndoorAr] state={_loggedState} elapsedMs={(long)((Time.realtimeSinceStartup - _sessionStarted) * 1000)} attempts={_session.Queries} multisetFallback={MultiSetFallbackStatus()}");
+                    Debug.Log($"[IndoorAr] state={_loggedState} elapsedMs={(long)((Time.realtimeSinceStartup - _sessionStarted) * 1000)} attempts={_session.Queries} multisetFallback={_localizer.FallbackStatus}");
             }
             // shortcut: hold the failure card 4s on device so it can be read before the activity closes.
             if ((LiveDoorHud.AuthFailed(_session) || LiveDoorHud.StepFreeUnavailable(_session)) && _failureLeft < 0f)
@@ -338,7 +334,7 @@ namespace IndoorAr
         {
             _failureRelease = true;
             _session?.Cancel();
-            DropQueuedMultiSetFallback();
+            _localizer?.DropQueuedFallback();
         }
 
         void RequestLocalization()
@@ -351,9 +347,9 @@ namespace IndoorAr
             if (!Application.isEditor)
                 Debug.Log($"[IndoorAr] localization attempt={_session.Queries + 1} elapsedMs={(long)((Time.realtimeSinceStartup - _sessionStarted) * 1000)}");
             var elevatorExit = NeedsElevatorExitFix();
-            if (localizerBehaviour is not MultiSetLocalizer)
+            if (!_localizer.SamplesFloorHintOnDispatch)
                 _elevatorHintFloor = elevatorExit ? _plan.ElevatorLeg.To : 0;
-            if (elevatorExit && _signFirst != null) _signFirst.LocalizeElevatorExit();
+            if (elevatorExit) _localizer.LocalizeElevatorExit();
             else _localizer.Localize();
             LogBaseline();
         }
@@ -371,8 +367,8 @@ namespace IndoorAr
 
         void OnLocalizedObserved(float? confidence)
         {
-            if (localizerBehaviour is not MultiSetLocalizer || (_signFirst != null && _signFirst.FromSigns))
-                LogLocalizationResult(CameraInMap().y, _signFirst != null && _signFirst.FromSigns ? "unavailable" : _localizer.LastMapHash, confidence);
+            if (_signFirst?.FromSigns == true)
+                LogLocalizationResult(CameraInMap().y, "unavailable", confidence);
             if (RejectMultiSetFloorConflict(CameraInMap())) return;
             var wasPinned = _session.WasPinned;
             var wasLocalizing = _session.State == IndoorArState.Localizing;
@@ -547,12 +543,6 @@ namespace IndoorAr
             Debug.Log(line);
         }
 
-        string MultiSetFallbackStatus()
-        {
-            if (_signFirst != null) return _signFirst.FallbackStatus;
-            return localizerBehaviour is MultiSetLocalizer multiSet ? multiSet.FallbackStatus : "unavailable";
-        }
-
         // Tells the host what the session knows, once per change. The pose rides along only once localized; never log it.
         void PostStatus()
         {
@@ -561,8 +551,7 @@ namespace IndoorAr
                 || _session.State == IndoorArState.Arrived && !_session.ArrivedBySign;
             var tracking = ARSession.state == ARSessionState.SessionTracking;
             var fallback = _session.State is not (IndoorArState.Done or IndoorArState.Arrived)
-                && (_signFirst != null
-                ? _signFirst.FallbackAvailable : localizerBehaviour is MultiSetLocalizer multiSet && multiSet.FallbackAvailable);
+                && _localizer.FallbackAvailable;
             var room = _session.SignRoom;
             var key = $"{_session.State}|{tracking}|{room?.Id}|{localized}|{fallback}";
             if (key == _statusSent) return;
@@ -587,7 +576,7 @@ namespace IndoorAr
         void OnLocalizationRetry()
         {
             _sessionAttempts.Clear();
-            if (localizerBehaviour is MultiSetLocalizer multiSet) multiSet.AbandonPending();
+            _localizer.AbandonPending();
             _signFirst?.Restart();
             StopPressureSampling();
             StartPressureSampling();
@@ -952,9 +941,8 @@ namespace IndoorAr
                 _hud.HereRequested -= OnHudHere;
                 _hud.DoneRequested -= OnHudDone;
             }
-            if (localizerBehaviour is MultiSetLocalizer multiSet)
-                multiSet.CandidateLocalized -= OnMultiSetCandidateLocalized;
             if (_session == null || _localizer == null) return;
+            _localizer.CandidateLocalized -= OnMultiSetCandidateLocalized;
             _session.LocalizeRequested -= RequestLocalization;
             _session.FallbackStopped -= StopMultiSetFallback;
             _session.PressureSamplingStopped -= StopPressureSampling;
@@ -993,18 +981,7 @@ namespace IndoorAr
             IndoorArBridge.Deliver(resultJson);
         }
 
-        void DropQueuedMultiSetFallback()
-        {
-            if (_localizer is MultiSetLocalizer multiSet) multiSet.DropQueuedFallback();
-            else if (_localizer is SignFirstLocalizer signFirst) signFirst.DropQueuedFallback();
-        }
-
-        void StopMultiSetFallback()
-        {
-            if (_signFirst != null) _signFirst.StopFallback();
-            else if (_localizer is SignFirstLocalizer signFirst) signFirst.StopFallback();
-            else DropQueuedMultiSetFallback();
-        }
+        void StopMultiSetFallback() => _localizer?.StopFallback();
 
         // Android's back button arrives as Escape.
         public static bool BackPressed()

@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace IndoorAr
 {
-    /// <summary>What IndoorArRunner needs from MultiSet. MultiSetLocalizer adapts the SDK.</summary>
+    /// <summary>Localization operations used by IndoorArRunner.</summary>
     public interface IIndoorArLocalizer
     {
         event Action Authenticated;
@@ -14,6 +14,15 @@ namespace IndoorAr
         event Action<float?> Localized;
         /// <summary>An attempt answered without a pose. The session may retry early on it.</summary>
         event Action<int> NotLocalized;
+        /// <summary>A fallback pose was found, before any candidate validation.</summary>
+        event Action<Transform, string, float?> CandidateLocalized;
+
+        Func<Transform, bool> CandidatePoseValidator { set; }
+        Func<MultiSetHint?> HintProvider { set; }
+        /// <summary>Whether a request samples the floor hint when it actually dispatches.</summary>
+        bool SamplesFloorHintOnDispatch { get; }
+        bool FallbackAvailable { get; }
+        string FallbackStatus { get; }
 
         /// <summary>Transform at the MapSet origin; the SDK moves it on every localization.</summary>
         Transform MapSpace { get; }
@@ -24,5 +33,10 @@ namespace IndoorAr
         void Authenticate();
         /// <summary>Starts one localization attempt against MapCode in MapSet mode.</summary>
         void Localize();
+        /// <summary>Starts an elevator-exit fix without waiting for room signs.</summary>
+        void LocalizeElevatorExit();
+        void AbandonPending();
+        void DropQueuedFallback();
+        void StopFallback();
     }
 }

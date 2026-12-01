@@ -515,6 +515,7 @@ public class MultiSetLocalizerTests
         runner.Configure(_adapter, null, null);
         const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
         typeof(IndoorArRunner).GetField("_session", flags).SetValue(runner, session);
+        typeof(IndoorArRunner).GetField("_localizer", flags).SetValue(runner, localizer);
         typeof(IndoorArRunner).GetField("_signFirst", flags).SetValue(runner, first);
         localizer.Localized += session.OnLocalized;
         if (first != null)
