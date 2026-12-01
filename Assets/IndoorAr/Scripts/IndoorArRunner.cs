@@ -433,7 +433,7 @@ namespace IndoorAr
             {
                 var cameraInMap = CameraInMap();
                 var climbing = ARSession.state == ARSessionState.SessionTracking
-                    && IndoorStairsLeg.TryNextWaypoint(_plan.StairsRoute.Points, cameraInMap, out _);
+                    && _plan.StairProgressAt(cameraInMap).OnStairs;
                 if (!climbing && RejectMultiSetFloorConflict(cameraInMap))
                 {
                     // A corrected starting floor needs a new plan. The anticipated elevator exit reuses its saved leg.
@@ -598,7 +598,7 @@ namespace IndoorAr
             frame.FloorBanner = _floorBanner.Update(frame.CurrentFloor, Time.unscaledDeltaTime);
             var view = LiveDoorHud.Compose(frame);
             NoteRoute(view);
-            UpdatePath(view, route, grid, cameraInMap);
+            UpdatePath(view, grid, cameraInMap);
             UpdatePin(view, route == null ? currentFloor : _plan.Floor);
             if (view.State != IndoorHudState.Scanning)
             {
@@ -646,7 +646,7 @@ namespace IndoorAr
         }
 
         // The floor path follows the same clear route the arrow would aim along; with none, nothing is drawn.
-        void UpdatePath(IndoorHudView view, Vector3[] route, IndoorWalkGrid grid, Vector3 cameraInMap)
+        void UpdatePath(IndoorHudView view, IndoorWalkGrid grid, Vector3 cameraInMap)
         {
             if (!view.FollowingRoute || view.RouteBlocked || view.State != IndoorHudState.Straight)
             {
@@ -654,8 +654,8 @@ namespace IndoorAr
                 return;
             }
             _path ??= new IndoorRoutePath(_localizer.MapSpace);
-            if (_plan.StairWaypoint >= 0) _path.HideHallway();
-            else _path.PlaceHallway(cameraInMap, route, grid);
+            if (view.RouteProgress.OnStairs) _path.HideHallway();
+            else _path.PlaceHallway(cameraInMap, view.RouteProgress, grid);
             _path.SetStairs(view.FloorChange == IndoorRoutePlan.Stairs ? _plan.StairsRoute.Points : null);
         }
 
@@ -664,7 +664,7 @@ namespace IndoorAr
             var request = _session.Request;
             var door = request.position;
             var showing = (_session.State == IndoorArState.Pinned || _session.State == IndoorArState.Arrived && !_session.ArrivedBySign)
-                && !request.LocalizeOnly && door != null && (currentFloor > 0 || _plan.StairWaypoint >= 0) && _plan.DestinationGrid != null
+                && !request.LocalizeOnly && door != null && (currentFloor > 0 || _plan.StairProgress.OnStairs) && _plan.DestinationGrid != null
                 && !_frozenCamera.Frozen; // a camera that no longer follows the phone would draw the pin in the wrong place
             var connector = showing && (_plan.FloorChange != null || _session.IsWrongFloor(currentFloor));
             if ((connector || _plan.ElevatorLeg is { AwaitingExit: true }) && view.FloorChange == null) showing = false;

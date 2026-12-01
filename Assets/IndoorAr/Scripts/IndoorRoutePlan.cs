@@ -22,6 +22,9 @@ namespace IndoorAr
         readonly Func<string> _directory;
         Vector3 _routeFrom;
         bool _routeTried;
+        Vector3[] _lastStairPoints;
+        Vector3 _lastStairCamera;
+        IndoorRouteProgress _lastStairProgress;
 
         public IndoorRoutePlan(IndoorStairsLeg stairs, Dictionary<int, IndoorWalkGrid> grids,
             (int Floor, float Y)[] floorHeights, string destinationFloor, Func<string> directory)
@@ -45,8 +48,7 @@ namespace IndoorAr
         public bool FloorUnknown { get; private set; }
         /// <summary><see cref="Stairs"/>, <see cref="Elevator"/>, or null for a same-floor walk.</summary>
         public string FloorChange { get; private set; }
-        /// <summary>Next stair waypoint while on the flight, otherwise -1.</summary>
-        public int StairWaypoint { get; private set; } = -1;
+        internal IndoorRouteProgress StairProgress { get; private set; }
         public IndoorStairsLeg.Route StairsRoute { get; private set; }
         public IndoorElevatorLeg ElevatorLeg { get; private set; }
         /// <summary>Directory marker of the stairs or elevator the plan leads to.</summary>
@@ -57,6 +59,9 @@ namespace IndoorAr
         public void Reset()
         {
             StairsRoute = default;
+            StairProgress = default;
+            _lastStairPoints = null;
+            _lastStairProgress = default;
             Route = null;
             Hallway = null;
             StartFloor = 0;
@@ -72,7 +77,7 @@ namespace IndoorAr
         public Vector3[] Update(IndoorArSession session, Vector3 cameraInMap)
         {
             Route = null;
-            StairWaypoint = -1;
+            StairProgress = default;
             FloorChange = null;
             FloorUnknown = false;
             WrongFloor = false;
@@ -93,9 +98,9 @@ namespace IndoorAr
                 if (!_routeTried || floorChanged || moved >= RerouteM) Plan(session, cameraInMap, currentFloor);
             }
 
-            if (IndoorStairsLeg.TryNextWaypoint(StairsRoute.Points, cameraInMap, out var stairWaypoint))
+            StairProgress = StairProgressAt(cameraInMap);
+            if (StairProgress.HasTarget)
             {
-                StairWaypoint = stairWaypoint;
                 FloorChange = Stairs;
                 FloorUnknown = false;
                 WrongFloor = true;
@@ -119,6 +124,20 @@ namespace IndoorAr
             }
             if (!WrongFloor) return Route = StairsRoute.Exit;
             return null;
+        }
+
+        internal IndoorRouteProgress StairProgressAt(Vector3 camera)
+        {
+            var points = StairsRoute.Points;
+            if (points == null) return default;
+            // OCR and the guidance update can ask about the same pose.
+            if (!ReferenceEquals(points, _lastStairPoints) || !camera.Equals(_lastStairCamera))
+            {
+                _lastStairProgress = IndoorRouteProgress.Stairs(points, camera);
+                _lastStairPoints = points;
+                _lastStairCamera = camera;
+            }
+            return _lastStairProgress;
         }
 
         void Plan(IndoorArSession session, Vector3 cameraInMap, int currentFloor)

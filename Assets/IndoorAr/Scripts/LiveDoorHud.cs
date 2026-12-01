@@ -12,7 +12,7 @@ namespace IndoorAr
         public bool FloorUnknown;
         public bool WrongFloor;
         public string FloorChange;
-        public int StairWaypoint;
+        public IndoorRouteProgress StairProgress;
         public string Connector;
         public bool AwaitingElevatorExit;
 
@@ -25,7 +25,7 @@ namespace IndoorAr
             FloorUnknown = plan.FloorUnknown;
             WrongFloor = plan.WrongFloor;
             FloorChange = plan.FloorChange;
-            StairWaypoint = plan.StairWaypoint;
+            StairProgress = plan.StairProgress;
             Connector = plan.ElevatorLeg != null ? IndoorRoutePlan.Elevator
                 : plan.StairsRoute.Points != null ? IndoorRoutePlan.Stairs : null;
             AwaitingElevatorExit = plan.ElevatorLeg is { AwaitingExit: true };
@@ -108,32 +108,27 @@ namespace IndoorAr
             var route = frame.CameraFrozen ? null : leg.Points;
             var floor = route != null && leg.Floor > 0 ? leg.Floor : frame.CurrentFloor;
             var wrongFloor = leg.WrongFloor || floor > 0 && frame.Floor.HasValue && floor != frame.Floor.Value;
-            var target = Vector3.zero;
-            var origin = Vector3.zero;
-            var waypointIndex = -1;
-            var onStairs = route != null && leg.FloorChange == IndoorRoutePlan.Stairs
-                && leg.StairWaypoint >= 1 && leg.StairWaypoint < route.Length;
+            var progress = default(IndoorRouteProgress);
             var cause = IndoorRouteBlockedCause.NoRoute;
             // On the wrong floor only a route to stairs or an elevator helps; one to the door would cross floors.
-            if (frame.State != IndoorArState.Pinned || !frame.HasDoor || route == null || route.Length < 2
-                || frame.LocalizeOnly || leg.FloorUnknown || wrongFloor != (leg.FloorChange != null)) route = null;
-            else if (onStairs)
+            if (frame.State == IndoorArState.Pinned && frame.HasDoor && route is { Length: >= 2 }
+                && !frame.LocalizeOnly && !leg.FloorUnknown && wrongFloor == (leg.FloorChange != null))
             {
-                waypointIndex = leg.StairWaypoint;
-                origin = route[waypointIndex - 1];
-                target = route[waypointIndex];
+                if (leg.StairProgress.HasTarget) progress = leg.StairProgress;
+                else if (leg.Grid != null)
+                {
+                    progress = IndoorRouteProgress.Hallway(route, frame.Camera, leg.Grid);
+                    if (!progress.HasTarget)
+                        cause = leg.Grid.IsWalkableAt(frame.Camera) ? IndoorRouteBlockedCause.NoClearLine : IndoorRouteBlockedCause.CameraCellBlocked;
+                }
             }
-            else if (leg.Grid == null) route = null;
-            else if (!leg.Grid.TryNextWaypoint(route, frame.Camera, RouteLookAheadM, out target, out waypointIndex, out origin))
-            {
-                route = null;
-                cause = leg.Grid.IsWalkableAt(frame.Camera) ? IndoorRouteBlockedCause.NoClearLine : IndoorRouteBlockedCause.CameraCellBlocked;
-            }
-            var routeBlocked = frame.State == IndoorArState.Pinned && !frame.LocalizeOnly && route == null && !frame.CameraFrozen;
+            var following = progress.HasTarget;
+            var routeBlocked = frame.State == IndoorArState.Pinned && !frame.LocalizeOnly && !following && !frame.CameraFrozen;
             // The ribbon carries the route; the arrow only reminds an off-path or turned-away walker.
-            var offRoute = route != null && !GuidanceCue.OnRoute(frame.Camera, route);
-            var showArrow = GuidanceCue.ArrowNeeded(frame.Camera, frame.Forward, route, origin, target);
-            var arrowTarget = offRoute ? GuidanceCue.NearestPointOnRoute(frame.Camera, route) : target;
+            var offRoute = following && progress.OffRouteDistanceM > GuidanceCue.OffRouteM;
+            var showArrow = following && (offRoute || !GuidanceCue.FacingAlongRoute(frame.Forward, progress.ArrowOrigin, progress.NextTarget));
+            var arrowYaw = following
+                ? GuidanceCue.ArrowYawDegrees(frame.Forward, frame.Camera, offRoute ? progress.Foot : progress.NextTarget) : 0f;
             var view = new IndoorHudView
             {
                 State = StateFor(frame),
@@ -141,18 +136,18 @@ namespace IndoorAr
                 CurrentFloor = frame.CurrentFloor,
                 FloorTrend = frame.FloorTrend,
                 Floor = frame.Floor.GetValueOrDefault(),
-                ArrowYaw = route == null ? 0f : GuidanceCue.ArrowYawDegrees(frame.Forward, frame.Camera, arrowTarget),
+                ArrowYaw = arrowYaw,
                 LocalizeOnly = frame.LocalizeOnly,
                 WrongFloor = !frame.LocalizeOnly && frame.HasDoor && wrongFloor,
-                FollowingRoute = route != null,
+                FollowingRoute = following,
                 ShowArrow = showArrow,
                 OffRoute = offRoute,
                 RouteBlocked = routeBlocked,
-                RouteWaypointIndex = waypointIndex,
+                RouteProgress = progress,
+                RouteWaypointIndex = following ? progress.WaypointIndex : -1,
                 RouteBlockedCause = routeBlocked ? cause : IndoorRouteBlockedCause.None,
-                FloorChange = route == null ? null : leg.FloorChange,
-                DistanceM = route == null ? double.NaN : RemainingDistanceM(route, frame.Camera,
-                    onStairs ? waypointIndex : IndoorWalkGrid.FirstAhead(route, frame.Camera)),
+                FloorChange = following ? leg.FloorChange : null,
+                DistanceM = following ? progress.RemainingDistanceM : double.NaN,
             };
             view.PinLabel = view.FloorChange == null ? view.Destination
                 : (view.FloorChange == IndoorRoutePlan.Stairs ? "Stairs" : "Elevator") + " · to Floor " + view.Floor
@@ -197,16 +192,6 @@ namespace IndoorAr
 
         static bool NeedsRouteInstruction(IndoorGuidanceFrame frame) => frame.Leg.StartFloor > 0 && !frame.CameraFrozen
             && (frame.State == IndoorArState.Localizing || frame.Leg.AwaitingElevatorExit && frame.Leg.Points == null);
-
-        static float RemainingDistanceM(Vector3[] route, Vector3 camera, int next)
-        {
-            // The arrow can look past a corner before the walker reaches it.
-            var foot = GuidanceCue.ClosestPointOnSegment(camera, route[next - 1], route[next]);
-            var remaining = new Vector2(route[next].x - foot.x, route[next].z - foot.z).magnitude;
-            for (var i = next + 1; i < route.Length; i++)
-                remaining += new Vector2(route[i].x - route[i - 1].x, route[i].z - route[i - 1].z).magnitude;
-            return remaining;
-        }
 
         public static string Destination(IndoorArRequest request)
         {
@@ -280,63 +265,9 @@ namespace IndoorAr
         public const float SlowScanDegreesPerSecond = 45f;
         public const float SlowScanHoldS = 1f;
 
-        /// <summary>Horizontal distance from a position to the nearest point on the route.</summary>
-        public static float DistanceToRoute(Vector3 position, Vector3[] route)
-        {
-            if (route == null || route.Length < 2) return 0f;
-            var best = float.PositiveInfinity;
-            for (var i = 1; i < route.Length; i++)
-                best = Mathf.Min(best, DistanceToSegment(position, route[i - 1], route[i]));
-            return float.IsInfinity(best) ? 0f : best;
-        }
-
-        /// <summary>The point on the route nearest the position, used as the arrow's way back.</summary>
-        public static Vector3 NearestPointOnRoute(Vector3 position, Vector3[] route)
-        {
-            if (route == null || route.Length == 0) return position;
-            if (route.Length == 1) return route[0];
-            var best = route[0];
-            var bestSq = float.PositiveInfinity;
-            for (var i = 1; i < route.Length; i++)
-            {
-                var point = ClosestPointOnSegment(position, route[i - 1], route[i]);
-                var distanceSq = (new Vector3(point.x - position.x, 0f, point.z - position.z)).sqrMagnitude;
-                if (distanceSq >= bestSq) continue;
-                bestSq = distanceSq;
-                best = point;
-            }
-            return best;
-        }
-
-        public static bool OnRoute(Vector3 position, Vector3[] route) =>
-            DistanceToRoute(position, route) <= OffRouteM;
-
         /// <summary>The walker is still roughly looking along the hallway leg they are on.</summary>
         public static bool FacingAlongRoute(Vector3 cameraForward, Vector3 legStart, Vector3 legEnd) =>
             Mathf.Abs(ArrowYawDegrees(cameraForward, legStart, legEnd)) <= FacingAwayDegrees + 1e-3f;
-
-        /// <summary>Off the path or turned away from it: the only times the reminder arrow shows.</summary>
-        public static bool ArrowNeeded(Vector3 cameraPosition, Vector3 cameraForward, Vector3[] route,
-            Vector3 legStart, Vector3 legEnd)
-        {
-            if (route == null || route.Length < 2) return false;
-            return !OnRoute(cameraPosition, route) || !FacingAlongRoute(cameraForward, legStart, legEnd);
-        }
-
-        static float DistanceToSegment(Vector3 position, Vector3 start, Vector3 end)
-        {
-            var point = ClosestPointOnSegment(position, start, end);
-            return new Vector2(point.x - position.x, point.z - position.z).magnitude;
-        }
-
-        internal static Vector3 ClosestPointOnSegment(Vector3 position, Vector3 start, Vector3 end)
-        {
-            var p = new Vector2(position.x, position.z);
-            var a = new Vector2(start.x, start.z);
-            var ab = new Vector2(end.x - start.x, end.z - start.z);
-            var t = ab.sqrMagnitude > 1e-8f ? Mathf.Clamp01(Vector2.Dot(p - a, ab) / ab.sqrMagnitude) : 0f;
-            return new Vector3(a.x + ab.x * t, position.y, a.y + ab.y * t);
-        }
 
         /// <summary>Seconds the slow-scan reminder stays up: restarts on every too-fast frame, then counts down.</summary>
         public static float HoldSlowScan(float remaining, bool tooFast, float deltaSeconds) =>

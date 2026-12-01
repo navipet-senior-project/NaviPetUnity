@@ -330,7 +330,7 @@ article{margin-bottom:2rem} img{width:min(100%,720px);height:auto} a{color:#b4dd
         static void PlaceRibbon(IndoorRoutePath ribbon, IndoorGuidanceFrame frame, IndoorHudView view)
         {
             if (view.FollowingRoute && view.State == IndoorHudState.Straight)
-                ribbon.PlaceHallway(frame.Camera, frame.Leg.Points, frame.Leg.Grid);
+                ribbon.PlaceHallway(frame.Camera, view.RouteProgress, frame.Leg.Grid);
             else ribbon.HideHallway();
         }
 

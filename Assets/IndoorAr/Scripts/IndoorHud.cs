@@ -43,6 +43,7 @@ namespace IndoorAr
         public bool RouteBlocked;
         // The waypoint the arrow aims at (-1 for none) and why the route is blocked.
         public int RouteWaypointIndex = -1;
+        internal IndoorRouteProgress RouteProgress;
         public IndoorRouteBlockedCause RouteBlockedCause;
         // "stairs" or "elevator": the route on a wrong floor ends there, not at the door.
         public string FloorChange;

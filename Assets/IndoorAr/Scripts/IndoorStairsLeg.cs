@@ -92,45 +92,5 @@ namespace IndoorAr
         }
 
         static readonly string[] Stairwells = { "A", "B" };
-
-        // AR poses are at eye height. Match in 3D so stacked or parallel flights do not steal progress.
-        const float EyeHeightM = 1.6f;
-        const float StairReachM = 1.1f;
-        const float LandingReachM = .35f;
-
-        public static bool TryNextWaypoint(Vector3[] points, Vector3 cameraInMap, out int index)
-        {
-            index = -1;
-            if (points == null || points.Length < 2) return false;
-            var feet = cameraInMap - Vector3.up * EyeHeightM;
-            var best = StairReachM * StairReachM;
-            var bestAlong = 0f;
-            for (var i = 1; i < points.Length; i++)
-            {
-                var start = points[i - 1];
-                var segment = points[i] - start;
-                var lengthSquared = segment.sqrMagnitude;
-                if (lengthSquared < 1e-6f) continue;
-                var along = Mathf.Clamp01(Vector3.Dot(feet - start, segment) / lengthSquared);
-                var dist = (feet - (start + segment * along)).sqrMagnitude;
-                if (dist >= best) continue;
-                best = dist;
-                bestAlong = along;
-                index = i;
-            }
-            if (index < 0) return false;
-            var atEntry = index == 1 && bestAlong == 0f;
-            var atExit = index == points.Length - 1;
-            if (atEntry && HorizontalDistanceM(feet, points[0]) > LandingReachM
-                || atExit && (bestAlong == 1f || HorizontalDistanceM(feet, points[^1]) < LandingReachM))
-            {
-                index = -1;
-                return false;
-            }
-            if (bestAlong > .9f && index < points.Length - 1) index++;
-            return true;
-        }
-
-        static float HorizontalDistanceM(Vector3 a, Vector3 b) => new Vector2(a.x - b.x, a.z - b.z).magnitude;
     }
 }

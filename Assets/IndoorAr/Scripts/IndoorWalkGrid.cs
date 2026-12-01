@@ -375,7 +375,7 @@ namespace IndoorAr
             return wallCost;
         }
 
-        bool LineIsClear(Vector3 start, Vector3 end)
+        internal bool LineIsClear(Vector3 start, Vector3 end)
         {
             var a = GridOffset(start);
             var b = GridOffset(end);
@@ -457,55 +457,18 @@ namespace IndoorAr
         /// Targets the corner at the end of the current leg. Within reach of that corner, advances one waypoint
         /// if its segment is clear. A camera in a blocked cell is checked from the nearest walkable cell.
         /// </summary>
-        public bool TryNextWaypoint(Vector3[] route, Vector3 camera, float lookAhead, out Vector3 waypoint) =>
-            TryNextWaypoint(route, camera, lookAhead, out waypoint, out _);
+        public bool TryNextWaypoint(Vector3[] route, Vector3 camera, float lookAhead, out Vector3 waypoint)
+        {
+            var progress = IndoorRouteProgress.Hallway(route, camera, this, lookAhead);
+            waypoint = progress.HasTarget ? progress.NextTarget : default;
+            return progress.HasTarget;
+        }
 
         /// <summary>The camera's cell is walkable. When it is not, no waypoint has a clear segment from the camera.</summary>
         public bool IsWalkableAt(Vector3 world)
         {
             var offset = GridOffset(world);
             return IsWalkable(ColumnOfOffset(offset.x), RowOfOffset(offset.y));
-        }
-
-        /// <param name="index">Index in route of the waypoint returned, or -1.</param>
-        public bool TryNextWaypoint(Vector3[] route, Vector3 camera, float lookAhead, out Vector3 waypoint, out int index)
-            => TryNextWaypoint(route, camera, lookAhead, out waypoint, out index, out _);
-
-        internal bool TryNextWaypoint(Vector3[] route, Vector3 camera, float lookAhead, out Vector3 waypoint,
-            out int index, out Vector3 origin)
-        {
-            waypoint = default;
-            index = -1;
-            origin = camera;
-            if (route == null || route.Length < 2) return false;
-            if (!IsWalkableAt(camera) && !TryApproach(camera, out origin)) return false;
-            var next = FirstAhead(route, camera);
-            if (!LineIsClear(origin, route[next])) return false;
-            if (next < route.Length - 1
-                && new Vector2(route[next].x - camera.x, route[next].z - camera.z).magnitude <= lookAhead
-                && LineIsClear(origin, route[next + 1])) next++;
-            waypoint = route[next];
-            index = next;
-            return true;
-        }
-
-        /// <summary>Index of the first waypoint the user has not passed: the far end of the route leg nearest the camera.</summary>
-        internal static int FirstAhead(Vector3[] route, Vector3 camera)
-        {
-            var p = new Vector2(camera.x, camera.z);
-            var best = float.MaxValue;
-            var leg = 0;
-            for (var i = 0; i < route.Length - 1; i++)
-            {
-                var a = new Vector2(route[i].x, route[i].z);
-                var ab = new Vector2(route[i + 1].x, route[i + 1].z) - a;
-                var t = ab.sqrMagnitude > 0f ? Mathf.Clamp01(Vector2.Dot(p - a, ab) / ab.sqrMagnitude) : 0f;
-                var d = (a + ab * t - p).sqrMagnitude;
-                if (d > best) continue;
-                best = d;
-                leg = i; // a tie at a shared waypoint means the user stands on it, so the later leg wins
-            }
-            return leg + 1;
         }
     }
 }

@@ -63,8 +63,9 @@ namespace IndoorAr.Tests
             Assert.That(Bundled().TryGetPoints("A", down ? 5 : 3, down ? 3 : 5, out var points), Is.True);
             var segment = System.Array.FindIndex(points, p => down ? p.y < points[0].y - 1 : p.y > points[0].y + 1);
             var pose = Vector3.Lerp(points[segment - 1], points[segment], .5f) + Vector3.up * 1.6f;
-            Assert.That(IndoorStairsLeg.TryNextWaypoint(points, pose, out var index), Is.True);
-            Assert.That(index, Is.EqualTo(segment));
+            var progress = IndoorRouteProgress.Stairs(points, pose);
+            Assert.That(progress.OnStairs, Is.True);
+            Assert.That(progress.WaypointIndex, Is.EqualTo(segment));
         }
     }
 }
