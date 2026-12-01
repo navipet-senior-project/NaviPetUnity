@@ -1445,7 +1445,8 @@ public class IndoorArRunnerTests
         var planned = Field<Vector3[]>(runner, "_route");
         Assert.IsNotNull(planned);
         // Isolate the clearance regression with the diagonal that grazes a blocked cell.
-        var cached = new[] { planned[0], planned[^1] };
+        Assert.IsTrue(grid.TryApproach(door, out var snappedDoor));
+        var cached = new[] { planned[0], snappedDoor };
         typeof(IndoorArRunner).GetField("_cachedHallway", BindingFlags.Instance | BindingFlags.NonPublic)
             .SetValue(runner, cached);
         Call(runner, "UpdateHud");

@@ -205,6 +205,40 @@ public class IndoorWalkGridTests
         }
     }
 
+    [TestCase(0f, 0f, 4)]
+    [TestCase(.08f, .08f, 2)]
+    [TestCase(.08f, 0f, 3)]
+    [TestCase(0f, .08f, 3)]
+    public void StraightHallwayUsesPerpendicularStepsOnlyAtHalfAMeterOrMore(
+        float startInset, float goalInset, int waypoints)
+    {
+        var wall = new string('0', 40);
+        var walkable = new string('1', 40);
+        var grid = IndoorWalkGrid.ForFloor(JsonUtility.ToJson(new IndoorWalkGridData
+        {
+            floors = new[]
+            {
+                new IndoorWalkFloor
+                {
+                    floor = 1, cell = .25f, width = 40, height = 7,
+                    rows = new[] { wall, walkable, walkable, walkable, walkable, walkable, wall }
+                }
+            }
+        }), 1);
+        var start = grid.CenterOf(4, 1) + new Vector3(.04f, 1.6f, startInset);
+        var door = grid.CenterOf(35, 1) + new Vector3(-.04f, .5f, goalInset);
+
+        Assert.IsTrue(grid.TryRoute(start, door, out var route));
+        Assert.AreEqual(waypoints, route.Length);
+        var startFoot = new Vector3(start.x, grid.FloorY, .875f);
+        var doorFoot = new Vector3(door.x, grid.FloorY, .875f);
+        Assert.AreEqual(startFoot, route[startInset == 0f ? 1 : 0]);
+        Assert.AreEqual(doorFoot, route[goalInset == 0f ? route.Length - 2 : route.Length - 1]);
+        if (startInset == 0f) Assert.AreEqual(new Vector3(start.x, grid.FloorY, start.z), route[0]);
+        if (goalInset == 0f) Assert.AreEqual(new Vector3(door.x, grid.FloorY, door.z), route[^1]);
+        AssertAxisAlignedAndWalkable(grid, route, 0f, .25f, "sideways steps");
+    }
+
     [Test]
     public void RouteGoesAroundTheWallInsteadOfThroughIt()
     {
@@ -424,7 +458,8 @@ public class IndoorWalkGridTests
         {
             Assert.AreEqual(178, x);
             Assert.AreEqual(85, z);
-            var direct = new[] { grid.CenterOf(x, z), route[^1] };
+            Assert.IsTrue(grid.TryApproach(Door("VEC136"), out var snappedDoor));
+            var direct = new[] { grid.CenterOf(x, z), snappedDoor };
             var crossesBlockedCell = false;
             for (var i = 0; i <= 10000; i++)
             {
