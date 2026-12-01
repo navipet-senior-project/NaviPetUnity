@@ -85,6 +85,16 @@ namespace IndoorAr
             _signTraceClosed = false;
         }
 
+        // The elevator exit already has floor evidence, so send the VPS request without the sign hold.
+        internal void LocalizeElevatorExit()
+        {
+            CancelSignTrace();
+            _open = false;
+            _holdLeft = 0f;
+            FromSigns = false;
+            AskInner();
+        }
+
         public void Reset()
         {
             CancelSignTrace();
@@ -92,6 +102,14 @@ namespace IndoorAr
             _fallbackStopped = false;
             FromSigns = false;
             _holdLeft = 0f;
+        }
+
+        internal void Restart()
+        {
+            Reset();
+            if (!_innerAuthFailed) return;
+            _innerAuthFailed = false;
+            _inner.Authenticate();
         }
 
         public void DropQueuedFallback()

@@ -60,6 +60,7 @@ namespace IndoorAr.Editor
             {
                 File.WriteAllText(GridPath, JsonUtility.ToJson(data, true) + "\n");
                 AssetDatabase.ImportAsset(GridPath);
+                IndoorStairWaypoints.Export();
                 Report(File.ReadAllText(GridPath));
             }
             if (Application.isBatchMode) EditorApplication.Exit(data != null ? 0 : 1);

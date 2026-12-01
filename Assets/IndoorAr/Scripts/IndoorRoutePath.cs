@@ -1,10 +1,11 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace IndoorAr
 {
     /// <summary>
-    /// A purple ribbon laid on the floor along a clear hallway segment.
+    /// A purple ribbon along a clear hallway segment and any connected stair flights.
     /// The route is already in the MapSpace frame, so the ribbon is parented to MapSpace and follows its alignment.
     /// It draws only the route it is given: no route, no ribbon.
     /// </summary>
@@ -31,10 +32,14 @@ namespace IndoorAr
         readonly Vector3[] _clipA = new Vector3[10];
         readonly Vector3[] _clipB = new Vector3[10];
         int _tiles = 1;
+        List<IndoorRoutePath> _stairSegments;
+        Vector3[] _stairs;
 
         public GameObject Root => _object;
 
-        public IndoorRoutePath(Transform mapSpace)
+        public IndoorRoutePath(Transform mapSpace) : this(mapSpace, null) { }
+
+        IndoorRoutePath(Transform mapSpace, Material sharedMaterial)
         {
             _object = new GameObject("Route path");
             _object.transform.SetParent(mapSpace, false);
@@ -43,7 +48,8 @@ namespace IndoorAr
             _mesh.uv = _uv;
             _mesh.colors = new[] { Color.white, Color.white, Color.white, Color.white };
             _mesh.triangles = new[] { 0, 1, 3, 3, 1, 2 };
-            var shader = Shader.Find("Sprites/Default"); // always included, unlit, alpha blended, ignores lighting
+            _material = sharedMaterial;
+            var shader = sharedMaterial == null ? Shader.Find("Sprites/Default") : null; // unlit and alpha blended
             if (shader != null)
             {
                 _texture = ChevronTexture();
@@ -60,6 +66,30 @@ namespace IndoorAr
 
         public void Place(Vector3 start, Vector3 end, IndoorWalkGrid grid = null)
         {
+            if (Finite(start)) start.y = end.y;
+            PlaceSegment(start, end, grid);
+        }
+
+        public void PlaceSlope(Vector3 start, Vector3 end) => PlaceSegment(start, end, null);
+
+        public void SetStairs(Vector3[] points)
+        {
+            if (ReferenceEquals(_stairs, points)) return;
+            _stairs = points;
+            var count = points == null ? 0 : points.Length - 1;
+            for (var i = 0; i < count; i++)
+            {
+                _stairSegments ??= new List<IndoorRoutePath>();
+                if (i == _stairSegments.Count)
+                    _stairSegments.Add(new IndoorRoutePath(_object.transform.parent, _material));
+                _stairSegments[i].PlaceSlope(points[i], points[i + 1]);
+            }
+            if (_stairSegments == null) return;
+            for (var i = Math.Max(count, 0); i < _stairSegments.Count; i++) _stairSegments[i].HideHallway();
+        }
+
+        void PlaceSegment(Vector3 start, Vector3 end, IndoorWalkGrid grid)
+        {
             var placed = TryPlace(start, end, grid);
             if (_object.activeSelf != placed) _object.SetActive(placed);
         }
@@ -68,10 +98,9 @@ namespace IndoorAr
         {
             if (_material == null || !Finite(start) || !Finite(end)) return false;
 
-            start.y = end.y;
             var direction = end - start;
             var length = direction.magnitude;
-            if (length < .001f || !Finite(length)) return false;
+            if (direction.x * direction.x + direction.z * direction.z < 1e-6f || !Finite(length)) return false;
             var width = WidthM;
             while (grid != null && !grid.IsRibbonClear(start, end, width))
             {
@@ -94,6 +123,14 @@ namespace IndoorAr
         }
 
         internal bool RefreshVisibility(Camera camera)
+        {
+            var visible = RefreshSegmentVisibility(camera);
+            if (_stairSegments != null)
+                foreach (var segment in _stairSegments) visible |= segment.RefreshSegmentVisibility(camera);
+            return visible;
+        }
+
+        bool RefreshSegmentVisibility(Camera camera)
         {
             if (_object == null || !_object.activeInHierarchy) return false;
             var visible = camera != null && (camera.cullingMask & (1 << _object.layer)) != 0 && InView(camera);
@@ -143,14 +180,25 @@ namespace IndoorAr
             return longestEdge >= MinCoveragePixels && Mathf.Abs(twiceArea) >= 2f * MinCoveragePixels * longestEdge;
         }
 
-        public void Hide() => _object.SetActive(false);
+        public void Hide()
+        {
+            HideHallway();
+            SetStairs(null);
+        }
+
+        public void HideHallway() => _object.SetActive(false);
 
         public void Dispose()
         {
+            if (_stairSegments != null)
+                foreach (var segment in _stairSegments) segment.Dispose();
             Destroy(_object);
             Destroy(_mesh);
-            Destroy(_material);
-            Destroy(_texture);
+            if (_texture != null)
+            {
+                Destroy(_material);
+                Destroy(_texture);
+            }
         }
 
         static void Destroy(UnityEngine.Object obj)

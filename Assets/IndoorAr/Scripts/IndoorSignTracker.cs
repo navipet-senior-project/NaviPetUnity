@@ -13,8 +13,13 @@ namespace IndoorAr
         IndoorRoomLandmark _candidate;
         int _hits;
         float _lastHitAt;
+        int _floorCandidate;
+        int _floorHits;
+        float _floorLastHitAt;
 
         public IndoorRoomLandmark Confirmed { get; private set; }
+        /// <summary>Last floor confirmed by ObserveFloor; 0 before any.</summary>
+        public int Floor { get; private set; }
 
         /// <returns>true when this read confirmed a room different from the previous one.</returns>
         public bool Observe(IndoorRoomMatch match, float nowS)
@@ -37,6 +42,26 @@ namespace IndoorAr
             _lastHitAt = nowS;
             if (_hits < ConfirmReads || (Confirmed != null && Confirmed.Id == room.Id)) return false;
             Confirmed = room;
+            return true;
+        }
+
+        /// <summary>
+        /// Same gate for the floor alone (see IndoorSignFloor), so a sweep across signs on one floor (512, then 524)
+        /// keeps confirming. Floor 0 is a frame without one floor and changes nothing.
+        /// </summary>
+        /// <returns>true for every read that confirms its floor, so each re-read refreshes the floor evidence.</returns>
+        public bool ObserveFloor(int floor, float nowS)
+        {
+            if (floor <= 0) return false;
+            if (floor == _floorCandidate && nowS - _floorLastHitAt <= ReadWindowS) _floorHits++;
+            else
+            {
+                _floorCandidate = floor;
+                _floorHits = 1;
+            }
+            _floorLastHitAt = nowS;
+            if (_floorHits < ConfirmReads) return false;
+            Floor = floor;
             return true;
         }
 

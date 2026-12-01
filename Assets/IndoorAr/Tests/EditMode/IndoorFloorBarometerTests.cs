@@ -56,10 +56,33 @@ public class IndoorFloorBarometerTests
     {
         var r = AnchoredAt(0f);
         r.Silence(25f); // Start-moving style gap: no samples while travelling
-        r.Hold(delta, 10f);
-        Assert.AreEqual(IndoorBarometerStatus.Unknown, r.Status, "10 s after arrival is not settled");
-        r.Hold(delta, 25f);
-        Assert.AreEqual(IndoorBarometerStatus.Moved, r.Status);
+        r.Hold(delta, 5f);
+        Assert.AreEqual(IndoorBarometerStatus.Unknown, r.Status, "5 s after arrival is not settled");
+        r.Hold(delta, 6f);
+        Assert.AreEqual(IndoorBarometerStatus.Moved, r.Status, "ten seconds of steady pressure settle");
+    }
+
+    [Test]
+    public void SettleWindowIsTenSeconds() => Assert.AreEqual(10f, IndoorFloorBarometer.SettleWindowS);
+
+    [TestCase(-Step, IndoorFloorTrend.Up)]
+    [TestCase(Step, IndoorFloorTrend.Down)]
+    public void TravelShowsATrendInItsDirection(float to, IndoorFloorTrend expected)
+    {
+        var r = AnchoredAt(0f);
+        r.Ramp(0f, to, 8f);
+        Assert.AreEqual(expected, r.B.Trend(r.T));
+        r.Hold(to, 12f);
+        Assert.AreEqual(IndoorFloorTrend.None, r.B.Trend(r.T), "settled at the new level");
+    }
+
+    [Test]
+    public void PostureShiftAndSilenceShowNoTrend()
+    {
+        var r = AnchoredAt(0f);
+        for (var t = 0; t < 10; t++, r.T += Dt) r.B.Sample(t % 2 == 0 ? 0f : -0.12f, r.T);
+        Assert.AreEqual(IndoorFloorTrend.None, r.B.Trend(r.T));
+        Assert.AreEqual(IndoorFloorTrend.None, new IndoorFloorBarometer().Trend(0));
     }
 
     [Test]
@@ -210,12 +233,13 @@ public class IndoorFloorBarometerTests
         }
     }
 
-    [TestCase(true, 0f, 0f, true)]
-    [TestCase(false, 0f, 0f, false)]
-    [TestCase(true, 1201f, 0f, false)]
-    [TestCase(true, 0f, 11f, false)]
-    public void SettledMoveReleasesTheStaleSignOnlyWithFreshStartFloorConfirmation(
-        bool confirmedFloor, float startFloorAgeS, float sampleAgeS, bool releaseSign)
+    // On-device pressure releases the sign whether or not the host sent (fresh) start-floor evidence.
+    [TestCase(true, 0f, 0f)]
+    [TestCase(false, 0f, 0f)]
+    [TestCase(true, 1201f, 0f)]
+    [TestCase(true, 0f, 11f)]
+    public void SettledMoveReleasesTheStaleSignWithOrWithoutHostFloorEvidence(
+        bool confirmedFloor, float startFloorAgeS, float sampleAgeS)
     {
         var s = Pinned(confirmedFloor, startFloorAgeS, sampleAgeS);
         Feed(s, 0f, 30f);
@@ -225,9 +249,9 @@ public class IndoorFloorBarometerTests
         Assert.AreSame(Sign120, s.FloorSign, "same level keeps the sign");
         Advance(s, 25f); // travel, no samples
         Feed(s, -Step, 40f);
-        Assert.AreSame(releaseSign ? null : Sign120, s.FloorSign);
+        Assert.IsNull(s.FloorSign);
         Assert.AreSame(Sign120, s.SignRoom);
-        Assert.AreEqual(!releaseSign, s.PoseConflictsWithSign(Floor2CameraY, Floors));
+        Assert.IsFalse(s.PoseConflictsWithSign(Floor2CameraY, Floors), "sign floor 1 plus one storey up");
     }
 
     [Test]
@@ -313,7 +337,7 @@ public class IndoorFloorBarometerTests
     }
 
     [Test]
-    public void FailureScreenDropsTheStartFloorAndPressureAnchor()
+    public void FailureScreenDropsTheLegacyFloorAndKeepsUsingPressure()
     {
         var s = Pinned();
         s.OnTrackingLost();
@@ -326,7 +350,6 @@ public class IndoorFloorBarometerTests
 
         Feed(s, -Step, 25f);
         Assert.IsFalse(s.PoseConflictsWithSign(Floor2CameraY, Floors));
-        s.Retry();
         Assert.AreEqual(IndoorArState.Localizing, s.State);
         Assert.AreEqual(0, s.TrustedStartFloor);
         Assert.IsFalse(s.PoseConflictsWithSign(Floor2CameraY, Floors));
@@ -336,14 +359,14 @@ public class IndoorFloorBarometerTests
         Feed(s, -Step, 40f);
         Feed(s, 0f, 40f);
 
-        Assert.AreSame(sign, s.FloorSign);
-        Assert.IsFalse(s.PoseConflictsWithSign(Floor2CameraY, Floors));
+        Assert.IsNull(s.FloorSign, "pressure still expires a sign after the retry");
+        Assert.IsTrue(s.PoseConflictsWithSign(Floor2CameraY, Floors));
     }
 
     [TestCase(true, false)]
     [TestCase(true, true)]
     [TestCase(false, false)]
-    public void RetryKeepsSignPolicyAndDiscardsOnlyPressureBasedSignRelease(bool confirmedFloor, bool trackedMove)
+    public void RetryKeepsTheSignStateFromBeforeTheFailureCard(bool confirmedFloor, bool trackedMove)
     {
         var s = Pinned(confirmedFloor);
         Feed(s, 0f, 30f);
@@ -362,12 +385,10 @@ public class IndoorFloorBarometerTests
         Advance(s, IndoorArSession.LocalizeTimeoutS);
         Advance(s, IndoorArSession.LocalizeTimeoutS);
         Assert.IsTrue(LiveDoorHud.LocalizationFailed(s));
+        Assert.AreSame(confirmedFloor ? null : Sign120, s.FloorSign, "the retry preserves the existing sign verdict");
         Feed(s, -Step, 25f);
-        Assert.AreSame(confirmedFloor ? null : Sign120, s.FloorSign);
-
-        s.Retry();
-        Assert.AreSame(trackedMove ? null : Sign120, s.FloorSign);
-        Assert.AreEqual(!trackedMove, s.PoseConflictsWithSign(Floor2CameraY, Floors));
+        Assert.IsNull(s.FloorSign, "a settled move still expires a sign while the failure card is visible");
+        Assert.IsFalse(s.PoseConflictsWithSign(Floor2CameraY, Floors));
     }
 
     [TestCase(true)]
@@ -378,7 +399,7 @@ public class IndoorFloorBarometerTests
         Feed(s, 0f, 30f);
         if (confirmSign) s.OnSignConfirmed(Sign120);
         Advance(s, 25f);
-        Feed(s, -Step, 18f);
+        Feed(s, -Step, 8f); // one sample short of a settled window
         s.Tick(1f);
 
         _pressureTime += 16f;

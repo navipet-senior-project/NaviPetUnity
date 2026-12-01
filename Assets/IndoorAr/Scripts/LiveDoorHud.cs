@@ -15,10 +15,9 @@ namespace IndoorAr
         public const string CameraFrozenTitle = "Camera stopped updating";
         public const string CameraFrozenDetail = "Close AR and open it again to restart.";
 
-        public static bool LocalizationFailed(IndoorArSession session) =>
-            session.State == IndoorArState.Done
-            && session.ResultJson != null
-            && session.ResultJson.Contains("\"status\":\"localizationFailed\"");
+        public const string LookAtSignsTitle = "Look around at room signs";
+
+        public static bool LocalizationFailed(IndoorArSession session) => session.LocalizationFailed;
 
         public static bool AuthFailed(IndoorArSession session) =>
             session.State == IndoorArState.Done
@@ -29,24 +28,33 @@ namespace IndoorAr
             session.State == IndoorArState.Done && session.ResultJson != null
             && session.ResultJson.Contains("\"errorCode\":\"STEP_FREE_UNVERIFIED\"");
 
-        /// <param name="route">Hallway waypoints from the camera to the door in the MapSet frame, or null for none.</param>
-        /// <param name="floorChange">"stairs" or "elevator" when the route ends there instead of at the door.</param>
+        /// <param name="route">Hallway or stair waypoints in the MapSet frame, or null for none.</param>
+        /// <param name="floorChange">"stairs" or "elevator" while following a connector to another floor.</param>
+        /// <param name="stairWaypoint">Next authored waypoint while on the stairs, or -1 while using a walk grid.</param>
         /// <param name="cameraFrozen">The camera pose has stopped following the phone.</param>
         public static IndoorHudView Compose(IndoorArSession session, Vector3 cameraInMap, Vector3 cameraForwardInMap,
             float pinnedForS, Vector3[] route = null, string floorChange = null, bool floorUnknown = false,
-            bool wrongFloorEvidence = false, IndoorWalkGrid routeGrid = null, int currentFloor = 0, bool cameraFrozen = false)
+            bool wrongFloorEvidence = false, IndoorWalkGrid routeGrid = null, int currentFloor = 0, bool cameraFrozen = false, int stairWaypoint = -1, int routeFloor = 0)
         {
             var request = session.Request;
             var door = request.position;
             if (cameraFrozen) route = null;
             var target = Vector3.zero;
             var origin = Vector3.zero;
-            var wrongFloor = wrongFloorEvidence || session.FloorSign != null && session.IsWrongFloor(session.FloorSign.Floor);
+            var floorEstimate = session.EvidenceFloor;
+            if (floorEstimate <= 0) floorEstimate = currentFloor;
+            var wrongFloor = wrongFloorEvidence || session.IsWrongFloor(route != null && routeFloor > 0 ? routeFloor : floorEstimate);
             var waypointIndex = -1;
             var cause = IndoorRouteBlockedCause.NoRoute;
             // On the wrong floor only a route to stairs or an elevator helps; one to the door would cross floors.
             if (session.State != IndoorArState.Pinned || door == null || route == null || route.Length < 2 || request.LocalizeOnly || floorUnknown
                 || wrongFloor != (floorChange != null)) route = null;
+            else if (floorChange == "stairs" && stairWaypoint >= 1 && stairWaypoint < route.Length)
+            {
+                waypointIndex = stairWaypoint;
+                origin = route[waypointIndex - 1];
+                target = route[waypointIndex];
+            }
             else if (routeGrid == null) route = null;
             else if (!routeGrid.TryNextWaypoint(route, cameraInMap, RouteLookAheadM, out target, out waypointIndex, out origin))
             {
@@ -61,7 +69,8 @@ namespace IndoorAr
                 State = cameraFrozen ? IndoorHudState.Localized : stepFreeUnavailable ? IndoorHudState.NotFound
                     : floorUnknown && session.State == IndoorArState.Pinned ? IndoorHudState.Localized : StateFor(session, pinnedForS),
                 Destination = Destination(request),
-                CurrentFloor = session.FloorSign?.Floor ?? currentFloor,
+                CurrentFloor = floorEstimate,
+                FloorTrend = session.FloorTrend,
                 Floor = int.TryParse(request.floor, out var floor) ? floor : 0,
                 ArrowYaw = route == null ? 0f : GuidanceCue.ArrowYawDegrees(cameraForwardInMap, cameraInMap, target),
                 LocalizeOnly = request.LocalizeOnly,
@@ -82,18 +91,11 @@ namespace IndoorAr
                     : session.ArrivedBySign ? "Found the " + RoomLabel(session.SignRoom.Id) + " sign · Floor " + session.SignRoom.Floor
                     : authFailed ? "The session could not use the AR token." : null,
             };
-            if (view.State == IndoorHudState.Scanning && session.FloorSign != null)
-            {
-                view.TitleOverride = SignDetected(session.FloorSign);
-                view.DetailOverride = view.WrongFloor ? view.Destination + " is on Floor " + view.Floor
-                    : "From the room sign. AR is still aligning";
-            }
+            if (view.State == IndoorHudState.Scanning && session.AwaitingSign) view.TitleOverride = LookAtSignsTitle;
+            if (view.State == IndoorHudState.Scanning && view.WrongFloor)
+                view.DetailOverride = view.Destination + " is on Floor " + view.Floor;
             return view;
         }
-
-        /// <summary>"Room VEC 127 detected · Floor 1": the sign that was read, not where the camera is.</summary>
-        public static string SignDetected(IndoorRoomLandmark sign) =>
-            "Room " + RoomLabel(sign.Id) + " detected · Floor " + sign.Floor;
 
         public static string Destination(IndoorArRequest request)
         {
@@ -130,6 +132,26 @@ namespace IndoorAr
                 return session.Request.LocalizeOnly || pinnedForS < LocationFoundHoldS ? IndoorHudState.Localized : IndoorHudState.Straight;
             if (LocalizationFailed(session) || AuthFailed(session)) return IndoorHudState.NotFound;
             return IndoorHudState.Scanning;
+        }
+    }
+
+    /// <summary>The "You're on Floor N" banner: shown for ShowS after the known floor changes, not for the first one.</summary>
+    internal sealed class IndoorFloorBanner
+    {
+        public const float ShowS = 2f;
+        int _floor;
+        float _left;
+
+        /// <param name="floor">The floor the HUD shows; 0 (unknown or between floors) keeps the last one.</param>
+        public bool Update(int floor, float dt)
+        {
+            _left = Mathf.Max(0f, _left - dt);
+            if (floor > 0 && floor != _floor)
+            {
+                if (_floor > 0) _left = ShowS;
+                _floor = floor;
+            }
+            return _left > 0f;
         }
     }
 
