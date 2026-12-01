@@ -22,6 +22,7 @@ namespace IndoorAr.Editor
         sealed class Route
         {
             public string Label;
+            public string Destination;
             public Vector3[] Points;
             public float Length => IndoorWalkGrid.LengthM(Points);
 
@@ -59,13 +60,22 @@ body{font:16px system-ui;margin:2rem;background:#151b23;color:#f0f4f9}
 article{margin-bottom:2rem} img{width:min(100%,720px);height:auto} a{color:#b4ddff}
 </style>
 <h1>Indoor route captures</h1>
-<p>Cyan shows the planned route. Purple shows the live floor ribbon. Amber shows the walker.</p>
+<p>Cyan shows the planned route. Purple shows the live floor ribbon. Amber shows the walker. Each floor ends with a first-person walk through the scan mesh with the ribbon, guide arrow and destination pin.</p>
 ");
                 EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
                 var camera = new GameObject("Gallery camera").AddComponent<Camera>();
                 camera.clearFlags = CameraClearFlags.SolidColor;
                 camera.backgroundColor = new Color(.10f, .13f, .18f);
                 camera.targetTexture = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32);
+                var walkCamera = new GameObject("First-person camera").AddComponent<Camera>();
+                walkCamera.clearFlags = CameraClearFlags.SolidColor;
+                walkCamera.backgroundColor = new Color(.38f, .44f, .50f);
+                walkCamera.fieldOfView = 60f;
+                walkCamera.nearClipPlane = .05f;
+                walkCamera.farClipPlane = 80f;
+                walkCamera.targetTexture = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32);
+                RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+                RenderSettings.ambientLight = new Color(.58f, .62f, .66f);
                 var light = new GameObject("Gallery light").AddComponent<Light>();
                 light.type = LightType.Directional;
                 light.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
@@ -91,6 +101,13 @@ article{margin-bottom:2rem} img{width:min(100%,720px);height:auto} a{color:#b4dd
 <img src=""{name}.png"" alt=""{kind} route still""> <img loading=""lazy"" src=""{name}.webp"" alt=""{kind} route animation"">
 </article>");
                     }
+                    var walk = routes.First(entry => entry.kind == "long");
+                    var walkName = $"f{floor.floor}-walk";
+                    Debug.Log($"[RouteGallery] {walkName}: {walk.route.Label}");
+                    CaptureWalk(folder, walkName, walkCamera, floor.floor, grid, walk.route);
+                    gallery.AppendLine($@"<article><h3>First-person walk · {WebUtility.HtmlEncode(walk.route.Label)}</h3>
+<img loading=""lazy"" src=""{walkName}.webp"" alt=""first-person walk through floor {floor.floor}"">
+</article>");
                     gallery.AppendLine("</section>");
                     Object.DestroyImmediate(overlay.GetComponent<MeshFilter>().sharedMesh);
                     Object.DestroyImmediate(overlay);
@@ -98,6 +115,7 @@ article{margin-bottom:2rem} img{width:min(100%,720px);height:auto} a{color:#b4dd
                 }
                 File.WriteAllText(Path.Combine(folder, "index.html"), gallery.ToString());
                 camera.targetTexture.Release();
+                walkCamera.targetTexture.Release();
                 Debug.Log("[RouteGallery] Saved " + folder);
                 EditorApplication.Exit(0);
             }
@@ -116,7 +134,12 @@ article{margin-bottom:2rem} img{width:min(100%,720px);height:auto} a{color:#b4dd
                 for (var j = i + 1; j < doors.Count; j++)
                     if (grid.TryRoute(doors[i].PositionInMap, doors[j].PositionInMap, out var points)
                         && points.Length >= 2 && IndoorWalkGrid.LengthM(points) > 1f)
-                        candidates.Add(new Route { Label = $"{doors[i].Id} to {doors[j].Id}", Points = points });
+                        candidates.Add(new Route
+                        {
+                            Label = $"{doors[i].Id} to {doors[j].Id}",
+                            Destination = LiveDoorHud.RoomLabel(doors[j].Id),
+                            Points = points
+                        });
 
             var result = new List<(string, Route)>();
             void Pick(string kind, IEnumerable<Route> ordered)
@@ -221,6 +244,75 @@ article{margin-bottom:2rem} img{width:min(100%,720px);height:auto} a{color:#b4dd
                 Object.DestroyImmediate(line.gameObject);
                 Object.DestroyImmediate(walker);
             }
+        }
+
+        static void CaptureWalk(string folder, string name, Camera camera, int floor, IndoorWalkGrid grid, Route route)
+        {
+            var pin = IndoorArRunner.CreatePin(null, out var amber, out var core);
+            var motion = pin.GetComponent<IndoorPinMotion>();
+            var end = route.Points[route.Points.Length - 1];
+            pin.position = new Vector3(end.x, grid.FloorY, end.z);
+            var hudObject = new GameObject("First-person HUD");
+            var hud = hudObject.AddComponent<IndoorHud>();
+            hud.Initialize(camera);
+            var canvas = hud.GetComponentInChildren<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceCamera;
+            canvas.planeDistance = .3f;
+            var view = MockIndoorRoute.Snapshot(IndoorHudPreview.DirectionToRoom, floor, IndoorArRunner.PinLabelAnchor(pin));
+            view.Destination = route.Destination;
+            view.PinLabel = route.Destination;
+            view.WorldPin = pin;
+            view.FollowingRoute = true;
+            using var ribbon = new IndoorRoutePath(null);
+            try
+            {
+                void Draw(float progress, string file)
+                {
+                    // Hold the last stretch so the destination pin fills the end of the walk.
+                    var travel = Mathf.Clamp01(progress / .85f);
+                    var distance = Mathf.Lerp(.8f, Mathf.Max(.8f, route.Length - 2f), travel);
+                    var foot = route.Sample(distance, out var forward);
+                    // One deliberate drift off the centerline: the arrow appears, then clears.
+                    foot += Vector3.Cross(Vector3.up, forward) * (Drift(progress) * .58f);
+                    var eye = new Vector3(foot.x, grid.FloorY + 1.5f, foot.z);
+                    var ahead = route.Sample(Mathf.Min(distance + 2.5f, route.Length), out _);
+                    // Tip the camera slightly toward the floor so the ribbon fills the lower half.
+                    var look = new Vector3(ahead.x, grid.FloorY + .55f, ahead.z) - eye;
+                    camera.transform.SetPositionAndRotation(eye,
+                        Quaternion.LookRotation(look.sqrMagnitude > .01f ? look : forward, Vector3.up));
+                    ribbon.PlaceHallway(new Vector3(foot.x, grid.FloorY, foot.z), route.Points);
+                    view.OffRoute = !GuidanceCue.OnRoute(foot, route.Points);
+                    view.ShowArrow = view.OffRoute;
+                    var pathPoint = GuidanceCue.NearestPointOnRoute(foot, route.Points);
+                    view.ArrowYaw = GuidanceCue.ArrowYawDegrees(camera.transform.forward, eye,
+                        new Vector3(pathPoint.x, eye.y, pathPoint.z));
+                    view.DistanceM = Mathf.Max(0f, route.Length - distance);
+                    view.LabelAnchor = IndoorArRunner.PinLabelAnchor(pin);
+                    hud.Show(view, ribbon);
+                    motion.Apply(progress * IndoorPinMotion.PeriodSeconds);
+                    Canvas.ForceUpdateCanvases();
+                    SaveFrame(camera, file);
+                }
+
+                SaveAnimation(folder, name, 40, 90, 60, 4_000_000, Draw);
+            }
+            finally
+            {
+                Object.DestroyImmediate(hudObject);
+                Object.DestroyImmediate(pin.gameObject);
+                Object.DestroyImmediate(amber);
+                Object.DestroyImmediate(core);
+            }
+        }
+
+        // 0 on the centerline, 1 fully off it, a short plateau across the middle of the walk.
+        static float Drift(float progress)
+        {
+            const float riseStart = .26f, holdStart = .34f, holdEnd = .50f, end = .64f;
+            if (progress <= riseStart || progress >= end) return 0f;
+            if (progress < holdStart) return Mathf.SmoothStep(0f, 1f, (progress - riseStart) / (holdStart - riseStart));
+            if (progress <= holdEnd) return 1f;
+            return 1f - Mathf.SmoothStep(0f, 1f, (progress - holdEnd) / (end - holdEnd));
         }
 
         static bool PlaceRibbon(IndoorRoutePath ribbon, IndoorWalkGrid grid, Route route, Vector3 foot,

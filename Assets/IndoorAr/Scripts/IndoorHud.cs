@@ -36,6 +36,8 @@ namespace IndoorAr
         // Outdoor guidance reuses this HUD: no floor, and a distance because the walk is long.
         public bool Outdoor;
         public bool FollowingRoute;
+        // The ribbon is the guide; the arrow only shows when the walker leaves it or turns away.
+        public bool ShowArrow = true;
         public bool RouteBlocked;
         internal Vector3 RouteStart;
         // The waypoint the arrow aims at (-1 for none) and why the route is blocked.
@@ -312,11 +314,12 @@ namespace IndoorAr
             }
         }
 
-        // The arrow points along the route, so say what to do instead of where the destination is.
+        // The purple ribbon leads; the arrow is only a reminder when it is out of sight.
         string RouteTitle(IndoorHudView view)
         {
             if (view.OffRoute) return "You're off the route";
-            if (GuidanceCue.FacingWaypoint(view.ArrowYaw)) return _pathShown || view.Outdoor ? "Follow the route" : "Follow the arrow";
+            if (!view.ShowArrow) return "Follow the path";
+            if (GuidanceCue.FacingWaypoint(view.ArrowYaw)) return "Follow the path";
             float yaw = Mathf.DeltaAngle(0f, view.ArrowYaw);
             if (Mathf.Abs(yaw) > 135f) return "Turn around";
             return yaw > 0f ? "Turn right" : "Turn left";
@@ -340,7 +343,13 @@ namespace IndoorAr
                     if (view.WrongFloor)
                         return view.FloorChange == null ? "You are on a different floor"
                             : "Next: take the " + view.FloorChange + " to Floor " + view.Floor;
-                    if (view.FollowingRoute) return "Next: follow the hallway to " + view.Destination;
+                    if (view.FollowingRoute)
+                    {
+                        if (view.OffRoute) return "Walk back to the path";
+                        if (view.ShowArrow && !GuidanceCue.FacingWaypoint(view.ArrowYaw))
+                            return "Look this way to pick up the path";
+                        return "Next: follow the path to " + view.Destination;
+                    }
                     return "Arrow points to the room";
                 default: return RoomLine(view);
             }
@@ -353,17 +362,20 @@ namespace IndoorAr
                 _title.text = TitleText(view);
                 _detail.text = DetailText(view);
             }
+            var routeMode = view.FollowingRoute && !view.Outdoor;
+            var arrowShown = routeMode ? view.ShowArrow : !_pathShown;
             if (_arrow != null)
             {
-                _arrow.gameObject.SetActive(!_pathShown);
+                _arrow.gameObject.SetActive(arrowShown);
                 _arrow.localEulerAngles = new Vector3(0f, 0f, GuidanceCue.ArrowScreenRotation(view.ArrowYaw));
             }
             if (_lookLeft != null)
             {
                 bool facing = GuidanceCue.FacingWaypoint(view.ArrowYaw);
                 bool right = Mathf.DeltaAngle(0f, view.ArrowYaw) > 0f;
-                _lookLeft.gameObject.SetActive(!facing && !right);
-                _lookRight.gameObject.SetActive(!facing && right);
+                bool hint = !routeMode || arrowShown;
+                _lookLeft.gameObject.SetActive(hint && !facing && !right);
+                _lookRight.gameObject.SetActive(hint && !facing && right);
             }
         }
 

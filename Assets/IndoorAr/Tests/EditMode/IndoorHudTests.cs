@@ -678,6 +678,87 @@ namespace IndoorAr.Tests
         }
 
         [Test]
+        public void OffPathArrowWaitsForHalfAMeter()
+        {
+            var route = new[] { Vector3.zero, Vector3.forward * 5f };
+            var legStart = route[0];
+            var legEnd = route[1];
+            Assert.IsFalse(GuidanceCue.ArrowNeeded(new Vector3(0f, 0f, 2f), Vector3.forward, route, legStart, legEnd), "on the centerline");
+            Assert.IsFalse(GuidanceCue.ArrowNeeded(new Vector3(GuidanceCue.OffRouteM, 0f, 2f), Vector3.forward, route, legStart, legEnd), "half a meter is still on track");
+            var justOff = new Vector3(GuidanceCue.OffRouteM + .01f, 0f, 2f);
+            Assert.IsTrue(GuidanceCue.ArrowNeeded(justOff, Vector3.forward, route, legStart, legEnd));
+            Assert.AreEqual(GuidanceCue.OffRouteM + .01f, GuidanceCue.DistanceToRoute(justOff, route), .001f);
+        }
+
+        [Test]
+        public void FacingAwayArrowWaitsForSixtyDegrees()
+        {
+            var route = new[] { Vector3.zero, Vector3.forward * 5f };
+            var at = new Vector3(0f, 0f, 2f);
+            foreach (var yaw in new[] { 0f, 60f, -60f })
+                Assert.IsFalse(GuidanceCue.ArrowNeeded(at, Quaternion.Euler(0f, yaw, 0f) * Vector3.forward, route, route[0], route[1]), yaw + "°");
+            foreach (var yaw in new[] { 61f, -61f, 180f })
+                Assert.IsTrue(GuidanceCue.ArrowNeeded(at, Quaternion.Euler(0f, yaw, 0f) * Vector3.forward, route, route[0], route[1]), yaw + "°");
+        }
+
+        [Test]
+        public void ComposedRouteHidesTheArrowOnTrackAndShowsItOffThePathOrFacingAway()
+        {
+            var request = JsonUtility.FromJson<IndoorArRequest>(IndoorArBridge.EditorRequestJson);
+            var session = new IndoorArSession(request, request.mapCode);
+            session.OnArSupport(true);
+            session.OnAuthenticated();
+            session.OnLocalized(.5f);
+            var grid = IndoorWalkGrid.ForFloor(Resources.Load<TextAsset>("IndoorWalkGrid").text, 1);
+            var from = new Vector3(request.position.x, request.position.y, request.position.z);
+            if (!grid.IsWalkableAt(from)) Assert.IsTrue(grid.TryApproach(from, out from));
+            Assert.IsTrue(TryStraightRoute(grid, from, out var route, out var forward, out var side),
+                "need a clear straight leg with room beside it");
+
+            IndoorHudView Compose(Vector3 camera, Vector3 facing) => LiveDoorHud.Compose(session, camera, facing,
+                LiveDoorHud.LocationFoundHoldS, route, routeGrid: grid, currentFloor: 1, routeFloor: 1);
+
+            var on = Compose(route[0], forward);
+            Assert.IsTrue(on.FollowingRoute);
+            Assert.IsFalse(on.OffRoute);
+            Assert.IsFalse(on.ShowArrow);
+
+            var off = Compose(route[0] + side * .6f, forward);
+            Assert.IsTrue(off.FollowingRoute);
+            Assert.IsTrue(off.OffRoute);
+            Assert.IsTrue(off.ShowArrow);
+
+            var away = Compose(route[0], -forward);
+            Assert.IsTrue(away.FollowingRoute);
+            Assert.IsFalse(away.OffRoute);
+            Assert.IsTrue(away.ShowArrow);
+        }
+
+        static bool TryStraightRoute(IndoorWalkGrid grid, Vector3 from, out Vector3[] route,
+            out Vector3 forward, out Vector3 side)
+        {
+            foreach (var dir in new[] { Vector3.forward, Vector3.back, Vector3.right, Vector3.left })
+            foreach (var lateral in new[] { Vector3.Cross(Vector3.up, dir), -Vector3.Cross(Vector3.up, dir) })
+            {
+                if (!grid.IsWalkableAt(from + lateral * .6f)) continue;
+                for (var meters = 4f; meters >= 2f; meters -= .25f)
+                {
+                    var end = from + dir * meters;
+                    if (!grid.IsWalkableAt(end)) continue;
+                    if (!grid.TryRoute(from, end, out var points) || points.Length != 2) continue;
+                    if (!grid.TryNextWaypoint(points, points[0], LiveDoorHud.RouteLookAheadM, out _)) continue;
+                    route = points;
+                    forward = dir;
+                    side = lateral;
+                    return true;
+                }
+            }
+            route = null;
+            forward = side = default;
+            return false;
+        }
+
+        [Test]
         public void SlowScanThresholdTripsOnSpeedOrTurnRate()
         {
             Assert.IsFalse(GuidanceCue.ScanTooFast(GuidanceCue.SlowScanMetersPerSecond, 0f, 1f));
