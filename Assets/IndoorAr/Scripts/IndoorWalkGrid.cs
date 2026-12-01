@@ -490,7 +490,7 @@ namespace IndoorAr
         }
 
         /// <summary>Index of the first waypoint the user has not passed: the far end of the route leg nearest the camera.</summary>
-        static int FirstAhead(Vector3[] route, Vector3 camera)
+        internal static int FirstAhead(Vector3[] route, Vector3 camera)
         {
             var p = new Vector2(camera.x, camera.z);
             var best = float.MaxValue;

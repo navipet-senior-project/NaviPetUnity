@@ -66,8 +66,8 @@ public class IndoorArRunnerTests
     static void AssertGuiding(IndoorArRunner runner)
     {
         var path = Field<IndoorRoutePath>(runner, "_path");
-        Assert.AreNotEqual(path != null && path.Root.activeInHierarchy && path.Root.GetComponent<MeshRenderer>().enabled,
-            ArrowVisible(runner), "exactly one of floor path or arrow");
+        var visible = path?.RefreshVisibility(Field<Camera>(runner, "arCamera")) == true;
+        Assert.AreNotEqual(visible, ArrowVisible(runner), "exactly one of floor path or arrow");
     }
 
     static bool ArrowVisible(IndoorArRunner runner)

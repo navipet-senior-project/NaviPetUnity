@@ -5,7 +5,7 @@ using UnityEngine;
 namespace IndoorAr
 {
     /// <summary>
-    /// A purple ribbon along a clear hallway segment and any connected stair flights.
+    /// A purple ribbon along the current hallway leg, the next turn and any connected stair flights.
     /// The route is already in the MapSpace frame, so the ribbon is parented to MapSpace and follows its alignment.
     /// It draws only the route it is given: no route, no ribbon.
     /// </summary>
@@ -14,6 +14,9 @@ namespace IndoorAr
         public const float WidthM = .7f;
         public const float LiftM = .02f;
         public const float TileM = 1f;
+        const float TurnPreviewM = 3f;
+        const float SideStepThresholdM = .5f;
+        const float DashTileM = .35f;
         const float MinWidthM = .04f;
         const float MinCoveragePixels = 4f;
 
@@ -31,7 +34,10 @@ namespace IndoorAr
         readonly Plane[] _frustum = new Plane[6];
         readonly Vector3[] _clipA = new Vector3[10];
         readonly Vector3[] _clipB = new Vector3[10];
+        readonly bool _dashed;
         int _tiles = 1;
+        IndoorRoutePath _turnPreview;
+        IndoorRoutePath _sideStep;
         List<IndoorRoutePath> _stairSegments;
         Vector3[] _stairs;
 
@@ -39,8 +45,9 @@ namespace IndoorAr
 
         public IndoorRoutePath(Transform mapSpace) : this(mapSpace, null) { }
 
-        IndoorRoutePath(Transform mapSpace, Material sharedMaterial)
+        IndoorRoutePath(Transform mapSpace, Material sharedMaterial, bool dashed = false)
         {
+            _dashed = dashed;
             _object = new GameObject("Route path");
             _object.transform.SetParent(mapSpace, false);
             _mesh = new Mesh { name = "Route path" };
@@ -52,7 +59,7 @@ namespace IndoorAr
             var shader = sharedMaterial == null ? Shader.Find("Sprites/Default") : null; // unlit and alpha blended
             if (shader != null)
             {
-                _texture = ChevronTexture();
+                _texture = RibbonTexture(dashed);
                 _material = new Material(shader) { mainTexture = _texture, name = "Route path" };
             }
             _object.AddComponent<MeshFilter>().sharedMesh = _mesh;
@@ -66,11 +73,58 @@ namespace IndoorAr
 
         public void Place(Vector3 start, Vector3 end, IndoorWalkGrid grid = null)
         {
+            HideHallwayExtras();
             if (Finite(start)) start.y = end.y;
             PlaceSegment(start, end, grid);
         }
 
-        public void PlaceSlope(Vector3 start, Vector3 end) => PlaceSegment(start, end, null);
+        public void PlaceHallway(Vector3 camera, Vector3[] route, IndoorWalkGrid grid = null)
+        {
+            if (!Finite(camera) || route == null || route.Length < 2)
+            {
+                HideHallway();
+                return;
+            }
+
+            // The arrow can advance within its reach radius while the walker is still on this leg.
+            var next = IndoorWalkGrid.FirstAhead(route, camera);
+            var start = route[next - 1];
+            var corner = route[next];
+            if (!Finite(start) || !Finite(corner))
+            {
+                HideHallway();
+                return;
+            }
+            start.y = camera.y = corner.y;
+            var leg = corner - start;
+            var along = leg.sqrMagnitude > 0f ? Vector3.Dot(camera - start, leg) / leg.sqrMagnitude : 0f;
+            var foot = start + Mathf.Clamp01(along) * leg;
+            PlaceSegment(foot, corner, grid);
+
+            if (next + 1 < route.Length)
+            {
+                var following = route[next + 1];
+                following.y = corner.y;
+                var preview = corner + Vector3.ClampMagnitude(following - corner, TurnPreviewM);
+                _turnPreview ??= new IndoorRoutePath(_object.transform.parent, _material);
+                _turnPreview.PlaceSegment(corner, preview, grid);
+            }
+            else _turnPreview?.HideHallway();
+
+            if (leg.sqrMagnitude > 0f && along >= 0f && along <= 1f
+                && (camera - foot).sqrMagnitude > SideStepThresholdM * SideStepThresholdM)
+            {
+                _sideStep ??= new IndoorRoutePath(_object.transform.parent, null, dashed: true);
+                _sideStep.PlaceSegment(camera, foot, grid);
+            }
+            else _sideStep?.HideHallway();
+        }
+
+        public void PlaceSlope(Vector3 start, Vector3 end)
+        {
+            HideHallwayExtras();
+            PlaceSegment(start, end, null);
+        }
 
         public void SetStairs(Vector3[] points)
         {
@@ -112,7 +166,7 @@ namespace IndoorAr
             transform.SetLocalPositionAndRotation(start + Vector3.up * LiftM, Quaternion.LookRotation(direction));
             transform.localScale = new Vector3(width, 1f, length);
 
-            var tiles = Mathf.Max(1, Mathf.RoundToInt(length / TileM));
+            var tiles = Mathf.Max(1, Mathf.RoundToInt(length / (_dashed ? DashTileM : TileM)));
             if (tiles != _tiles)
             {
                 _uv[0].y = _uv[3].y = 1f - tiles;
@@ -125,6 +179,8 @@ namespace IndoorAr
         internal bool RefreshVisibility(Camera camera)
         {
             var visible = RefreshSegmentVisibility(camera);
+            if (_turnPreview != null) visible |= _turnPreview.RefreshSegmentVisibility(camera);
+            if (_sideStep != null) visible |= _sideStep.RefreshSegmentVisibility(camera);
             if (_stairSegments != null)
                 foreach (var segment in _stairSegments) visible |= segment.RefreshSegmentVisibility(camera);
             return visible;
@@ -186,10 +242,22 @@ namespace IndoorAr
             SetStairs(null);
         }
 
-        public void HideHallway() => _object.SetActive(false);
+        public void HideHallway()
+        {
+            _object.SetActive(false);
+            HideHallwayExtras();
+        }
+
+        void HideHallwayExtras()
+        {
+            _turnPreview?.HideHallway();
+            _sideStep?.HideHallway();
+        }
 
         public void Dispose()
         {
+            _turnPreview?.Dispose();
+            _sideStep?.Dispose();
             if (_stairSegments != null)
                 foreach (var segment in _stairSegments) segment.Dispose();
             Destroy(_object);
@@ -212,8 +280,8 @@ namespace IndoorAr
 
         static bool Finite(float f) => !float.IsNaN(f) && !float.IsInfinity(f);
 
-        // Soft purple with chevrons pointing along +v: the direction to walk.
-        static Texture2D ChevronTexture()
+        // Chevrons point along +v. The sideways step uses the same purple with transparent gaps.
+        static Texture2D RibbonTexture(bool dashed)
         {
             const int width = 64, height = 128;
             var body = new Color(.44f, .24f, .95f);
@@ -227,12 +295,13 @@ namespace IndoorAr
                     var edge = Mathf.Clamp01(Mathf.Min(u, 1f - u) / .12f);
                     var line = .72f - Mathf.Abs(u - .5f) * .8f;
                     var chevron = Mathf.Clamp01(1f - (Mathf.Abs(v - line) - .05f) / .035f);
-                    var color = Color.Lerp(body, mark, chevron);
-                    color.a = Mathf.Lerp(.55f, .92f, chevron) * edge;
+                    var color = dashed ? body : Color.Lerp(body, mark, chevron);
+                    color.a = dashed ? (v is > .2f and < .8f ? .8f : 0f) * edge
+                        : Mathf.Lerp(.55f, .92f, chevron) * edge;
                     pixels[y * width + x] = color;
                 }
             var texture = new Texture2D(width, height, TextureFormat.RGBA32, true)
-                { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, anisoLevel = 4, name = "Route chevrons" };
+                { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, anisoLevel = 4, name = dashed ? "Side step dashes" : "Route chevrons" };
             texture.wrapModeV = TextureWrapMode.Repeat;
             texture.SetPixels32(pixels);
             texture.Apply(true);
