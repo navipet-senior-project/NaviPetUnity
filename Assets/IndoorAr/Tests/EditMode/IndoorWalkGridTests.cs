@@ -324,6 +324,34 @@ public class IndoorWalkGridTests
     }
 
     [Test]
+    public void RibbonAndArrowFollowTheSameTurnWithinOneMetreOfTheCorner()
+    {
+        var grid = Corner("11111", "11111", "11111", "11111", "11111");
+        var route = new[] { grid.CenterOf(0, 0), grid.CenterOf(4, 0), grid.CenterOf(4, 4) };
+        var frame = new IndoorGuidanceFrame
+        {
+            State = IndoorArState.Pinned, HasDoor = true, Floor = 1, CurrentFloor = 1,
+            Camera = route[1] - Vector3.right * .5f + Vector3.up * 1.5f,
+            Forward = Vector3.back, PinnedForS = LiveDoorHud.LocationFoundHoldS,
+            Leg = new IndoorGuidanceLeg { Points = route, Grid = grid, Floor = 1 },
+        };
+        var view = LiveDoorHud.Compose(frame);
+        var map = new GameObject("Map space");
+        try
+        {
+            using var ribbon = new IndoorRoutePath(map.transform);
+            ribbon.PlaceHallway(frame.Camera, view.RouteProgress, grid);
+            Assert.IsTrue(view.ShowArrow);
+            Assert.AreEqual(2, view.RouteWaypointIndex);
+            Assert.IsTrue(ribbon.Root.activeSelf);
+            var ribbonEnd = ribbon.Root.transform.TransformPoint(Vector3.forward);
+            var ribbonYaw = GuidanceCue.ArrowYawDegrees(frame.Forward, frame.Camera, ribbonEnd);
+            Assert.AreEqual(view.ArrowYaw, ribbonYaw, .001f);
+        }
+        finally { Object.DestroyImmediate(map); }
+    }
+
+    [Test]
     public void ConnectorPinCountsDownAlongTheSameRouteEvenWhenTheArrowLooksPastTheCorner()
     {
         var grid = Corner("11111", "11111", "11111", "11111", "11111");

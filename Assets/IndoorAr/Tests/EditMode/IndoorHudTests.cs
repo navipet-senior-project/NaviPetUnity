@@ -690,25 +690,33 @@ namespace IndoorAr.Tests
         [Test]
         public void OffPathArrowWaitsForHalfAMeter()
         {
-            var route = new[] { Vector3.zero, Vector3.forward * 5f };
-            var legStart = route[0];
-            var legEnd = route[1];
-            Assert.IsFalse(GuidanceCue.ArrowNeeded(new Vector3(0f, 0f, 2f), Vector3.forward, route, legStart, legEnd), "on the centerline");
-            Assert.IsFalse(GuidanceCue.ArrowNeeded(new Vector3(GuidanceCue.OffRouteM, 0f, 2f), Vector3.forward, route, legStart, legEnd), "half a meter is still on track");
-            var justOff = new Vector3(GuidanceCue.OffRouteM + .01f, 0f, 2f);
-            Assert.IsTrue(GuidanceCue.ArrowNeeded(justOff, Vector3.forward, route, legStart, legEnd));
-            Assert.AreEqual(GuidanceCue.OffRouteM + .01f, GuidanceCue.DistanceToRoute(justOff, route), .001f);
+            var grid = new IndoorWalkGrid(new IndoorWalkFloor
+            {
+                cell = 1f, width = 2, height = 3, rows = new[] { "11", "11", "11" },
+            });
+            var route = new[] { grid.CenterOf(0, 0), grid.CenterOf(0, 2) };
+            var frame = new IndoorGuidanceFrame
+            {
+                State = IndoorArState.Pinned, HasDoor = true, Floor = 1, CurrentFloor = 1,
+                Camera = grid.CenterOf(0, 1), Forward = Vector3.forward,
+                Leg = new IndoorGuidanceLeg { Points = route, Grid = grid, Floor = 1 },
+            };
+            Assert.IsFalse(LiveDoorHud.Compose(frame).ShowArrow, "on the centerline");
+            frame.Camera.x += GuidanceCue.OffRouteM;
+            Assert.IsFalse(LiveDoorHud.Compose(frame).ShowArrow, "half a meter is still on track");
+            frame.Camera.x += .01f;
+            var off = LiveDoorHud.Compose(frame);
+            Assert.IsTrue(off.ShowArrow);
+            Assert.AreEqual(GuidanceCue.OffRouteM + .01f, off.RouteProgress.OffRouteDistanceM, .001f);
         }
 
         [Test]
         public void FacingAwayArrowWaitsForSixtyDegrees()
         {
-            var route = new[] { Vector3.zero, Vector3.forward * 5f };
-            var at = new Vector3(0f, 0f, 2f);
             foreach (var yaw in new[] { 0f, 60f, -60f })
-                Assert.IsFalse(GuidanceCue.ArrowNeeded(at, Quaternion.Euler(0f, yaw, 0f) * Vector3.forward, route, route[0], route[1]), yaw + "°");
+                Assert.IsTrue(GuidanceCue.FacingAlongRoute(Quaternion.Euler(0f, yaw, 0f) * Vector3.forward, Vector3.zero, Vector3.forward), yaw + "°");
             foreach (var yaw in new[] { 61f, -61f, 180f })
-                Assert.IsTrue(GuidanceCue.ArrowNeeded(at, Quaternion.Euler(0f, yaw, 0f) * Vector3.forward, route, route[0], route[1]), yaw + "°");
+                Assert.IsFalse(GuidanceCue.FacingAlongRoute(Quaternion.Euler(0f, yaw, 0f) * Vector3.forward, Vector3.zero, Vector3.forward), yaw + "°");
         }
 
         [Test]

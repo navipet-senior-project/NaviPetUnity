@@ -37,7 +37,7 @@ namespace IndoorAr
         readonly Vector3[] _clipB = new Vector3[10];
         readonly bool _dashed;
         int _tiles = 1;
-        IndoorRoutePath _turnPreview;
+        IndoorRoutePath _otherLeg;
         IndoorRoutePath _sideStep;
         List<IndoorRoutePath> _stairSegments;
         Vector3[] _stairs;
@@ -79,43 +79,39 @@ namespace IndoorAr
             PlaceSegment(start, end, grid);
         }
 
-        public void PlaceHallway(Vector3 camera, Vector3[] route, IndoorWalkGrid grid = null)
+        internal void PlaceHallway(Vector3 camera, IndoorRouteProgress progress, IndoorWalkGrid grid = null)
         {
-            if (!Finite(camera) || route == null || route.Length < 2)
+            if (!progress.HasTarget)
             {
                 HideHallway();
                 return;
             }
 
-            // The arrow can advance within its reach radius while the walker is still on this leg.
-            var next = IndoorWalkGrid.FirstAhead(route, camera);
-            var start = route[next - 1];
+            var route = progress.Points;
+            var next = progress.LegEndIndex;
             var corner = route[next];
-            if (!Finite(start) || !Finite(corner))
-            {
-                HideHallway();
-                return;
-            }
-            start.y = camera.y = corner.y;
-            var leg = corner - start;
-            var along = leg.sqrMagnitude > 0f ? Vector3.Dot(camera - start, leg) / leg.sqrMagnitude : 0f;
-            var foot = start + Mathf.Clamp01(along) * leg;
-            PlaceSegment(foot, corner, grid);
+            var foot = progress.Foot;
+            // Keep the approach connected when the shared target advances around the corner.
+            var turning = progress.WaypointIndex > next;
 
             if (next + 1 < route.Length)
             {
+                _otherLeg ??= new IndoorRoutePath(_object.transform.parent, _material);
                 var following = route[next + 1];
                 following.y = corner.y;
-                var preview = corner + Vector3.ClampMagnitude(following - corner, TurnPreviewM);
-                _turnPreview ??= new IndoorRoutePath(_object.transform.parent, _material);
-                _turnPreview.PlaceSegment(corner, preview, grid);
+                var end = turning ? following : corner + Vector3.ClampMagnitude(following - corner, TurnPreviewM);
+                var turn = turning ? this : _otherLeg;
+                turn.PlaceSegment(corner, end, grid);
             }
-            else _turnPreview?.HideHallway();
+            else _otherLeg?.HideHallway();
 
-            if (leg.sqrMagnitude > 0f && along >= 0f && along <= 1f
-                && (camera - foot).sqrMagnitude > SideStepThresholdM * SideStepThresholdM)
+            var approach = turning ? _otherLeg : this;
+            approach.PlaceSegment(foot, corner, grid);
+
+            if (progress.WithinLeg && progress.OffRouteDistanceM > SideStepThresholdM)
             {
                 _sideStep ??= new IndoorRoutePath(_object.transform.parent, null, dashed: true);
+                camera.y = corner.y;
                 _sideStep.PlaceSegment(camera, foot, grid);
             }
             else _sideStep?.HideHallway();
@@ -180,7 +176,7 @@ namespace IndoorAr
         internal bool RefreshVisibility(Camera camera)
         {
             var visible = RefreshSegmentVisibility(camera);
-            if (_turnPreview != null) visible |= _turnPreview.RefreshSegmentVisibility(camera);
+            if (_otherLeg != null) visible |= _otherLeg.RefreshSegmentVisibility(camera);
             if (_sideStep != null) visible |= _sideStep.RefreshSegmentVisibility(camera);
             if (_stairSegments != null)
                 foreach (var segment in _stairSegments) visible |= segment.RefreshSegmentVisibility(camera);
@@ -251,13 +247,13 @@ namespace IndoorAr
 
         void HideHallwayExtras()
         {
-            _turnPreview?.HideHallway();
+            _otherLeg?.HideHallway();
             _sideStep?.HideHallway();
         }
 
         public void Dispose()
         {
-            _turnPreview?.Dispose();
+            _otherLeg?.Dispose();
             _sideStep?.Dispose();
             if (_stairSegments != null)
                 foreach (var segment in _stairSegments) segment.Dispose();

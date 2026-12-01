@@ -73,7 +73,7 @@ namespace IndoorAr.Tests
             var foot = new Vector3(0f, 0f, 4.2f);
             var camera = foot + new Vector3(offset, 1.6f, 0f);
 
-            _path.PlaceHallway(camera, route);
+            _path.PlaceHallway(camera, IndoorRouteProgress.Hallway(route, camera));
 
             var ribbons = _map.GetComponentsInChildren<MeshRenderer>().Select(r => r.transform).ToArray();
             Assert.AreEqual(segments, ribbons.Length);
@@ -85,7 +85,8 @@ namespace IndoorAr.Tests
                 AssertSegment(camera, foot);
             }
 
-            _path.PlaceHallway(corner + Vector3.right, route);
+            var afterCorner = corner + Vector3.right;
+            _path.PlaceHallway(afterCorner, IndoorRouteProgress.Hallway(route, afterCorner));
             Assert.AreEqual(1, _map.GetComponentsInChildren<MeshRenderer>().Length);
             _path.HideHallway();
             Assert.IsEmpty(_map.GetComponentsInChildren<MeshRenderer>());
@@ -275,7 +276,7 @@ namespace IndoorAr.Tests
                 var ahead = Sample(route, Mathf.Min(distance + 2.5f, length));
                 _camera.transform.position = _map.transform.TransformPoint(foot + Vector3.up * 1.5f);
                 _camera.transform.LookAt(_map.transform.TransformPoint(new Vector3(ahead.x, foot.y + .55f, ahead.z)));
-                _path.PlaceHallway(foot, route);
+                _path.PlaceHallway(foot, IndoorRouteProgress.Hallway(route, foot));
                 Assert.IsTrue(_path.RefreshVisibility(_camera), $"ribbon on screen at {distance:0.0} m");
             }
 
