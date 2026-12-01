@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Text.RegularExpressions;
 using UnityEngine;
 
 namespace IndoorAr
@@ -127,26 +126,14 @@ namespace IndoorAr
         /// </summary>
         public static IndoorRoomMatch MatchSign(string recognizedText, string vecDirectoryJson)
         {
-            if (string.IsNullOrWhiteSpace(recognizedText))
-                return new IndoorRoomMatch(IndoorRoomMatchStatus.InvalidRoomNumber);
-            const RegexOptions labelOptions = RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant;
-            var numbers = new HashSet<string>();
-            foreach (Match labels in Regex.Matches(recognizedText,
-                         @"^[ \t]*(?:(VEC|ROOM)(?:[ \t-]*|[ \t]*\r?\n[ \t]*)([0-9]{3})(?:[ \t]+|(?=\r?$)))+\r?$",
-                         labelOptions))
+            string room = null;
+            foreach (var candidate in IndoorSignFloor.ReadRooms(recognizedText))
             {
-                // A label that is the middle of a wrapped notice ("... FOR THIS / ROOM 119 / PERSONS") is a count, not a sign.
-                var before = recognizedText.Substring(0, labels.Index).TrimEnd();
-                var after = recognizedText.Substring(labels.Index + labels.Length).TrimStart();
-                const RegexOptions wholeText = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
-                if (Regex.IsMatch(before, @"(?:^|\s)(?:for|this|the|of|in|to|that|a|an|per|maximum|occupancy|capacity|limit|code)$", wholeText)
-                    || Regex.IsMatch(after, @"^(?:persons|people|occupants|students|seats)\b", wholeText))
-                    continue;
-                foreach (Capture number in labels.Groups[2].Captures)
-                    numbers.Add(number.Value);
+                if (room != null && !string.Equals(room, candidate.Room, StringComparison.OrdinalIgnoreCase))
+                    return new IndoorRoomMatch(IndoorRoomMatchStatus.Ambiguous);
+                room = candidate.Room;
             }
-            if (numbers.Count > 1) return new IndoorRoomMatch(IndoorRoomMatchStatus.Ambiguous);
-            if (numbers.Count == 0) return new IndoorRoomMatch(IndoorRoomMatchStatus.InvalidRoomNumber);
+            if (room == null) return new IndoorRoomMatch(IndoorRoomMatchStatus.InvalidRoomNumber);
 
             var directory = JsonUtility.FromJson<VecDirectory>(vecDirectoryJson ?? "");
             if (directory == null || string.IsNullOrWhiteSpace(directory.buildingId))
@@ -156,8 +143,8 @@ namespace IndoorAr
             {
                 if (item == null || !string.Equals(item.type, "door", StringComparison.OrdinalIgnoreCase)
                     || string.IsNullOrWhiteSpace(item.floorId)) continue;
-                var number = NormalizeRoomNumber(item.id);
-                if (number == null || !numbers.Contains(number)) continue;
+                var number = NormalizeRoomNumber(item.id, allowSuffix: true);
+                if (!string.Equals(number, room, StringComparison.OrdinalIgnoreCase)) continue;
                 if (match != null) return new IndoorRoomMatch(IndoorRoomMatchStatus.Ambiguous);
                 match = Landmark(item, directory.buildingId);
             }
@@ -188,7 +175,7 @@ namespace IndoorAr
             new IndoorRoomLandmark(item.id, buildingId, item.floorId,
                 IndoorMapFrame.ToMapSet(item.position), IndoorMapFrame.HeadingToMapSet(item.rotationY));
 
-        static string NormalizeRoomNumber(string value)
+        static string NormalizeRoomNumber(string value, bool allowSuffix = false)
         {
             if (string.IsNullOrWhiteSpace(value)) return null;
             var text = value.Trim();
@@ -197,11 +184,17 @@ namespace IndoorAr
             if (text.StartsWith("VEC", StringComparison.OrdinalIgnoreCase))
                 text = text.Substring(3).TrimStart();
 
-            var digits = text.Replace(" ", "").Replace("\r", "").Replace("\n", "").Replace("-", "");
-            if (digits.Length == 0) return null;
-            for (var i = 0; i < digits.Length; i++)
-                if (digits[i] < '0' || digits[i] > '9') return null;
-            return digits;
+            var number = text.Replace(" ", "").Replace("\r", "").Replace("\n", "").Replace("-", "");
+            if (number.Length == 0) return null;
+            for (var i = 0; i < number.Length; i++)
+            {
+                var character = number[i];
+                if (character is >= '0' and <= '9') continue;
+                if (allowSuffix && i > 0 && i == number.Length - 1
+                    && character is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z')) continue;
+                return null;
+            }
+            return number;
         }
     }
 }

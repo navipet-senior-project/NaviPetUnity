@@ -6,7 +6,7 @@ using UnityEngine;
 public class IndoorOcrFrameTests
 {
     // A portrait frame: the 1920x1440 camera image turned a quarter to stand upright.
-    const string Json = "{\"text\":\"VEC\\n119\",\"width\":1440,\"height\":1920,\"rotation\":90,\"tokens\":["
+    const string Json = "{\"text\":\"VEC 119\\nCLASSROOM\",\"width\":1440,\"height\":1920,\"rotation\":90,\"tokens\":["
         + "{\"text\":\"VEC\",\"corners\":[600,900,680,901,681,930,599,929]},"
         + "{\"text\":\"119\",\"corners\":[700,900,760,901,761,930,699,929]}]}";
 
@@ -26,7 +26,7 @@ public class IndoorOcrFrameTests
     public void JsonCarriesTheTextAndTheRoomNumbersCorners()
     {
         var frame = IndoorOcrFrame.Parse(Json);
-        Assert.AreEqual("VEC\n119", frame.text);
+        Assert.AreEqual("VEC 119\nCLASSROOM", frame.text);
         var corners = frame.CornersOf("VEC119");
         Assert.AreEqual(new Vector2(700f, 900f), corners[0]);
         Assert.AreEqual(new Vector2(699f, 929f), corners[3]);
