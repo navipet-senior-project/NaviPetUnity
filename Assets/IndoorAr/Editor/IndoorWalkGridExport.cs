@@ -176,7 +176,10 @@ namespace IndoorAr.Editor
                 Physics.SyncTransforms();
                 foreach (var (floor, offsetY) in floors)
                 {
-                    var grid = Rasterize(floor, position.y + offsetY, bounds);
+                    var nominalY = position.y + offsetY;
+                    var probe = Rasterize(floor, nominalY, bounds, 0f);
+                    var yaw = probe != null ? DetectHallwayYaw(probe) : 0f;
+                    var grid = yaw == 0f ? probe : Rasterize(floor, nominalY, bounds, yaw);
                     if (grid == null)
                     {
                         Debug.LogError($"[WalkGrid] No walkable cells on floor {floor} of {path}.");
@@ -193,60 +196,116 @@ namespace IndoorAr.Editor
             }
         }
 
-        static IndoorWalkFloor Rasterize(int floor, float nominalY, Bounds bounds)
+        static float DetectHallwayYaw(IndoorWalkFloor probe)
         {
-            var originX = Mathf.Floor(bounds.min.x / Cell) * Cell;
-            var originZ = Mathf.Floor(bounds.min.z / Cell) * Cell;
-            var width = Mathf.CeilToInt((bounds.max.x - originX) / Cell);
-            var height = Mathf.CeilToInt((bounds.max.z - originZ) / Cell);
-            var rows = new string[height];
+            var cells = new List<Vector3>();
+            for (var z = 0; z < probe.height; z++)
+                for (var x = 0; x < probe.width; x++)
+                    if (probe.rows[z][x] == '1') cells.Add(new Vector3(x + .5f, 0f, z + .5f));
+
+            // Use probe-relative coordinates in cell units so a scan translation does not change histogram bins.
+            var frame = new IndoorWalkFloor { cell = 1f };
+            var radius = Mathf.CeilToInt(new Vector2(probe.width, probe.height).magnitude);
+            var columns = new int[2 * radius + 1];
+            var rows = new int[columns.Length];
+            var bestScore = -1;
+            var bestYaw = 0f;
+            for (var halfDegrees = -90; halfDegrees <= 90; halfDegrees++)
+            {
+                frame.hallwayAngleDeg = halfDegrees * .5f;
+                var grid = new IndoorWalkGrid(frame);
+                System.Array.Clear(columns, 0, columns.Length);
+                System.Array.Clear(rows, 0, rows.Length);
+                foreach (var cell in cells)
+                {
+                    columns[grid.ColumnOf(cell) + radius]++;
+                    rows[grid.RowOf(cell) + radius]++;
+                }
+                var score = columns.Sum(count => count * count) + rows.Sum(count => count * count);
+                if (score <= bestScore) continue;
+                bestScore = score;
+                bestYaw = frame.hallwayAngleDeg;
+            }
+            return bestYaw;
+        }
+
+        static IndoorWalkFloor Rasterize(int floor, float nominalY, Bounds bounds, float yaw)
+        {
+            var data = new IndoorWalkFloor
+            {
+                floor = floor,
+                floorY = nominalY,
+                cell = Cell,
+                originX = Mathf.Floor(bounds.min.x / Cell) * Cell,
+                originZ = Mathf.Floor(bounds.min.z / Cell) * Cell,
+                hallwayAngleDeg = yaw,
+            };
+            var grid = new IndoorWalkGrid(data);
+            if (yaw == 0f)
+            {
+                data.width = Mathf.CeilToInt((bounds.max.x - data.originX) / Cell);
+                data.height = Mathf.CeilToInt((bounds.max.z - data.originZ) / Cell);
+            }
+            else
+            {
+                var corners = new[] { bounds.min, bounds.max,
+                    new Vector3(bounds.min.x, nominalY, bounds.max.z), new Vector3(bounds.max.x, nominalY, bounds.min.z) };
+                var left = corners.Min(grid.ColumnOf);
+                var bottom = corners.Min(grid.RowOf);
+                data.width = corners.Max(grid.ColumnOf) - left + 1;
+                data.height = corners.Max(grid.RowOf) - bottom + 1;
+                var offset = grid.CenterOf(left, bottom) - grid.CenterOf(0, 0);
+                data.originX += offset.x;
+                data.originZ += offset.z;
+            }
+
+            data.rows = new string[data.height];
             var heights = new List<float>();
             var body = new Vector3(Cell * .5f, (BodyHighM - BodyLowM) * .5f, Cell * .5f);
-            for (var z = 0; z < height; z++)
+            var orientation = Quaternion.Euler(0f, yaw, 0f);
+            var side = orientation * Vector3.right * Cell * .5f;
+            var forward = orientation * Vector3.forward * Cell * .5f;
+            bool HasFloor(Vector3 at) => Physics.Raycast(at, Vector3.down, out var hit, 1f + FloorToleranceM)
+                && Mathf.Abs(hit.point.y - nominalY) <= FloorToleranceM;
+            for (var z = 0; z < data.height; z++)
             {
-                var row = new char[width];
-                for (var x = 0; x < width; x++)
+                var row = new char[data.width];
+                for (var x = 0; x < data.width; x++)
                 {
-                    var at = new Vector3(originX + (x + .5f) * Cell, nominalY + 1f, originZ + (z + .5f) * Cell);
+                    var at = grid.CenterOf(x, z) + Vector3.up;
                     var free = Physics.Raycast(at, Vector3.down, out var hit, 1f + FloorToleranceM)
                         && Mathf.Abs(hit.point.y - nominalY) <= FloorToleranceM
-                        && !Physics.CheckBox(hit.point + Vector3.up * (BodyLowM + BodyHighM) * .5f, body);
+                        && !Physics.CheckBox(hit.point + Vector3.up * (BodyLowM + BodyHighM) * .5f, body, orientation);
+                    // A centre alone can bridge a scan gap after changing the sampling axes, as at F2 Stairs A.
+                    if (free && yaw != 0f)
+                        free = HasFloor(at - side) && HasFloor(at + side) && HasFloor(at - forward) && HasFloor(at + forward);
                     if (free) heights.Add(hit.point.y);
                     row[x] = free ? '1' : '0';
                 }
-                rows[z] = new string(row);
+                data.rows[z] = new string(row);
             }
             if (heights.Count == 0) return null;
             heights.Sort();
-            return new IndoorWalkFloor
-            {
-                floor = floor,
-                floorY = heights[heights.Count / 2],
-                cell = Cell,
-                originX = originX,
-                originZ = originZ,
-                width = width,
-                height = height,
-                rows = rows,
-            };
+            data.floorY = heights[heights.Count / 2];
+            return data;
         }
 
         /// <summary>Forces every cell whose centre lies in an override rectangle for this floor to walkable.</summary>
         public static void ApplyOverrides(IndoorWalkFloor floor, IEnumerable<DoorwayOverride> overrides)
         {
+            var grid = new IndoorWalkGrid(floor);
             foreach (var o in overrides)
             {
                 if (o.Floor != floor.floor) continue;
                 var forced = 0;
                 for (var z = 0; z < floor.height; z++)
                 {
-                    var centerZ = floor.originZ + (z + .5f) * floor.cell;
-                    if (centerZ < o.MinZ || centerZ > o.MaxZ) continue;
                     var row = floor.rows[z].ToCharArray();
                     for (var x = 0; x < floor.width; x++)
                     {
-                        var centerX = floor.originX + (x + .5f) * floor.cell;
-                        if (centerX < o.MinX || centerX > o.MaxX || row[x] == '1') continue;
+                        if (row[x] == '1') continue;
+                        var center = grid.CenterOf(x, z);
+                        if (center.x < o.MinX || center.x > o.MaxX || center.z < o.MinZ || center.z > o.MaxZ) continue;
                         row[x] = '1';
                         forced++;
                     }
@@ -282,6 +341,8 @@ namespace IndoorAr.Editor
             foreach (var floorData in JsonUtility.FromJson<IndoorWalkGridData>(gridJson).floors)
             {
                 var floor = floorData.floor;
+                var yaw = floorData.hallwayAngleDeg;
+                Debug.Log($"[WalkGrid] floor={floor} hallwayAngle={-yaw:0.0}° in MapSet X/Z (Unity yaw={yaw:0.0}°)");
                 var grid = IndoorWalkGrid.ForFloor(gridJson, floor);
                 var doors = new List<IndoorRoomLandmark>();
                 for (var room = floor * 100; room < floor * 100 + 100; room++)

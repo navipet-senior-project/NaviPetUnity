@@ -83,10 +83,10 @@ namespace IndoorAr.Editor
             for (var floor = Math.Min(from, to); floor <= Math.Max(from, to); floor++)
             {
                 var grid = floors[floor];
-                var bounds = GridBounds(grid);
+                var bounds = GridBounds(grid, grids[floor]);
                 var route = floor == from ? approach : floor == to ? onward : null;
                 using var shot = new Shot(camera, gridMaterial, markerMaterial);
-                shot.Grid(grid, bounds);
+                shot.Grid(grid, grids[floor], bounds);
                 shot.Path(route, grids[floor]);
                 if (stairwell != null && floor != to
                     && stairs.TryGetPoints(stairwell, floor, floor + Math.Sign(to - from), out var span))
@@ -107,7 +107,7 @@ namespace IndoorAr.Editor
             side.Expand(new Vector3(10f, 1.5f, 10f));
             using var detail = new Shot(camera, gridMaterial, markerMaterial);
             for (var floor = Math.Min(from, to); floor <= Math.Max(from, to); floor++)
-                detail.Grid(floors[floor], side);
+                detail.Grid(floors[floor], grids[floor], side);
             detail.Path(approach.Where(p => side.Contains(p)).ToArray(), grids[from]);
             detail.Path(flightPoints, null);
             detail.Marker(entry, entry.y);
@@ -119,11 +119,17 @@ namespace IndoorAr.Editor
         static Vector3 StairMarker(string directory, int floor, string well) =>
             IndoorRoomIdentityMatcher.FloorConnectors(directory, floor).Find(c => c.Id == $"VECstairsF{floor}{well}").PositionInMap;
 
-        static Bounds GridBounds(IndoorWalkFloor floor)
+        static Bounds GridBounds(IndoorWalkFloor floor, IndoorWalkGrid grid)
         {
-            var min = new Vector3(floor.originX, floor.floorY, floor.originZ);
-            var size = new Vector3(floor.width * floor.cell, 0, floor.height * floor.cell);
-            return new Bounds(min + size * .5f, size);
+            var center = grid.CenterOf(0, 0);
+            var col = grid.CenterOf(1, 0) - center;
+            var row = grid.CenterOf(0, 1) - center;
+            var origin = center - (col + row) * .5f;
+            var bounds = new Bounds(origin, Vector3.zero);
+            bounds.Encapsulate(origin + col * floor.width);
+            bounds.Encapsulate(origin + row * floor.height);
+            bounds.Encapsulate(origin + col * floor.width + row * floor.height);
+            return bounds;
         }
 
         sealed class Shot : IDisposable
@@ -141,22 +147,25 @@ namespace IndoorAr.Editor
                 _markerMaterial = markerMaterial;
             }
 
-            public void Grid(IndoorWalkFloor floor, Bounds crop)
+            public void Grid(IndoorWalkFloor floor, IndoorWalkGrid grid, Bounds crop)
             {
                 var vertices = new List<Vector3>();
                 var faces = new List<int>();
+                var center = grid.CenterOf(0, 0);
+                var col = grid.CenterOf(1, 0) - center;
+                var row = grid.CenterOf(0, 1) - center;
+                var min = crop.min;
+                var max = crop.max;
+                bool InCrop(Vector3 cell) => cell.x >= min.x && cell.x <= max.x && cell.z >= min.z && cell.z <= max.z;
                 for (var z = 0; z < floor.height; z++)
                 {
-                    var atZ = floor.originZ + z * floor.cell;
-                    if (atZ < crop.min.z || atZ >= crop.max.z) continue;
                     for (var x = 0; x < floor.width; x++)
                     {
-                        var atX = floor.originX + x * floor.cell;
-                        if (atX < crop.min.x || atX >= crop.max.x || floor.rows[z][x] != '1') continue;
+                        var cell = grid.CenterOf(x, z);
+                        if (!grid.IsWalkable(x, z) || !InCrop(cell)) continue;
                         var first = x;
-                        while (x + 1 < floor.width && floor.originX + (x + 1) * floor.cell < crop.max.x
-                            && floor.rows[z][x + 1] == '1') x++;
-                        Quad(vertices, faces, atX, atZ, (x - first + 1) * floor.cell, floor.cell, floor.floorY);
+                        while (grid.IsWalkable(x + 1, z) && InCrop(grid.CenterOf(x + 1, z))) x++;
+                        Quad(vertices, faces, cell - (col + row) * .5f, col * (x - first + 1), row);
                     }
                 }
                 AddMesh("Walk grid " + floor.floor, vertices, faces, _gridMaterial);
@@ -166,7 +175,8 @@ namespace IndoorAr.Editor
             {
                 var vertices = new List<Vector3>();
                 var faces = new List<int>();
-                Quad(vertices, faces, at.x - .22f, at.z - .22f, .44f, .44f, floorY + .03f);
+                Quad(vertices, faces, new Vector3(at.x - .22f, floorY + .03f, at.z - .22f),
+                    Vector3.right * .44f, Vector3.forward * .44f);
                 AddMesh("Directory marker", vertices, faces, _markerMaterial);
             }
 
@@ -222,13 +232,13 @@ namespace IndoorAr.Editor
                 _objects.Add(obj);
             }
 
-            static void Quad(List<Vector3> vertices, List<int> faces, float x, float z, float width, float depth, float y)
+            static void Quad(List<Vector3> vertices, List<int> faces, Vector3 origin, Vector3 width, Vector3 depth)
             {
                 var i = vertices.Count;
-                vertices.Add(new Vector3(x, y, z));
-                vertices.Add(new Vector3(x, y, z + depth));
-                vertices.Add(new Vector3(x + width, y, z + depth));
-                vertices.Add(new Vector3(x + width, y, z));
+                vertices.Add(origin);
+                vertices.Add(origin + depth);
+                vertices.Add(origin + width + depth);
+                vertices.Add(origin + width);
                 faces.AddRange(new[] { i, i + 1, i + 2, i, i + 2, i + 3 });
             }
 

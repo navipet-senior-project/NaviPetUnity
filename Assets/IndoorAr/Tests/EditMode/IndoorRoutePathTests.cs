@@ -127,9 +127,9 @@ namespace IndoorAr.Tests
 
         [TestCase(false)]
         [TestCase(true)]
-        public void DiagonalRibbonAvoidsTheShippedBlockedCellInEitherDirection(bool reverse)
+        public void DiagonalRibbonAvoidsTheGrazingBlockedCellInEitherDirection(bool reverse)
         {
-            var grid = IndoorWalkGrid.ForFloor(Resources.Load<TextAsset>("IndoorWalkGrid").text, 1);
+            var grid = IndoorWalkGridTests.GrazingDiagonalGrid();
             var start = new Vector3(11.375f, grid.FloorY, 21.625f);
             var end = new Vector3(11.875f, grid.FloorY, 21.375f);
             if (reverse) (start, end) = (end, start);
