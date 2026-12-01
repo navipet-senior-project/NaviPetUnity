@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Text.RegularExpressions;
@@ -1413,7 +1414,8 @@ public class IndoorArRunnerTests
     [Test]
     public void CachedRouteRechecksClearanceAfterSmallCameraMovement()
     {
-        var grid = IndoorWalkGrid.ForFloor(Resources.Load<TextAsset>("IndoorWalkGrid").text, 1);
+        var floorY = IndoorWalkGrid.ForFloor(Resources.Load<TextAsset>("IndoorWalkGrid").text, 1).FloorY;
+        var grid = IndoorWalkGridTests.GrazingDiagonalGrid(floorY);
         var directory = System.IO.File.ReadAllText(System.IO.Path.Combine(Application.dataPath,
             "IndoorNavigation/Data/vec_floors12345.json"));
         var door = IndoorRoomIdentityMatcher.MatchSign("VEC136", directory).Landmark.DoorPositionInMap;
@@ -1430,6 +1432,8 @@ public class IndoorArRunnerTests
         runner.Configure(localizer, _pinPrefab, camera);
         runner.SetLocalizationMode(IndoorLocalizationMode.MultiSet);
         Assert.IsTrue(((IEnumerator)Call(runner, "Start")).MoveNext());
+        Field<Dictionary<int, IndoorWalkGrid>>(runner, "_grids")[1] = grid;
+        typeof(IndoorArRunner).GetField("_walkGrid", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(runner, grid);
         var session = Field<IndoorArSession>(runner, "_session");
         session.OnArSupport(true);
         session.OnAuthenticated();

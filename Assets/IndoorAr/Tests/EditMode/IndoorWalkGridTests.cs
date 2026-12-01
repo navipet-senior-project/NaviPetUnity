@@ -37,6 +37,7 @@ public class IndoorWalkGridTests
     [Test]
     public void RegeneratedGridMatchesBakedGrid()
     {
+        var expectedYaw = new[] { 5.5f, 5.5f, 5f, 6f, 5.5f };
         var expected = JsonUtility.FromJson<IndoorWalkGridData>(Scan).floors;
         var regenerated = IndoorWalkGridExport.Build();
         Assert.IsNotNull(regenerated);
@@ -45,6 +46,8 @@ public class IndoorWalkGridTests
         {
             var floor = expected[i];
             var actual = regenerated.floors[i];
+            Assert.AreEqual(expectedYaw[i], actual.hallwayAngleDeg, $"Floor {floor.floor} detected hallway yaw");
+            Assert.AreEqual(floor.hallwayAngleDeg, actual.hallwayAngleDeg, $"Floor {floor.floor} baked hallway yaw");
             Assert.AreEqual((floor.floor, floor.cell, floor.originX, floor.originZ, floor.width, floor.height),
                 (actual.floor, actual.cell, actual.originX, actual.originZ, actual.width, actual.height));
             Assert.AreEqual(floor.floorY, actual.floorY, .001f, $"Floor {floor.floor} surface height");
@@ -406,9 +409,9 @@ public class IndoorWalkGridTests
 
     [TestCase(1)]
     [TestCase(2)]
-    public void ShippedGridSteeringTargetsHaveCameraClearance(int floor)
+    public void SteeringTargetsHaveCameraClearance(int floor)
     {
-        var grid = IndoorWalkGrid.ForFloor(Scan, floor);
+        var grid = floor == 1 ? GrazingDiagonalGrid() : IndoorWalkGrid.ForFloor(Scan, floor);
         var camera = new Vector3(11.375f, grid.FloorY + 1.5f, 21.5025f);
         if (floor == 2)
         {
@@ -436,8 +439,21 @@ public class IndoorWalkGridTests
         for (var i = 0; i <= 1000; i++)
         {
             var point = Vector3.Lerp(camera, target, i / 1000f);
-            Assert.IsTrue(grid.IsWalkable(grid.ColumnOf(point.x), grid.RowOf(point.z)));
+            Assert.IsTrue(grid.IsWalkableAt(point));
         }
+    }
+
+    // The original F1 cells at the VEC136 approach, with the historical world positions and cell indices.
+    internal static IndoorWalkGrid GrazingDiagonalGrid(float floorY = 0f)
+    {
+        var rows = Enumerable.Repeat(new string('0', 181), 86).ToArray();
+        rows[84] = new string('0', 179) + "11";
+        rows[85] = new string('0', 178) + "111";
+        return new IndoorWalkGrid(new IndoorWalkFloor
+        {
+            floor = 1, floorY = floorY, cell = .25f, originX = -33.25f, originZ = .25f,
+            width = rows[0].Length, height = rows.Length, rows = rows,
+        });
     }
 
     [TestCase(false)]

@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using UnityEngine;
+
+[assembly: InternalsVisibleTo("IndoorAr.Editor")]
 
 namespace IndoorAr
 {
@@ -44,7 +47,7 @@ namespace IndoorAr
         readonly float _cos;
         readonly float _sin;
 
-        IndoorWalkGrid(IndoorWalkFloor floor)
+        internal IndoorWalkGrid(IndoorWalkFloor floor)
         {
             _floor = floor;
             var radians = floor.hallwayAngleDeg * Mathf.Deg2Rad;
