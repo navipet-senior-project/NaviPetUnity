@@ -216,7 +216,7 @@ namespace IndoorAr
             OnTap(exit, () => ExitRequested?.Invoke());
             Pill("Room pill", view.RoomText, 34,
                 new Vector2(0f, 1f), new Vector2(40f, -36f), 84f);
-            if (view.CurrentFloorText != null)
+            if (view.CurrentFloorText != null && view.FloorBannerText == null)
             {
                 var floor = Pill("Current floor", view.CurrentFloorText, 26, new Vector2(0f, 1f), new Vector2(40f, -130f), 54f);
                 floor.GetComponent<Image>().color = Navy;

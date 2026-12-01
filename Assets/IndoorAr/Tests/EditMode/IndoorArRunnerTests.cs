@@ -23,7 +23,6 @@ public sealed class RunnerFakeLocalizer : MonoBehaviour, IIndoorArLocalizer
     public event Action<Transform, string, float?> CandidateLocalized;
     public Func<Transform, bool> CandidatePoseValidator { get; set; }
     public Func<MultiSetHint?> HintProvider { get; set; }
-    public bool SamplesFloorHintOnDispatch => false;
     public bool FallbackAvailable { get; set; } = true;
     public string FallbackStatus => FallbackAvailable ? "available" : "unavailable";
     public int AbandonCalls { get; private set; }
@@ -139,6 +138,43 @@ public class IndoorArRunnerTests
         runner.Configure(localizer, _pinPrefab, _host.AddComponent<Camera>());
         runner.SetLocalizationMode(mode);
         return runner;
+    }
+
+    [Test]
+    public void EachWarmLaunchStartsFreshPressureSampling()
+    {
+        var runner = Runner();
+        var starts = 0;
+        var stops = 0;
+        runner.StartPressureSampling = () => starts++;
+        runner.StopPressureSampling = () => stops++;
+        ((IEnumerator)Call(runner, "Start")).MoveNext();
+        Assert.AreEqual((1, 0), (starts, stops));
+
+        IndoorArBridge.EditorRequestJson = _request.Replace("\"119\"", "\"120\"");
+        Call(runner, "Update");
+        Assert.AreEqual((2, 1), (starts, stops));
+    }
+
+    [Test]
+    public void TheDestinationFloorDoesNotHintOrVetoTheFirstPose()
+    {
+        var runner = Runner();
+        var localizer = _host.GetComponent<RunnerFakeLocalizer>();
+        localizer.DeferAnswer = true;
+        var grid = IndoorWalkGrid.ForFloor(Resources.Load<TextAsset>("IndoorWalkGrid").text, 2);
+        Field<Camera>(runner, "arCamera").transform.position = Vector3.up * (grid.FloorY + 1.5f);
+        localizer.MapSpace = new GameObject("Map origin").transform;
+        localizer.MapSpace.SetParent(_host.transform, false);
+        ((IEnumerator)Call(runner, "Start")).MoveNext();
+        var session = Field<IndoorArSession>(runner, "_session");
+        session.OnArSupport(true);
+        localizer.Authenticate();
+
+        Assert.IsNull(localizer.HintProvider(), "the destination is on floor 1");
+        Assert.IsTrue(localizer.CandidatePoseValidator(localizer.MapSpace), "a valid first pose can be on floor 2");
+        localizer.CompleteLocalized(.73f);
+        Assert.AreEqual(IndoorArState.Pinned, session.State);
     }
 
     [Test]
@@ -1787,9 +1823,9 @@ public class IndoorArRunnerTests
             Call(runner, "UpdateHud");
             Assert.AreSame(stairs.Exit, Plan(runner).Route);
         }
-        CollectionAssert.Contains(Labels(runner), IndoorHudText.CurrentFloorLine(toFloor));
-        Assert.AreEqual(Time.unscaledDeltaTime < IndoorFloorBanner.ShowS, Labels(runner).Count(t => t == IndoorHudText.CurrentFloorLine(toFloor)) == 2,
-            "the banner, beside the floor pill, follows the floor change");
+        Assert.AreEqual(1, Labels(runner).Count(t => t == IndoorHudText.CurrentFloorLine(toFloor)));
+        Assert.AreEqual(Time.unscaledDeltaTime < IndoorFloorBanner.ShowS, hudArea.Find("Floor banner") != null,
+            "the banner follows the floor change");
         if (stepFree)
         {
             Call(runner, "OnHudHere");
@@ -1954,6 +1990,7 @@ public class IndoorArRunnerTests
             { signs = new[] { IndoorSignPoseTests.Sign(device: SystemInfo.deviceModel) } };
         public Vector3 Landing;
         public bool Online = true;
+        public double PressureTime;
         public Camera Camera;
     }
 
@@ -1987,6 +2024,7 @@ public class IndoorArRunnerTests
         exit.Runner.Configure(exit.Inner, _pinPrefab, exit.Camera);
         ((IEnumerator)Call(exit.Runner, "Start")).MoveNext();
         exit.Session = Field<IndoorArSession>(exit.Runner, "_session");
+        exit.Session.PressureClock = () => exit.PressureTime;
         exit.Session.OnArSupport(true);
         Field<IIndoorArLocalizer>(exit.Runner, "_localizer").Authenticate();
         exit.Signs = Field<SignFirstLocalizer>(exit.Runner, "_signFirst");
@@ -2036,6 +2074,91 @@ public class IndoorArRunnerTests
         Call(exit.Runner, "Update");
         AssertPath(exit.Runner, true);
         CollectionAssert.DoesNotContain(Labels(exit.Runner), LiveDoorHud.PointAtSignDetail);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void PendingElevatorExitAcceptsTheTargetPoseWhilePressureIsUnsettled(bool fromSign)
+    {
+        var exit = AtElevatorExit(signsCanPose: fromSign, online: true);
+        exit.PressureTime = IndoorFloorBarometer.MaxAnchorAgeS + 1;
+        Assert.AreEqual(0, exit.Session.HintFloor(out _), "the arrival sign expired and there is no settled pressure");
+
+        if (fromSign)
+            Assert.AreEqual(IndoorSignPoseStatus.Ok, exit.Signs.ObservePose(SignAt(exit, 5)));
+        else
+        {
+            Assert.IsTrue(exit.Inner.CandidatePoseValidator(exit.Inner.MapSpace));
+            exit.Inner.CompleteLocalized(.73f);
+        }
+        AssertExitPathDrawn(exit);
+    }
+
+    [Test]
+    public void TargetPoseConfirmsAnExitWhoseQueuedVpsRequestDispatchedWithoutAHint()
+    {
+        var exit = AtElevatorExit(signsCanPose: false, online: true);
+        exit.PressureTime = IndoorFloorBarometer.MaxAnchorAgeS + 1;
+        Assert.IsNull(exit.Inner.HintProvider(), "VPS dispatched after the arrival sign expired");
+
+        exit.Session.OnSignFloor(5);
+        Assert.IsTrue(exit.Inner.CandidatePoseValidator(exit.Inner.MapSpace));
+        exit.Inner.CompleteLocalized(.73f);
+        AssertExitPathDrawn(exit);
+    }
+
+    [Test]
+    public void MultiSetStillRecoversFromAFloorConflictAfterASignFixedTheExit()
+    {
+        var exit = AtElevatorExit(signsCanPose: true, online: true, multiSet: true);
+        Assert.AreEqual(IndoorSignPoseStatus.Ok, exit.Signs.ObservePose(SignAt(exit, 5)));
+        AssertExitPathDrawn(exit);
+
+        const string room = "VEC499";
+        var match = IndoorRoomIdentityMatcher.MatchSign(room, VecDirectory);
+        var started = Field<float>(exit.Runner, "_sessionStarted");
+        Call(exit.Runner, "OnSignRead", room, match, started, null);
+        Call(exit.Runner, "OnSignRead", room, match, started, null);
+        Assert.AreEqual(4, exit.Session.EvidenceFloor);
+        Assert.AreEqual(IndoorArState.Localizing, exit.Session.State);
+        Assert.AreEqual(3, exit.Inner.AttemptCount, "confirmed floor conflict requests a new VPS pose");
+    }
+
+    [Test]
+    public void ReconnectingWithoutTrackingKeepsTheOfflineSignWindowOpen()
+    {
+        var exit = AtElevatorExit(signsCanPose: true, online: false);
+        SetArState.Invoke(null, new object[] { UnityEngine.XR.ARFoundation.ARSessionState.SessionInitializing });
+        exit.Online = true;
+        for (var i = 0; i < 3; i++)
+        {
+            Call(exit.Runner, "Update");
+            exit.Session.Tick(IndoorArSession.LocalizeTimeoutS);
+        }
+        Assert.AreEqual(1, exit.Inner.AttemptCount);
+        Assert.IsFalse(exit.Session.LocalizationFailed);
+        LogAssert.Expect(LogType.Log, new Regex(@"localization request attempt=2 kind=Sign .*outcome=Ok"));
+        Assert.AreEqual(IndoorSignPoseStatus.Ok, exit.Signs.ObservePose(SignAt(exit, 5)));
+        Assert.AreEqual(IndoorArState.Pinned, exit.Session.State);
+    }
+
+    [Test]
+    public void SlowPressureDriftWithoutTravelDoesNotShowAWrongFloorPrompt()
+    {
+        var exit = AtElevatorExit(signsCanPose: false, online: true);
+        double clock = 0;
+        exit.Session.PressureClock = () => clock;
+        for (; clock <= 10; clock++) exit.Session.OnPressure(1000f, clock);
+        exit.Session.OnSignFloor(5);
+        for (; clock <= 140; clock++)
+        {
+            exit.Session.OnPressure(1000f + Math.Min(.47f, (float)(clock - 11) * .004f), clock);
+            Assert.AreEqual(IndoorFloorTrend.None, exit.Session.FloorTrend);
+            Call(exit.Runner, "Update");
+        }
+        Assert.AreEqual(4, exit.Session.Fusion.SettledBarometerFloor(clock), "drift mimics a storey of settled pressure");
+        CollectionAssert.DoesNotContain(Labels(exit.Runner), "This is the 4th floor. Take the elevator to the 5th floor.");
+        Assert.AreEqual(2, exit.Inner.AttemptCount);
     }
 
     [TestCase(true)]
@@ -2112,8 +2235,11 @@ public class IndoorArRunnerTests
         void SettleAt(float pressure)
         {
             var until = clock + 12;
-            for (; clock < until; clock++) exit.Session.OnPressure(pressure, clock);
-            Call(exit.Runner, "Update");
+            for (; clock < until; clock++)
+            {
+                exit.Session.OnPressure(pressure, clock);
+                Call(exit.Runner, "Update");
+            }
         }
 
         SettleAt(1000f);

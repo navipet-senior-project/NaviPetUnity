@@ -159,13 +159,18 @@ namespace IndoorAr.Tests
 
         static string[] OutdoorTexts(IndoorHudView view)
         {
+            IndoorHudText.Apply(view);
+            return RenderedTexts(view);
+        }
+
+        static string[] RenderedTexts(IndoorHudView view)
+        {
             var cameraObject = new GameObject("Camera", typeof(Camera));
             var root = new GameObject("HUD");
             try
             {
                 var hud = root.AddComponent<IndoorHud>();
                 hud.Initialize(cameraObject.GetComponent<Camera>());
-                IndoorHudText.Apply(view);
                 hud.Show(view);
                 return Texts(root);
             }
@@ -991,6 +996,38 @@ namespace IndoorAr.Tests
             var localize = SignView("VEC215", "floor_2", localizeOnly: true);
             Assert.AreEqual("Scanning the hallway", localize.Title);
             Assert.AreEqual("Move your phone slowly across the hallway", localize.Detail, "localize mode has no wrong floor");
+        }
+
+        [TestCase("step-free", "Step-free route unavailable")]
+        [TestCase("auth", "AR sign-in failed")]
+        [TestCase("localization", "Couldn't find your position")]
+        public void WrongElevatorFloorDoesNotReplaceAFailureCard(string failure, string title)
+        {
+            var frame = new IndoorGuidanceFrame
+            {
+                State = failure == "localization" ? IndoorArState.Localizing : IndoorArState.Done,
+                Floor = 5,
+                Leg = new IndoorGuidanceLeg
+                {
+                    StartFloor = 3, AwaitingElevatorExit = true, Connector = IndoorRoutePlan.Elevator,
+                },
+                ElevatorExitPending = failure == "localization",
+                ElevatorBarometerFloor = 4,
+                StepFreeUnavailable = failure == "step-free",
+                AuthFailed = failure == "auth",
+                LocalizationFailed = failure == "localization",
+            };
+            var view = LiveDoorHud.Compose(frame);
+            Assert.AreEqual(IndoorHudState.NotFound, view.State);
+            Assert.AreEqual(title, view.Title);
+            StringAssert.DoesNotContain("This is the 4th floor", view.Detail);
+        }
+
+        [Test]
+        public void FloorChangeRendersTheFloorSentenceOnlyOnce()
+        {
+            var texts = RenderedTexts(MockIndoorRoute.Snapshot(IndoorHudPreview.FloorChanged, 1));
+            Assert.AreEqual(1, texts.Count(text => text == "You're on the 1st floor"));
         }
 
         [TestCase(1, "You're on the 1st floor")]

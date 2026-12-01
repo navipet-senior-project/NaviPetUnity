@@ -68,8 +68,8 @@ namespace IndoorAr
         SignFirstLocalizer _signFirst;
         readonly HashSet<int> _sessionAttempts = new HashSet<int>();
         IndoorRoutePlan _plan;
-        int _elevatorHintFloor;
         bool _elevatorExitPending;
+        bool _elevatorSawPressureTravel;
         // Supported floors, parsed once per session: routing and both pose gates read them every frame.
         Dictionary<int, IndoorWalkGrid> _grids;
         (int Floor, float Y)[] _floorHeights;
@@ -351,8 +351,6 @@ namespace IndoorAr
             _baseline?.NoteAttemptStarted(NowMs());
             if (!Application.isEditor)
                 Debug.Log($"[IndoorAr] localization attempt={_session.Queries + 1} elapsedMs={(long)((Time.realtimeSinceStartup - _sessionStarted) * 1000)}");
-            if (!_localizer.SamplesFloorHintOnDispatch)
-                _elevatorHintFloor = NeedsElevatorExitFix() ? _plan.ElevatorLeg.To : 0;
             if (_elevatorExitPending) _localizer.LocalizeElevatorExit();
             else _localizer.Localize();
             LogBaseline();
@@ -384,8 +382,9 @@ namespace IndoorAr
             _session.OnLocalized(confidence);
             if (wasPinned && wasLocalizing && _session.State == IndoorArState.Pinned)
             {
-                var hintedFloor = fromSigns ? _session.EvidenceFloor : _elevatorHintFloor;
-                if (_plan.ElevatorLeg?.ConfirmExit(hintedFloor, _session.PoseFloor(cameraInMap.y, _floorHeights)) == true)
+                // Target-floor evidence was confirmed when the exit became pending.
+                if (_elevatorExitPending && _plan.ElevatorLeg is { } elevator
+                    && elevator.ConfirmExit(elevator.To, _session.PoseFloor(cameraInMap.y, _floorHeights)))
                     _elevatorExitPending = false;
                 if (_plan.StartFloor > 0) _pinnedFor = LiveDoorHud.LocationFoundHoldS;
                 NoteRepin();
@@ -455,7 +454,8 @@ namespace IndoorAr
                 var climbing = ARSession.state == ARSessionState.SessionTracking
                     && _plan.StairProgressAt(cameraInMap).OnStairs;
                 if (NeedsElevatorExitFix()) _session.OnElevatorArrival();
-                else if (!climbing && _signFirst?.FromSigns != true && RejectMultiSetFloorConflict(cameraInMap))
+                else if (!climbing && (localizationMode == IndoorLocalizationMode.MultiSet || _signFirst?.FromSigns != true)
+                    && RejectMultiSetFloorConflict(cameraInMap))
                 {
                     // A corrected starting floor needs a new plan.
                     ResetRoutePlan();
@@ -485,8 +485,7 @@ namespace IndoorAr
         {
             if (_session == null || _session.State is not (IndoorArState.Localizing or IndoorArState.Pinned)) return false;
             if (_elevatorExitPending)
-                return NeedsElevatorExitFix()
-                    && _session.PoseFloor(cameraInMap.y, _floorHeights) == _plan.ElevatorLeg.To;
+                return _session.PoseFloor(cameraInMap.y, _floorHeights) == _plan.ElevatorLeg.To;
             return localizationMode == IndoorLocalizationMode.SignFirst
                 && !NeedsElevatorExitFix() && !_session.PoseConflictsWithSign(cameraInMap.y, _floorHeights);
         }
@@ -500,7 +499,6 @@ namespace IndoorAr
             if (_session == null) return null;
             var floor = _session.HintFloor(out var position);
             var grid = floor is >= IndoorFloorFusion.MinFloor and <= IndoorFloorFusion.MaxFloor ? Grid(floor) : null;
-            _elevatorHintFloor = grid == null ? 0 : floor;
             return grid == null ? null : new MultiSetHint(grid.FloorY, position);
         }
 
@@ -510,7 +508,7 @@ namespace IndoorAr
         {
             if (_session == null || _session.State != IndoorArState.Localizing || arCamera == null) return false;
             var cameraInMap = candidateMapSpace.InverseTransformPoint(arCamera.transform.position);
-            if (_elevatorExitPending && (!NetworkReachable() || !NeedsElevatorExitFix()
+            if (_elevatorExitPending && (!NetworkReachable()
                 || _session.PoseFloor(cameraInMap.y, _floorHeights) != _plan.ElevatorLeg.To)) return false;
             return !RejectMultiSetFloorConflict(cameraInMap);
         }
@@ -612,11 +610,10 @@ namespace IndoorAr
                 HasSignLocalizer = localizationMode == IndoorLocalizationMode.SignFirst,
                 ElevatorExitPending = _elevatorExitPending && _session.State == IndoorArState.Localizing,
                 ElevatorExitOffline = _session.ElevatorExitOffline,
-                ElevatorBarometerFloor = _plan.ElevatorLeg is { AwaitingExit: true }
-                    ? _session.Fusion.SettledBarometerFloor(_session.PressureClock()) : 0,
                 SignsCanPose = signLocalization && _signFirst?.SignsCanPose == true,
                 ScanTooFast = SampleScanMotion(),
             };
+            frame.ElevatorBarometerFloor = ElevatorBarometerFloor(frame.FloorTrend);
             frame.FloorBanner = _floorBanner.Update(frame.CurrentFloor, Time.unscaledDeltaTime);
             var view = LiveDoorHud.Compose(frame);
             NoteRoute(view);
@@ -635,11 +632,21 @@ namespace IndoorAr
             _hud.Show(view, _path);
         }
 
+        int ElevatorBarometerFloor(IndoorFloorTrend trend)
+        {
+            if (_plan.ElevatorLeg is not { AwaitingExit: true } elevator) return 0;
+            var floor = _session.Fusion.SettledBarometerFloor(_session.PressureClock());
+            // Slow pressure drift can mimic a settled storey change without a travel trend.
+            _elevatorSawPressureTravel = floor != elevator.From
+                && (_elevatorSawPressureTravel || trend != IndoorFloorTrend.None);
+            return floor == elevator.From || _elevatorSawPressureTravel ? floor : 0;
+        }
+
         void ResetRoutePlan()
         {
             _plan.Reset();
-            _elevatorHintFloor = 0;
             _elevatorExitPending = false;
+            _elevatorSawPressureTravel = false;
         }
 
         Vector3[] Route(Vector3 cameraInMap)

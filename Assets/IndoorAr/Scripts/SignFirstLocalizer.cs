@@ -53,7 +53,6 @@ namespace IndoorAr
 
         Func<Transform, bool> IIndoorArLocalizer.CandidatePoseValidator { set => _inner.CandidatePoseValidator = value; }
         public Func<MultiSetHint?> HintProvider { set => _inner.HintProvider = value; }
-        public bool SamplesFloorHintOnDispatch => _inner.SamplesFloorHintOnDispatch;
 
         public Transform MapSpace => _inner.MapSpace;
         public string MapCode => _inner.MapCode;

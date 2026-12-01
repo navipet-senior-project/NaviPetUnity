@@ -19,8 +19,6 @@ namespace IndoorAr
 
         Func<Transform, bool> CandidatePoseValidator { set; }
         Func<MultiSetHint?> HintProvider { set; }
-        /// <summary>Whether a request samples the floor hint when it actually dispatches.</summary>
-        bool SamplesFloorHintOnDispatch { get; }
         bool FallbackAvailable { get; }
         string FallbackStatus { get; }
 
