@@ -106,6 +106,29 @@ public class IndoorWalkGridTests
     static Vector3 Door(string room) => IndoorRoomIdentityMatcher.MatchSign(room, Directory).Landmark.DoorPositionInMap;
 
     [Test]
+    public void RotatedFloorRoundTripsCellsAndChecksTheRibbonInItsOwnFrame()
+    {
+        const string json = "{\"floors\":[{\"floor\":1,\"cell\":1,\"originX\":10,\"originZ\":20,"
+            + "\"hallwayAngleDeg\":30,\"width\":3,\"height\":3,\"rows\":[\"111\",\"001\",\"001\"]}]}";
+        var grid = IndoorWalkGrid.ForFloor(json, 1);
+        var origin = new Vector3(10f, 0f, 20f);
+        var yaw = Quaternion.Euler(0f, 30f, 0f);
+        var start = origin + yaw * new Vector3(.5f, 0f, .5f);
+        var corner = origin + yaw * new Vector3(2.5f, 0f, .5f);
+        var goal = origin + yaw * new Vector3(2.5f, 0f, 2.5f);
+
+        Assert.That(Vector3.Distance(goal, grid.CenterOf(2, 2)), Is.LessThan(1e-5f));
+        Assert.AreEqual((2, 2), (grid.ColumnOf(goal), grid.RowOf(goal)));
+        Assert.IsTrue(grid.TrySnap(goal, out var column, out var row));
+        Assert.AreEqual((2, 2), (column, row));
+        Assert.IsTrue(grid.TryRoute(start, goal, out var route));
+        Assert.AreEqual(3, route.Length);
+        Assert.That(Vector3.Distance(corner, route[1]), Is.LessThan(1e-5f));
+        Assert.IsTrue(grid.IsRibbonClear(start, corner, .7f));
+        Assert.IsFalse(grid.IsRibbonClear(start, corner, 1.1f));
+    }
+
+    [Test]
     public void RouteGoesAroundTheWallInsteadOfThroughIt()
     {
         var hall = Hall();
