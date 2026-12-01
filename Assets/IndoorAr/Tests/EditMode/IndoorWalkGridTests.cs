@@ -285,30 +285,73 @@ public class IndoorWalkGridTests
         session.OnArSupport(true);
         session.OnAuthenticated();
         session.OnLocalized();
-        var straight = LiveDoorHud.Compose(session, camera, Vector3.forward, 10f);
+        var straight = LiveDoorHud.Compose(new IndoorGuidanceFrame(session, camera, Vector3.forward, 10f));
         Assert.IsFalse(straight.FollowingRoute);
         Assert.IsTrue(straight.RouteBlocked);
         Assert.AreEqual(0f, straight.ArrowYaw);
-        Assert.AreEqual("Route unavailable", straight.TitleOverride);
-        var routed = LiveDoorHud.Compose(session, camera, Vector3.forward, 10f, route, routeGrid: hall);
+        Assert.AreEqual("Route unavailable", straight.Title);
+        var frame = new IndoorGuidanceFrame(session, camera, Vector3.forward, 10f)
+        {
+            Leg = new IndoorGuidanceLeg { Points = route, Grid = hall },
+        };
+        var routed = LiveDoorHud.Compose(frame);
         Assert.IsTrue(routed.FollowingRoute);
         Assert.AreEqual(90f, routed.ArrowYaw, 1e-3f, "route: along the hallway to the corner");
         Assert.AreEqual(8.0, routed.DistanceM, 1e-4);
-        var upstairs = LiveDoorHud.Compose(session, camera + Vector3.up * 4f, Vector3.forward, 10f, route,
-            floorUnknown: true);
+        var upstairsFrame = frame;
+        upstairsFrame.Camera += Vector3.up * 4f;
+        upstairsFrame.Leg.FloorUnknown = true;
+        var upstairs = LiveDoorHud.Compose(upstairsFrame);
         Assert.AreEqual(IndoorHudState.Localized, upstairs.State, "unverified height cannot produce a floor route");
         Assert.IsFalse(upstairs.FollowingRoute, "a route on this floor's grid is no help from another floor");
-        var noConnector = LiveDoorHud.Compose(session, camera + Vector3.up * 4f, Vector3.forward, 10f,
-            wrongFloorEvidence: true);
+        var wrongFloorFrame = frame;
+        wrongFloorFrame.Camera += Vector3.up * 4f;
+        wrongFloorFrame.Leg = new IndoorGuidanceLeg { WrongFloor = true };
+        var noConnector = LiveDoorHud.Compose(wrongFloorFrame);
         Assert.IsTrue(noConnector.WrongFloor);
         Assert.IsFalse(noConnector.FollowingRoute, "no connector must not fall back to a direct arrow across floors");
         Assert.IsTrue(noConnector.RouteBlocked);
-        var toStairs = LiveDoorHud.Compose(session, camera + Vector3.up * 4f, Vector3.forward, 10f, route, "stairs",
-            wrongFloorEvidence: true, routeGrid: hall);
+        wrongFloorFrame.Leg = new IndoorGuidanceLeg
+        {
+            Points = route, Grid = hall, FloorChange = IndoorRoutePlan.Stairs, WrongFloor = true,
+        };
+        var toStairs = LiveDoorHud.Compose(wrongFloorFrame);
         Assert.IsTrue(toStairs.FollowingRoute, "on the wrong floor a route to the stairs is followed");
         Assert.AreEqual("stairs", toStairs.FloorChange);
-        Assert.IsFalse(LiveDoorHud.Compose(session, camera, Vector3.forward, 10f, route, "stairs").FollowingRoute,
+        frame.Leg.FloorChange = IndoorRoutePlan.Stairs;
+        Assert.IsFalse(LiveDoorHud.Compose(frame).FollowingRoute,
             "on the right floor a route that ends at the stairs is not to the door");
+    }
+
+    [Test]
+    public void ConnectorPinCountsDownAlongTheSameRouteEvenWhenTheArrowLooksPastTheCorner()
+    {
+        var grid = Corner("11111", "11111", "11111", "11111", "11111");
+        var route = new[]
+        {
+            new Vector3(.5f, 0f, .5f), new Vector3(4.5f, 0f, .5f), new Vector3(4.5f, 0f, 4.5f),
+        };
+        var frame = new IndoorGuidanceFrame
+        {
+            State = IndoorArState.Pinned, Destination = "VEC 220", HasDoor = true, Floor = 2, CurrentFloor = 1,
+            Camera = route[0] + Vector3.up * 1.5f, Forward = Vector3.right, PinnedForS = LiveDoorHud.LocationFoundHoldS,
+            Leg = new IndoorGuidanceLeg { Points = route, Grid = grid, Floor = 1, FloorChange = IndoorRoutePlan.Elevator },
+        };
+        var start = LiveDoorHud.Compose(frame);
+        Assert.AreEqual(8d, start.DistanceM, .001d);
+        Assert.AreEqual("Elevator · to Floor 2 · 26 ft", start.PinLabel);
+
+        frame.Camera.x = 4f;
+        var approachingCorner = LiveDoorHud.Compose(frame);
+        Assert.AreEqual(2, approachingCorner.RouteWaypointIndex);
+        Assert.AreEqual(4.5d, approachingCorner.DistanceM, .001d);
+        Assert.AreEqual("Elevator · to Floor 2 · 15 ft", approachingCorner.PinLabel);
+
+        frame.Camera = new Vector3(4.5f, 1.5f, 2.5f);
+        frame.Forward = Vector3.forward;
+        var afterCorner = LiveDoorHud.Compose(frame);
+        Assert.AreEqual(2d, afterCorner.DistanceM, .001d);
+        Assert.AreEqual("Elevator · to Floor 2 · 7 ft", afterCorner.PinLabel);
     }
 
     [TestCase(false)]
@@ -328,11 +371,14 @@ public class IndoorWalkGridTests
         session.OnAuthenticated();
         session.OnLocalized();
         if (uncheckedRoute) route = new[] { camera, door };
-        var view = LiveDoorHud.Compose(session, camera, Vector3.forward, 10f, route);
+        var view = LiveDoorHud.Compose(new IndoorGuidanceFrame(session, camera, Vector3.forward, 10f)
+        {
+            Leg = new IndoorGuidanceLeg { Points = route },
+        });
         Assert.IsTrue(view.RouteBlocked);
         Assert.IsFalse(view.FollowingRoute);
-        Assert.AreEqual("Route unavailable", view.TitleOverride);
-        Assert.AreEqual("No clear hallway route from your position.", view.DetailOverride);
+        Assert.AreEqual("Route unavailable", view.Title);
+        Assert.AreEqual("No clear hallway route from your position.", view.Detail);
         var host = new GameObject("Unreachable route HUD");
         try
         {
@@ -510,14 +556,20 @@ public class IndoorWalkGridTests
         session.OnArSupport(true);
         session.OnAuthenticated();
         session.OnLocalized();
-        var view = LiveDoorHud.Compose(session, camera, Vector3.forward, 10f, route, routeGrid: grid);
+        var frame = new IndoorGuidanceFrame(session, camera, Vector3.forward, 10f)
+        {
+            Leg = new IndoorGuidanceLeg { Points = route, Grid = grid },
+        };
+        var view = LiveDoorHud.Compose(frame);
         Assert.AreEqual(IndoorHudState.Straight, view.State);
         Assert.IsTrue(view.RouteBlocked);
         Assert.IsFalse(view.FollowingRoute);
         Assert.AreEqual(0f, view.ArrowYaw);
-        Assert.AreEqual("Route unavailable", view.TitleOverride);
+        Assert.AreEqual("Route unavailable", view.Title);
 
-        view = LiveDoorHud.Compose(session, route[0], Vector3.forward, 10f, route);
+        frame.Camera = route[0];
+        frame.Leg.Grid = null;
+        view = LiveDoorHud.Compose(frame);
         Assert.AreEqual(IndoorHudState.Straight, view.State);
         Assert.IsTrue(view.RouteBlocked);
         Assert.IsFalse(view.FollowingRoute);

@@ -166,7 +166,7 @@ public class IndoorArSessionTests
         Assert.IsNull(session.ResultJson, "nothing goes to the host");
         Assert.AreEqual(3, requests, "the next attempt pair starts by itself");
         Assert.AreEqual((1, 0), (retrying, stopped));
-        Assert.AreEqual(IndoorHudState.NotFound, LiveDoorHud.Compose(session, Vector3.zero, Vector3.forward, 0f).State);
+        Assert.AreEqual(IndoorHudState.NotFound, LiveDoorHud.Compose(new IndoorGuidanceFrame(session, Vector3.zero, Vector3.forward, 0f)).State);
 
         session.Tick(IndoorArSession.LocalizeTimeoutS);
         Assert.AreEqual(4, requests, "the new pair keeps its one retry");
@@ -333,7 +333,7 @@ public class IndoorArSessionTests
         session.OnLocalized();
         session.ImHere(Vector3.zero);
         Assert.AreEqual(IndoorArState.Pinned, session.State);
-        var view = LiveDoorHud.Compose(session, Vector3.zero, Vector3.forward, 10f);
+        var view = LiveDoorHud.Compose(new IndoorGuidanceFrame(session, Vector3.zero, Vector3.forward, 10f));
         Assert.AreEqual(IndoorHudState.Localized, view.State);
         Assert.IsTrue(view.LocalizeOnly);
         session.Cancel();
@@ -507,10 +507,10 @@ public class IndoorArSessionTests
         session.OnStepFreeUnverified();
         StringAssert.Contains("\"status\":\"unavailable\"", session.ResultJson);
         StringAssert.Contains("\"errorCode\":\"STEP_FREE_UNVERIFIED\"", session.ResultJson);
-        var view = LiveDoorHud.Compose(session, Vector3.zero, Vector3.forward, 2f);
+        var view = LiveDoorHud.Compose(new IndoorGuidanceFrame(session, Vector3.zero, Vector3.forward, 2f));
         Assert.IsFalse(view.FollowingRoute);
         Assert.AreEqual(IndoorHudState.NotFound, view.State);
-        Assert.AreEqual("A step-free route to this destination cannot be confirmed.", view.DetailOverride);
+        Assert.AreEqual("A step-free route to this destination cannot be confirmed.", view.Detail);
     }
 
 
@@ -521,14 +521,14 @@ public class IndoorArSessionTests
     {
         var session = Localizing(out _);
         session.OnSignConfirmed(new IndoorRoomLandmark(room, "VEC", floor));
-        var view = LiveDoorHud.Compose(session, Vector3.zero, Vector3.forward, 0f);
+        var view = LiveDoorHud.Compose(new IndoorGuidanceFrame(session, Vector3.zero, Vector3.forward, 0f));
         Assert.AreEqual(arrived ? IndoorHudState.Arrived : IndoorHudState.Scanning, view.State);
         Assert.AreEqual(session.SignRoom.Floor, view.CurrentFloor);
         Assert.IsFalse(view.FollowingRoute);
         Assert.IsFalse(session.WasPinned);
         if (arrived)
         {
-            Assert.AreEqual("Found the VEC 119 sign · Floor 1", view.DetailOverride);
+            Assert.AreEqual("Found the VEC 119 sign · Floor 1", view.Detail);
             session.ConfirmArrival();
             StringAssert.Contains("\"status\":\"arrived\"", session.ResultJson);
             StringAssert.Contains("\"signRoom\":\"VEC119\"", session.ResultJson);

@@ -31,20 +31,20 @@ namespace IndoorAr.Tests
             var session = new IndoorArSession(request, "VEC", firstFixWaitS: 5f) { PressureClock = () => now };
             session.OnArSupport(true);
             session.OnAuthenticated();
-            var prompt = LiveDoorHud.Compose(session, Vector3.zero, Vector3.forward, 0f);
-            Assert.AreEqual(LiveDoorHud.LookAtSignsTitle, prompt.TitleOverride);
+            var prompt = LiveDoorHud.Compose(new IndoorGuidanceFrame(session, Vector3.zero, Vector3.forward, 0f));
+            Assert.AreEqual(LiveDoorHud.LookAtSignsTitle, prompt.Title);
             session.OnSignFloor(3);
-            var fromSign = LiveDoorHud.Compose(session, Vector3.zero, Vector3.forward, 0f);
+            var fromSign = LiveDoorHud.Compose(new IndoorGuidanceFrame(session, Vector3.zero, Vector3.forward, 0f));
             Assert.AreEqual(3, fromSign.CurrentFloor);
             Assert.AreEqual(IndoorFloorTrend.None, fromSign.FloorTrend);
             session.OnPressure(1000f, now);
             now = 1;
             session.OnPressure(999.7f, now);
-            var moving = LiveDoorHud.Compose(session, Vector3.zero, Vector3.forward, 0f);
+            var moving = LiveDoorHud.Compose(new IndoorGuidanceFrame(session, Vector3.zero, Vector3.forward, 0f));
             Assert.AreEqual(IndoorFloorTrend.Up, moving.FloorTrend);
             now = 12;
             Assert.AreEqual(IndoorFloorTrend.None,
-                LiveDoorHud.Compose(session, Vector3.zero, Vector3.forward, 0f).FloorTrend);
+                LiveDoorHud.Compose(new IndoorGuidanceFrame(session, Vector3.zero, Vector3.forward, 0f)).FloorTrend);
         }
 
         [Test]
@@ -137,6 +137,7 @@ namespace IndoorAr.Tests
             {
                 var hud = root.AddComponent<IndoorHud>();
                 hud.Initialize(cameraObject.GetComponent<Camera>());
+                IndoorHudText.Apply(view);
                 hud.Show(view);
                 return Texts(root);
             }
@@ -186,7 +187,7 @@ namespace IndoorAr.Tests
         [TestCase(8046.72, "5.0 mi")]
         public void DistanceIsShownInFeetThenMiles(double meters, string expected)
         {
-            Assert.AreEqual(expected, IndoorHud.DistanceLabel(meters));
+            Assert.AreEqual(expected, IndoorHudText.DistanceLabel(meters));
         }
 
         [Test]
@@ -228,7 +229,12 @@ namespace IndoorAr.Tests
                 root.transform.Find("HUD Canvas/Safe area/Here").GetComponent<Button>().onClick.Invoke();
                 hud.Show(MockIndoorRoute.Snapshot(IndoorHudPreview.Arrival, 1));
                 root.transform.Find("HUD Canvas/Safe area/Arrival card/Done").GetComponent<Button>().onClick.Invoke();
-                hud.Show(new IndoorHudView { State = IndoorHudState.NotFound, Outdoor = true, Destination = "Veterans Memorial" });
+                var failure = new IndoorHudView
+                {
+                    State = IndoorHudState.NotFound, Outdoor = true, Destination = "Veterans Memorial", ShowRetry = true,
+                };
+                IndoorHudText.Apply(failure);
+                hud.Show(failure);
                 root.transform.Find("HUD Canvas/Safe area/Failure card/Retry").GetComponent<Button>().onClick.Invoke();
                 root.transform.Find("HUD Canvas/Safe area/Failure card/Back").GetComponent<Button>().onClick.Invoke();
                 Assert.AreEqual(new[] { 1, 1, 1, 1 }, new[] { here, done, retry, exit });
@@ -614,6 +620,7 @@ namespace IndoorAr.Tests
                 Assert.AreEqual(1, root.GetComponentsInChildren<Transform>(true).Count(t => t.name == "Guide arrow"));
                 Assert.IsNull(root.GetComponentInChildren<MeshRenderer>(true));
                 view.ArrowYaw = 90f;
+                IndoorHudText.Apply(view);
                 hud.Show(view);
                 Assert.AreSame(arrow, root.transform.Find("HUD Canvas/Safe area/Guide arrow"));
                 Assert.AreEqual(-90f, Mathf.DeltaAngle(0f, arrow.GetComponent<RectTransform>().localEulerAngles.z), 0.5f);
@@ -621,14 +628,17 @@ namespace IndoorAr.Tests
                 Assert.IsFalse(root.transform.Find("HUD Canvas/Safe area/Look left").gameObject.activeSelf);
                 CollectionAssert.Contains(Texts(root), "VEC 119 is to your right");
                 view.ArrowYaw = -90f;
+                IndoorHudText.Apply(view);
                 hud.Show(view);
                 Assert.IsTrue(root.transform.Find("HUD Canvas/Safe area/Look left").gameObject.activeSelf);
                 Assert.IsFalse(root.transform.Find("HUD Canvas/Safe area/Look right").gameObject.activeSelf);
                 CollectionAssert.Contains(Texts(root), "VEC 119 is to your left");
                 view.ArrowYaw = 170f;
+                IndoorHudText.Apply(view);
                 hud.Show(view);
                 CollectionAssert.Contains(Texts(root), "VEC 119 is behind you");
                 view.ArrowYaw = 0f;
+                IndoorHudText.Apply(view);
                 hud.Show(view);
                 Assert.AreEqual(0f, Mathf.DeltaAngle(0f, arrow.GetComponent<RectTransform>().localEulerAngles.z), 0.5f);
                 Assert.IsFalse(Texts(root).Any(t => t.Contains("Look this way")));
@@ -646,17 +656,17 @@ namespace IndoorAr.Tests
             {
                 var hud = root.AddComponent<IndoorHud>();
                 hud.Initialize(cameraObject.GetComponent<Camera>());
-                var view = MockIndoorRoute.Snapshot(IndoorHudPreview.Scanning, 1);
-                hud.Show(view);
+                var frame = new IndoorGuidanceFrame { State = IndoorArState.Localizing, Destination = "VEC 119", Floor = 1 };
+                hud.Show(LiveDoorHud.Compose(frame));
                 var title = root.transform.Find("HUD Canvas/Safe area/Title");
                 CollectionAssert.DoesNotContain(Texts(root), "Slow down");
-                view.ScanTooFast = true;
-                hud.Show(view);
+                frame.ScanTooFast = true;
+                hud.Show(LiveDoorHud.Compose(frame));
                 CollectionAssert.Contains(Texts(root), "Slow down");
                 CollectionAssert.Contains(Texts(root), "Move your phone more slowly");
                 Assert.AreSame(title, root.transform.Find("HUD Canvas/Safe area/Title"));
-                view.ScanTooFast = false;
-                hud.Show(view);
+                frame.ScanTooFast = false;
+                hud.Show(LiveDoorHud.Compose(frame));
                 CollectionAssert.DoesNotContain(Texts(root), "Slow down");
             }
             finally { Object.DestroyImmediate(root); Object.DestroyImmediate(cameraObject); }
@@ -715,8 +725,11 @@ namespace IndoorAr.Tests
             Assert.IsTrue(TryStraightRoute(grid, from, out var route, out var forward, out var side),
                 "need a clear straight leg with room beside it");
 
-            IndoorHudView Compose(Vector3 camera, Vector3 facing) => LiveDoorHud.Compose(session, camera, facing,
-                LiveDoorHud.LocationFoundHoldS, route, routeGrid: grid, currentFloor: 1, routeFloor: 1);
+            IndoorHudView Compose(Vector3 camera, Vector3 facing) => LiveDoorHud.Compose(
+                new IndoorGuidanceFrame(session, camera, facing, LiveDoorHud.LocationFoundHoldS, currentFloor: 1)
+                {
+                    Leg = new IndoorGuidanceLeg { Points = route, Grid = grid, Floor = 1 },
+                });
 
             var on = Compose(route[0], forward);
             Assert.IsTrue(on.FollowingRoute);
@@ -792,10 +805,10 @@ namespace IndoorAr.Tests
             var session = new IndoorArSession(request, request.mapCode);
             session.OnArSupport(true);
             session.Tick(IndoorArSession.StartupTimeoutS);
-            var view = LiveDoorHud.Compose(session, Vector3.zero, Vector3.forward, 0f);
+            var view = LiveDoorHud.Compose(new IndoorGuidanceFrame(session, Vector3.zero, Vector3.forward, 0f));
             Assert.AreEqual(IndoorHudState.NotFound, view.State);
-            Assert.AreEqual("AR sign-in failed", view.TitleOverride);
-            Assert.AreEqual("The session could not use the AR token.", view.DetailOverride);
+            Assert.AreEqual("AR sign-in failed", view.Title);
+            Assert.AreEqual("The session could not use the AR token.", view.Detail);
         }
 
         [Test]
@@ -813,28 +826,28 @@ namespace IndoorAr.Tests
             var request = JsonUtility.FromJson<IndoorArRequest>(IndoorArBridge.EditorRequestJson);
             var session = new IndoorArSession(request, request.mapCode);
             var camera = new Vector3(1f, 4f, 3f);
-            Assert.AreEqual(IndoorHudState.Scanning, LiveDoorHud.Compose(session, camera, Vector3.forward, 0f).State);
+            Assert.AreEqual(IndoorHudState.Scanning, LiveDoorHud.Compose(new IndoorGuidanceFrame(session, camera, Vector3.forward, 0f)).State);
 
             session.OnArSupport(true);
             session.OnAuthenticated();
-            Assert.AreEqual(IndoorHudState.Scanning, LiveDoorHud.Compose(session, camera, Vector3.forward, 0f).State);
+            Assert.AreEqual(IndoorHudState.Scanning, LiveDoorHud.Compose(new IndoorGuidanceFrame(session, camera, Vector3.forward, 0f)).State);
             session.OnLocalized(0.5f);
-            var found = LiveDoorHud.Compose(session, camera, Vector3.forward, 0f);
+            var found = LiveDoorHud.Compose(new IndoorGuidanceFrame(session, camera, Vector3.forward, 0f));
             Assert.AreEqual(IndoorHudState.Localized, found.State);
             Assert.AreEqual("VEC 119", found.Destination);
             Assert.AreEqual(1, found.Floor);
 
-            var guiding = LiveDoorHud.Compose(session, camera, Vector3.forward, LiveDoorHud.LocationFoundHoldS);
+            var guiding = LiveDoorHud.Compose(new IndoorGuidanceFrame(session, camera, Vector3.forward, LiveDoorHud.LocationFoundHoldS));
             Assert.AreEqual(IndoorHudState.Straight, guiding.State);
             Assert.IsTrue(guiding.RouteBlocked);
             Assert.IsFalse(guiding.FollowingRoute);
-            Assert.AreEqual("Route unavailable", guiding.TitleOverride);
+            Assert.AreEqual("Route unavailable", guiding.Title);
             Assert.AreEqual(0f, guiding.ArrowYaw);
 
             session.OnTrackingLost();
             session.Tick(IndoorArSession.LocalizeTimeoutS);
             session.Tick(IndoorArSession.LocalizeTimeoutS);
-            Assert.AreEqual(IndoorHudState.NotFound, LiveDoorHud.Compose(session, camera, Vector3.forward, 0f).State);
+            Assert.AreEqual(IndoorHudState.NotFound, LiveDoorHud.Compose(new IndoorGuidanceFrame(session, camera, Vector3.forward, 0f)).State);
         }
 
         [Test]
@@ -846,17 +859,17 @@ namespace IndoorAr.Tests
             session.OnAuthenticated();
             session.OnLocalized(0.5f);
             var camera = new Vector3(1f, 4f, 3f);
-            Assert.AreEqual(IndoorHudState.Straight, LiveDoorHud.Compose(session, camera, Vector3.forward, LiveDoorHud.LocationFoundHoldS).State);
+            Assert.AreEqual(IndoorHudState.Straight, LiveDoorHud.Compose(new IndoorGuidanceFrame(session, camera, Vector3.forward, LiveDoorHud.LocationFoundHoldS)).State);
 
-            var frozen = LiveDoorHud.Compose(session, camera, Vector3.forward, LiveDoorHud.LocationFoundHoldS, cameraFrozen: true);
+            var frozen = LiveDoorHud.Compose(new IndoorGuidanceFrame(session, camera, Vector3.forward, LiveDoorHud.LocationFoundHoldS) { CameraFrozen = true });
             Assert.AreEqual(IndoorHudState.Localized, frozen.State, "no arrow and no I'm here button outside Straight");
             Assert.IsFalse(frozen.FollowingRoute);
             Assert.IsFalse(frozen.RouteBlocked, "a frozen camera is not a route fault");
             Assert.AreEqual(IndoorRouteBlockedCause.None, frozen.RouteBlockedCause);
             Assert.AreEqual(-1, frozen.RouteWaypointIndex);
             Assert.AreEqual(0f, frozen.ArrowYaw);
-            Assert.AreEqual(LiveDoorHud.CameraFrozenTitle, frozen.TitleOverride);
-            StringAssert.Contains("open it again", frozen.DetailOverride);
+            Assert.AreEqual(LiveDoorHud.CameraFrozenTitle, frozen.Title);
+            StringAssert.Contains("open it again", frozen.Detail);
         }
 
         [Test]
@@ -868,12 +881,12 @@ namespace IndoorAr.Tests
             void AssertFrozen(IndoorArState state)
             {
                 Assert.AreEqual(state, session.State);
-                var view = LiveDoorHud.Compose(session, camera, Vector3.forward, 0f, cameraFrozen: true);
+                var view = LiveDoorHud.Compose(new IndoorGuidanceFrame(session, camera, Vector3.forward, 0f) { CameraFrozen = true });
                 Assert.AreEqual(IndoorHudState.Localized, view.State);
                 Assert.IsFalse(view.FollowingRoute);
                 Assert.IsFalse(view.RouteBlocked);
-                Assert.AreEqual(LiveDoorHud.CameraFrozenTitle, view.TitleOverride);
-                Assert.AreEqual(LiveDoorHud.CameraFrozenDetail, view.DetailOverride);
+                Assert.AreEqual(LiveDoorHud.CameraFrozenTitle, view.Title);
+                Assert.AreEqual(LiveDoorHud.CameraFrozenDetail, view.Detail);
             }
             AssertFrozen(IndoorArState.Init);
             session.OnArSupport(true);
@@ -884,15 +897,15 @@ namespace IndoorAr.Tests
             AssertFrozen(IndoorArState.Pinned);
             session.ImHere(camera);
             Assert.AreEqual(IndoorArState.Arrived, session.State);
-            var arrived = LiveDoorHud.Compose(session, camera, Vector3.forward, 0f, cameraFrozen: true);
+            var arrived = LiveDoorHud.Compose(new IndoorGuidanceFrame(session, camera, Vector3.forward, 0f) { CameraFrozen = true });
             Assert.AreEqual(IndoorHudState.Localized, arrived.State);
             Assert.IsFalse(arrived.FollowingRoute);
             Assert.IsFalse(arrived.RouteBlocked);
             Assert.AreEqual(-1, arrived.RouteWaypointIndex);
             Assert.AreEqual(0f, arrived.ArrowYaw);
-            Assert.AreEqual(LiveDoorHud.CameraFrozenTitle, arrived.TitleOverride);
-            Assert.AreEqual(LiveDoorHud.CameraFrozenDetail, arrived.DetailOverride);
-            Assert.AreEqual(IndoorHudState.Arrived, LiveDoorHud.Compose(session, camera, Vector3.forward, 0f).State);
+            Assert.AreEqual(LiveDoorHud.CameraFrozenTitle, arrived.Title);
+            Assert.AreEqual(LiveDoorHud.CameraFrozenDetail, arrived.Detail);
+            Assert.AreEqual(IndoorHudState.Arrived, LiveDoorHud.Compose(new IndoorGuidanceFrame(session, camera, Vector3.forward, 0f)).State);
             session.ConfirmArrival();
             AssertFrozen(IndoorArState.Done);
         }
@@ -904,11 +917,11 @@ namespace IndoorAr.Tests
             var session = new IndoorArSession(request, request.mapCode);
             session.OnArSupport(true);
             session.OnAuthFailed(false);
-            var frozen = LiveDoorHud.Compose(session, Vector3.zero, Vector3.forward, 0f, cameraFrozen: true);
+            var frozen = LiveDoorHud.Compose(new IndoorGuidanceFrame(session, Vector3.zero, Vector3.forward, 0f) { CameraFrozen = true });
             Assert.AreEqual(IndoorHudState.Localized, frozen.State);
-            Assert.AreEqual(LiveDoorHud.CameraFrozenTitle, frozen.TitleOverride);
-            Assert.AreEqual(LiveDoorHud.CameraFrozenDetail, frozen.DetailOverride);
-            Assert.AreEqual("AR sign-in failed", LiveDoorHud.Compose(session, Vector3.zero, Vector3.forward, 0f).TitleOverride);
+            Assert.AreEqual(LiveDoorHud.CameraFrozenTitle, frozen.Title);
+            Assert.AreEqual(LiveDoorHud.CameraFrozenDetail, frozen.Detail);
+            Assert.AreEqual("AR sign-in failed", LiveDoorHud.Compose(new IndoorGuidanceFrame(session, Vector3.zero, Vector3.forward, 0f)).Title);
         }
 
         static IndoorHudView SignView(string id, string floor, bool localizeOnly = false)
@@ -919,7 +932,7 @@ namespace IndoorAr.Tests
             session.OnArSupport(true);
             session.OnAuthenticated();
             session.OnSignConfirmed(new IndoorRoomLandmark(id, "VEC", floor));
-            return LiveDoorHud.Compose(session, Vector3.zero, Vector3.forward, 0f);
+            return LiveDoorHud.Compose(new IndoorGuidanceFrame(session, Vector3.zero, Vector3.forward, 0f));
         }
 
         [Test]
@@ -927,21 +940,21 @@ namespace IndoorAr.Tests
         {
             var near = SignView("VEC120", "floor_1");
             Assert.AreEqual(IndoorHudState.Scanning, near.State, "a sign never shows the arrow");
-            Assert.IsNull(near.TitleOverride, "no OCR UI");
-            Assert.IsNull(near.DetailOverride);
+            Assert.AreEqual("Scanning the hallway", near.Title, "no OCR UI");
+            Assert.AreEqual("Move your phone slowly across the hallway", near.Detail);
 
             var upstairs = SignView("VEC215", "floor_2");
-            Assert.IsNull(upstairs.TitleOverride);
-            Assert.AreEqual("VEC 119 is on Floor 1", upstairs.DetailOverride);
+            Assert.AreEqual("Scanning the hallway", upstairs.Title);
+            Assert.AreEqual("VEC 119 is on Floor 1", upstairs.Detail);
             Assert.IsTrue(upstairs.WrongFloor, "the sign's floor, not the camera height, decides");
 
             var door = SignView("VEC119", "floor_1");
             Assert.AreEqual(IndoorHudState.Arrived, door.State);
-            Assert.AreEqual("Found the VEC 119 sign · Floor 1", door.DetailOverride);
+            Assert.AreEqual("Found the VEC 119 sign · Floor 1", door.Detail);
 
             var localize = SignView("VEC215", "floor_2", localizeOnly: true);
-            Assert.IsNull(localize.TitleOverride);
-            Assert.IsNull(localize.DetailOverride, "localize mode has no wrong floor");
+            Assert.AreEqual("Scanning the hallway", localize.Title);
+            Assert.AreEqual("Move your phone slowly across the hallway", localize.Detail, "localize mode has no wrong floor");
         }
 }
 }

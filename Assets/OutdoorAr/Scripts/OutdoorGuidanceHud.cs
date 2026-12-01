@@ -40,7 +40,7 @@ namespace OutdoorAr
                 && pinDistanceM >= 0d && !double.IsInfinity(pinDistanceM);
             var pinLabel = pinName;
             if (hasPinDistance)
-                pinLabel += (state == OutdoorArState.Approximate ? " · approx. " : " · ") + IndoorHud.DistanceLabel(pinDistanceM);
+                pinLabel += (state == OutdoorArState.Approximate ? " · approx. " : " · ") + IndoorHudText.DistanceLabel(pinDistanceM);
             var view = new IndoorHudView
             {
                 Outdoor = true,
@@ -53,29 +53,34 @@ namespace OutdoorAr
                 LabelAnchor = labelAnchor,
                 DistanceM = !hasPose ? double.NaN : request.HasRoute ? routeRemainingM : distanceM
             };
+            string title = null;
+            string detail = null;
             if (arrived) view.State = IndoorHudState.Arrived;
             else if (hasPose)
             {
                 view.State = readyForS < LiveDoorHud.LocationFoundHoldS ? IndoorHudState.Localized : IndoorHudState.Straight;
-                if (!string.IsNullOrEmpty(arrivalFeedback)) view.DetailOverride = arrivalFeedback;
+                detail = arrivalFeedback;
                 // GPS-class accuracy: say so beside the distance. Off the route (30 m) outweighs the 10 m error, so that text stays.
-                if (string.IsNullOrEmpty(view.DetailOverride) && state == OutdoorArState.Approximate && view.State == IndoorHudState.Straight && !offRoute)
-                    view.DetailOverride = (double.IsNaN(view.DistanceM) ? "" : IndoorHud.DistanceLabel(view.DistanceM) + " · ") + ApproximateNote;
+                if (string.IsNullOrEmpty(detail) && state == OutdoorArState.Approximate && view.State == IndoorHudState.Straight && !offRoute)
+                    detail = (double.IsNaN(view.DistanceM) ? "" : IndoorHudText.DistanceLabel(view.DistanceM) + " · ") + ApproximateNote;
             }
             else
             {
                 view.State = state == OutdoorArState.VpsCheckFailed ? IndoorHudState.NotFound : IndoorHudState.Scanning;
+                // Indoors the session retries by itself. Outdoors the user retries the coverage check.
+                view.ShowRetry = view.State == IndoorHudState.NotFound;
                 if (state == OutdoorArState.VpsUnavailable)
                 {
-                    view.TitleOverride = "No outdoor AR coverage here";
-                    view.DetailOverride = "Keep following your route.";
+                    title = "No outdoor AR coverage here";
+                    detail = "Keep following your route.";
                 }
                 else if (state == OutdoorArState.CameraPermissionRequired || state == OutdoorArState.LocationPermissionRequired)
                 {
-                    view.TitleOverride = "Allow camera and location";
-                    view.DetailOverride = "Outdoor AR needs both to guide you.";
+                    title = "Allow camera and location";
+                    detail = "Outdoor AR needs both to guide you.";
                 }
             }
+            IndoorHudText.Apply(view, title, detail);
             return view;
         }
 

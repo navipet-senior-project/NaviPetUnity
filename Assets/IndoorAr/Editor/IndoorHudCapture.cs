@@ -86,6 +86,7 @@ namespace IndoorAr.Editor
                             path = new IndoorRoutePath(null);
                             view.FollowingRoute = true;
                             view.DistanceM = Vector3.Distance(start, end);
+                            IndoorHudText.Apply(view);
                             path.Place(start, end);
                         }
                         hud.Show(view, path);

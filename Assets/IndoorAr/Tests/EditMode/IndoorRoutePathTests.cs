@@ -194,6 +194,7 @@ namespace IndoorAr.Tests
                 var view = MockIndoorRoute.Snapshot(IndoorHudPreview.DirectionToRoom, 1);
                 view.FollowingRoute = true;
                 view.ShowArrow = false;
+                IndoorHudText.Apply(view);
                 hud.Show(view, _path);
                 var area = root.transform.Find("HUD Canvas/Safe area");
                 var arrow = area.Find("Guide arrow");
@@ -207,6 +208,7 @@ namespace IndoorAr.Tests
                 view.OffRoute = true;
                 view.ShowArrow = true;
                 view.ArrowYaw = 80f;
+                IndoorHudText.Apply(view);
                 hud.Show(view, _path);
                 Assert.IsTrue(renderer.enabled, "the ribbon stays while the arrow reminds");
                 Assert.IsTrue(arrow.gameObject.activeSelf);
@@ -218,6 +220,7 @@ namespace IndoorAr.Tests
 
                 view.OffRoute = false;
                 view.ShowArrow = false;
+                IndoorHudText.Apply(view);
                 hud.Show(view, _path);
                 Assert.IsFalse(arrow.gameObject.activeSelf);
                 Assert.IsFalse(area.Find("Look right").gameObject.activeSelf, "the look hint waits for the arrow");
@@ -246,6 +249,7 @@ namespace IndoorAr.Tests
                 var view = MockIndoorRoute.Snapshot(IndoorHudPreview.DirectionToRoom, 1);
                 view.FollowingRoute = true;
                 view.ShowArrow = false;
+                IndoorHudText.Apply(view);
                 hud.Show(view, _path);
                 var arrow = root.transform.Find("HUD Canvas/Safe area/Guide arrow").gameObject;
                 Assert.IsFalse(_path.RefreshVisibility(_camera), "less than four pixels of ribbon");

@@ -11,7 +11,7 @@ namespace IndoorAr
     // The agreed visible states, for the editor preview and its screenshots.
     public enum IndoorHudPreview { Scanning, LocationFound, DirectionToRoom, OffScreenDirection, WrongFloor, LocalizationFailure, Arrival, FloorChanged, ChangingFloors, LookAtSigns }
 
-    // LiveDoorHud or the mock supplies this view.
+    // Composers supply finished copy. The scene adapter attaches the pin.
     public sealed class IndoorHudView
     {
         public IndoorHudState State;
@@ -20,14 +20,16 @@ namespace IndoorAr
         public int CurrentFloor;
         // Up or Down while pressure is moving.
         public IndoorFloorTrend FloorTrend;
-        // The brief "You're on Floor N" banner after the floor changed.
-        public bool FloorBanner;
         public float ArrowYaw;
-        public bool ScanTooFast;
         public bool LocalizeOnly;
         public bool WrongFloor;
-        public string TitleOverride;
-        public string DetailOverride;
+        public string Title;
+        public string Detail;
+        public string RoomText;
+        public string CurrentFloorText;
+        public string FloorTrendText;
+        public string FloorBannerText;
+        public bool ShowRetry;
         // World position the room label floats over; null hides the label.
         public Vector3? LabelAnchor;
         public Transform WorldPin;
@@ -39,7 +41,6 @@ namespace IndoorAr
         // The ribbon is the guide; the arrow only shows when the walker leaves it or turns away.
         public bool ShowArrow = true;
         public bool RouteBlocked;
-        internal Vector3 RouteStart;
         // The waypoint the arrow aims at (-1 for none) and why the route is blocked.
         public int RouteWaypointIndex = -1;
         public IndoorRouteBlockedCause RouteBlockedCause;
@@ -67,11 +68,14 @@ namespace IndoorAr
                 case IndoorHudPreview.OffScreenDirection: view.State = IndoorHudState.Straight; view.ArrowYaw = 70f; view.LabelAnchor = null; view.CurrentFloor = floor; break;
                 case IndoorHudPreview.WrongFloor: view.State = IndoorHudState.Straight; view.WrongFloor = true; view.CurrentFloor = floor == 1 ? 2 : 1; break;
                 case IndoorHudPreview.LocalizationFailure: view.State = IndoorHudState.NotFound; view.LabelAnchor = null; break;
-                case IndoorHudPreview.FloorChanged: view.State = IndoorHudState.Straight; view.CurrentFloor = floor; view.FloorBanner = true; break;
+                case IndoorHudPreview.FloorChanged: view.State = IndoorHudState.Straight; view.CurrentFloor = floor; break;
                 case IndoorHudPreview.ChangingFloors: view.State = IndoorHudState.Straight; view.WrongFloor = true; view.FloorTrend = IndoorFloorTrend.Up; view.LabelAnchor = null; break;
-                case IndoorHudPreview.LookAtSigns: view.State = IndoorHudState.Scanning; view.TitleOverride = LiveDoorHud.LookAtSignsTitle; view.LabelAnchor = null; break;
+                case IndoorHudPreview.LookAtSigns: view.State = IndoorHudState.Scanning; view.LabelAnchor = null; break;
                 default: view.State = IndoorHudState.Arrived; view.CurrentFloor = floor; break;
             }
+            view.PinLabel = view.Destination;
+            IndoorHudText.Apply(view, preview == IndoorHudPreview.LookAtSigns ? LiveDoorHud.LookAtSignsTitle : null,
+                floorBanner: preview == IndoorHudPreview.FloorChanged);
             return view;
         }
     }
@@ -98,7 +102,8 @@ namespace IndoorAr
         Font _font;
         Text _title;
         Text _detail;
-        string _chrome;
+        (IndoorHudState State, string Room, string Floor, string Trend, string Banner,
+            bool LocalizeOnly, bool Outdoor, bool Blocked, bool Retry)? _chrome;
         RectTransform _arrow;
         RectTransform _lookLeft;
         RectTransform _lookRight;
@@ -142,7 +147,8 @@ namespace IndoorAr
         {
             if (_root == null) throw new InvalidOperationException("Initialize HUD first");
             FitSafeArea();
-            var chrome = view.State + "|" + view.Destination + "|" + view.Floor + "|" + view.CurrentFloor + "|" + view.FloorTrend + "|" + view.FloorBanner + "|" + view.TitleOverride + "|" + view.DetailOverride + "|" + view.LocalizeOnly + "|" + view.Outdoor + "|" + view.RouteBlocked;
+            var chrome = (view.State, view.RoomText, view.CurrentFloorText, view.FloorTrendText, view.FloorBannerText,
+                view.LocalizeOnly, view.Outdoor, view.RouteBlocked, view.ShowRetry);
             if (_chrome != chrome)
             {
                 Build(view);
@@ -207,23 +213,22 @@ namespace IndoorAr
             Label(exit, "Exit label", "×", 60, Navy, TextAnchor.MiddleCenter);
             Lift(exit);
             OnTap(exit, () => ExitRequested?.Invoke());
-            Pill("Room pill", view.LocalizeOnly ? "Location check" : RoomLine(view), 34,
+            Pill("Room pill", view.RoomText, 34,
                 new Vector2(0f, 1f), new Vector2(40f, -36f), 84f);
-            if (view.CurrentFloor > 0)
+            if (view.CurrentFloorText != null)
             {
-                var floor = Pill("Current floor", "Floor " + view.CurrentFloor, 26, new Vector2(0f, 1f), new Vector2(40f, -130f), 54f);
+                var floor = Pill("Current floor", view.CurrentFloorText, 26, new Vector2(0f, 1f), new Vector2(40f, -130f), 54f);
                 floor.GetComponent<Image>().color = Navy;
                 floor.GetComponentInChildren<Text>().color = White;
             }
-            if (view.FloorTrend != IndoorFloorTrend.None)
+            if (view.FloorTrendText != null)
             {
-                var trend = view.FloorTrend == IndoorFloorTrend.Up ? "↑" : "↓";
-                Pill("Floor trend", trend + " Changing floors", 26, new Vector2(0f, 1f),
-                    new Vector2(40f, view.CurrentFloor > 0 ? -192f : -130f), 54f);
+                Pill("Floor trend", view.FloorTrendText, 26, new Vector2(0f, 1f),
+                    new Vector2(40f, view.CurrentFloorText != null ? -192f : -130f), 54f);
             }
-            if (view.FloorBanner && view.CurrentFloor > 0)
-                Pill("Floor banner", "You're on Floor " + view.CurrentFloor, 40, new Vector2(.5f, 1f),
-                    new Vector2(0f, view.FloorTrend == IndoorFloorTrend.None ? -208f : -258f), 96f);
+            if (view.FloorBannerText != null)
+                Pill("Floor banner", view.FloorBannerText, 40, new Vector2(.5f, 1f),
+                    new Vector2(0f, view.FloorTrendText == null ? -208f : -258f), 96f);
             if (!view.LocalizeOnly)
             {
                 _pinSprite ??= PinSprite();
@@ -231,7 +236,7 @@ namespace IndoorAr
                     Center, Vector2.zero, Vector2.zero);
                 _screenPin.GetComponent<Image>().type = Image.Type.Simple;
                 _screenPin.pivot = new Vector2(.5f, 0f);
-                _pinLabel = Pill("Pin label", view.Destination, 30, Center, Vector2.zero, 64f);
+                _pinLabel = Pill("Pin label", view.PinLabel, 30, Center, Vector2.zero, 64f);
                 _pinText = _pinLabel.GetComponentInChildren<Text>();
                 _pinText.resizeTextForBestFit = true;
                 _pinText.resizeTextMinSize = 16;
@@ -240,7 +245,7 @@ namespace IndoorAr
                 _pinLabel.gameObject.SetActive(false);
             }
             if (state == IndoorHudState.NotFound) FailureCard(view);
-            else if (state == IndoorHudState.Arrived) ArrivalCard(view);
+            else if (state == IndoorHudState.Arrived) ArrivalCard();
             else Guidance(view);
         }
 
@@ -266,101 +271,30 @@ namespace IndoorAr
 
         void FailureCard(IndoorHudView view)
         {
-            // Indoors the session retries by itself and × is the only way out; outdoors the user retries the coverage check.
-            bool retry = view.Outdoor && string.IsNullOrEmpty(view.TitleOverride);
-            var card = Card("Failure card", retry ? 380f : 246f);
-            CardLine(card, "Title", TitleText(view), 44f, 60f, 44, Navy, TextAnchor.MiddleLeft, FontStyle.Bold);
-            CardLine(card, "Detail", DetailText(view), 112f, 90f, 30, Muted, TextAnchor.UpperLeft, FontStyle.Normal);
-            if (!retry) return;
+            var card = Card("Failure card", view.ShowRetry ? 380f : 246f);
+            _title = CardLine(card, "Title", 44f, 60f, 44, Navy, TextAnchor.MiddleLeft, FontStyle.Bold);
+            _detail = CardLine(card, "Detail", 112f, 90f, 30, Muted, TextAnchor.UpperLeft, FontStyle.Normal);
+            if (!view.ShowRetry) return;
             CardButton(card, "Back", "Back to map", 0f, .5f, Soft, Navy, () => ExitRequested?.Invoke());
             CardButton(card, "Retry", "Try again", .5f, 1f, Navy, White, () => RetryRequested?.Invoke());
         }
 
-        void ArrivalCard(IndoorHudView view)
+        void ArrivalCard()
         {
             var card = Card("Arrival card", 460f);
             var pin = At(Box(card, "Arrival pin", _pill, Amber), new Vector2(.5f, 1f), new Vector2(0f, -44f), new Vector2(84f, 84f));
             At(Box(pin, "Arrival pin core", _pill, White), Center, Vector2.zero, new Vector2(34f, 34f));
-            CardLine(card, "Title", TitleText(view), 148f, 64f, 48, Navy, TextAnchor.MiddleCenter, FontStyle.Bold);
-            CardLine(card, "Detail", DetailText(view), 218f, 46f, 32, Muted, TextAnchor.MiddleCenter, FontStyle.Normal);
+            _title = CardLine(card, "Title", 148f, 64f, 48, Navy, TextAnchor.MiddleCenter, FontStyle.Bold);
+            _detail = CardLine(card, "Detail", 218f, 46f, 32, Muted, TextAnchor.MiddleCenter, FontStyle.Normal);
             CardButton(card, "Done", "Done", 0f, 1f, Navy, White, () => DoneRequested?.Invoke());
-        }
-
-        static string RoomLine(IndoorHudView view) => view.Outdoor ? view.Destination : view.Destination + " · Floor " + view.Floor;
-
-        /// <summary>Feet under 1000, then miles, like the app's route steps.</summary>
-        public static string DistanceLabel(double meters)
-        {
-            var feet = meters * 3.28084;
-            return feet < 1000 ? Mathf.RoundToInt((float)feet) + " ft" : (meters / 1609.344).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " mi";
-        }
-
-        string TitleText(IndoorHudView view)
-        {
-            if (!string.IsNullOrEmpty(view.TitleOverride)) return view.TitleOverride;
-            switch (view.State)
-            {
-                case IndoorHudState.Scanning: return view.Outdoor ? "Finding your position" : view.ScanTooFast ? "Slow down" : "Scanning the hallway";
-                case IndoorHudState.NotFound: return view.Outdoor ? "Couldn't check outdoor coverage" : "Couldn't find your position";
-                case IndoorHudState.Localized: return "Location found";
-                case IndoorHudState.Straight:
-                    if (view.FollowingRoute) return RouteTitle(view);
-                    if (view.WrongFloor) return view.Destination + " is on Floor " + view.Floor;
-                    if (GuidanceCue.FacingWaypoint(view.ArrowYaw)) return view.Destination + " is ahead";
-                    float yaw = Mathf.DeltaAngle(0f, view.ArrowYaw);
-                    if (Mathf.Abs(yaw) > 135f) return view.Destination + " is behind you";
-                    return view.Destination + (yaw > 0f ? " is to your right" : " is to your left");
-                default: return "You've arrived";
-            }
-        }
-
-        // The purple ribbon leads; the arrow is only a reminder when it is out of sight.
-        string RouteTitle(IndoorHudView view)
-        {
-            if (view.OffRoute) return "You're off the route";
-            if (!view.ShowArrow) return "Follow the path";
-            if (GuidanceCue.FacingWaypoint(view.ArrowYaw)) return "Follow the path";
-            float yaw = Mathf.DeltaAngle(0f, view.ArrowYaw);
-            if (Mathf.Abs(yaw) > 135f) return "Turn around";
-            return yaw > 0f ? "Turn right" : "Turn left";
-        }
-
-        static string DetailText(IndoorHudView view)
-        {
-            if (!string.IsNullOrEmpty(view.DetailOverride)) return view.DetailOverride;
-            switch (view.State)
-            {
-                case IndoorHudState.Scanning: return view.Outdoor ? "Point the camera at the buildings around you" : view.ScanTooFast ? "Move your phone more slowly" : "Move your phone slowly across the hallway";
-                case IndoorHudState.NotFound: return view.Outdoor ? "Check your connection and try again." : "Point at a room sign";
-                case IndoorHudState.Localized: return view.LocalizeOnly ? "Your location was found" : (view.FollowingRoute ? "Route to " : "Direction to ") + view.Destination + " is ready";
-                case IndoorHudState.Straight:
-                    if (view.Outdoor)
-                    {
-                        var distance = double.IsNaN(view.DistanceM) ? "" : DistanceLabel(view.DistanceM) + " · ";
-                        if (view.OffRoute) return distance + "Walk back to the route";
-                        return distance + (view.FollowingRoute ? view.Destination : "Direction only, not a route");
-                    }
-                    if (view.WrongFloor)
-                        return view.FloorChange == null ? "You are on a different floor"
-                            : "Next: take the " + view.FloorChange + " to Floor " + view.Floor;
-                    if (view.FollowingRoute)
-                    {
-                        if (view.OffRoute) return "Walk back to the path";
-                        if (view.ShowArrow && !GuidanceCue.FacingWaypoint(view.ArrowYaw))
-                            return "Look this way to pick up the path";
-                        return "Next: follow the path to " + view.Destination;
-                    }
-                    return "Arrow points to the room";
-                default: return RoomLine(view);
-            }
         }
 
         void Refresh(IndoorHudView view)
         {
             if (_title != null)
             {
-                _title.text = TitleText(view);
-                _detail.text = DetailText(view);
+                _title.text = view.Title;
+                _detail.text = view.Detail;
             }
             var routeMode = view.FollowingRoute && !view.Outdoor;
             var arrowShown = routeMode ? view.ShowArrow : !_pathShown;
@@ -393,7 +327,7 @@ namespace IndoorAr
             }
 
             var rect = _root.rect;
-            _pinText.text = view.PinLabel ?? view.Destination;
+            _pinText.text = view.PinLabel;
             var labelHeight = _pinLabel.sizeDelta.y;
             var labelWidth = Mathf.Min(rect.width, _pinText.preferredWidth + labelHeight * .8f);
             const float labelGap = 12f;
@@ -549,10 +483,11 @@ namespace IndoorAr
             return card;
         }
 
-        void CardLine(RectTransform card, string name, string text, float top, float height, int fontSize, Color color, TextAnchor alignment, FontStyle style)
+        Text CardLine(RectTransform card, string name, float top, float height, int fontSize, Color color, TextAnchor alignment, FontStyle style)
         {
-            var line = Label(card, name, text, fontSize, color, alignment, style);
+            var line = Label(card, name, "", fontSize, color, alignment, style);
             Span(line.rectTransform, new Vector2(0f, 1f), Vector2.one, new Vector2(48f, -top - height), new Vector2(-48f, -top));
+            return line;
         }
 
         void CardButton(RectTransform card, string name, string text, float from, float to, Color color, Color ink, Action action)

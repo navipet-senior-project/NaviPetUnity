@@ -3,6 +3,83 @@ using UnityEngine;
 
 namespace IndoorAr
 {
+    internal struct IndoorGuidanceLeg
+    {
+        public Vector3[] Points;
+        public IndoorWalkGrid Grid;
+        public int Floor;
+        public int StartFloor;
+        public bool FloorUnknown;
+        public bool WrongFloor;
+        public string FloorChange;
+        public int StairWaypoint;
+        public string Connector;
+        public bool AwaitingElevatorExit;
+
+        public IndoorGuidanceLeg(IndoorRoutePlan plan, IndoorWalkGrid grid)
+        {
+            Points = plan.Route;
+            Grid = grid;
+            Floor = plan.Floor;
+            StartFloor = plan.StartFloor;
+            FloorUnknown = plan.FloorUnknown;
+            WrongFloor = plan.WrongFloor;
+            FloorChange = plan.FloorChange;
+            StairWaypoint = plan.StairWaypoint;
+            Connector = plan.ElevatorLeg != null ? IndoorRoutePlan.Elevator
+                : plan.StairsRoute.Points != null ? IndoorRoutePlan.Stairs : null;
+            AwaitingElevatorExit = plan.ElevatorLeg is { AwaitingExit: true };
+        }
+    }
+
+    /// <summary>Session and pose facts sampled before composing the guidance view.</summary>
+    internal struct IndoorGuidanceFrame
+    {
+        public IndoorArState State;
+        public string Destination;
+        public int? Floor;
+        public int CurrentFloor;
+        public IndoorFloorTrend FloorTrend;
+        public bool LocalizeOnly;
+        public bool HasDoor;
+        public bool AwaitingSign;
+        public bool LocalizationFailed;
+        public bool AuthFailed;
+        public bool StepFreeUnavailable;
+        public IndoorRoomLandmark SignRoom;
+        public bool ArrivedBySign;
+        public Vector3 Camera;
+        public Vector3 Forward;
+        public float PinnedForS;
+        public IndoorGuidanceLeg Leg;
+        public bool CameraFrozen;
+        public bool FloorBanner;
+        public bool HasSignLocalizer;
+        public bool ScanTooFast;
+
+        public IndoorGuidanceFrame(IndoorArSession session, Vector3 camera, Vector3 forward, float pinnedForS, int currentFloor = 0)
+        {
+            this = default;
+            State = session.State;
+            Destination = LiveDoorHud.Destination(session.Request);
+            Floor = int.TryParse(session.Request.floor, out var floor) ? floor : (int?)null;
+            var evidenceFloor = session.EvidenceFloor;
+            CurrentFloor = evidenceFloor > 0 ? evidenceFloor : currentFloor;
+            FloorTrend = session.FloorTrend;
+            LocalizeOnly = session.Request.LocalizeOnly;
+            HasDoor = session.Request.position != null;
+            AwaitingSign = session.AwaitingSign;
+            LocalizationFailed = session.LocalizationFailed;
+            AuthFailed = LiveDoorHud.AuthFailed(session);
+            StepFreeUnavailable = LiveDoorHud.StepFreeUnavailable(session);
+            SignRoom = session.SignRoom;
+            ArrivedBySign = session.ArrivedBySign;
+            Camera = camera;
+            Forward = forward;
+            PinnedForS = pinnedForS;
+        }
+    }
+
     /// <summary>
     /// Maps the door-verifier session onto IndoorHudView.
     /// The guide arrow follows a route only with grid clearance from the camera; an obstructed route hides it.
@@ -25,79 +102,110 @@ namespace IndoorAr
         public static bool StepFreeUnavailable(IndoorArSession session) =>
             session.ErrorCode == IndoorArContract.StepFreeUnverified;
 
-        /// <param name="route">Hallway or stair waypoints in the MapSet frame, or null for none.</param>
-        /// <param name="floorChange">"stairs" or "elevator" while following a connector to another floor.</param>
-        /// <param name="stairWaypoint">Next authored waypoint while on the stairs, or -1 while using a walk grid.</param>
-        /// <param name="cameraFrozen">The camera pose has stopped following the phone.</param>
-        public static IndoorHudView Compose(IndoorArSession session, Vector3 cameraInMap, Vector3 cameraForwardInMap,
-            float pinnedForS, Vector3[] route = null, string floorChange = null, bool floorUnknown = false,
-            bool wrongFloorEvidence = false, IndoorWalkGrid routeGrid = null, int currentFloor = 0, bool cameraFrozen = false, int stairWaypoint = -1, int routeFloor = 0)
+        internal static IndoorHudView Compose(IndoorGuidanceFrame frame)
         {
-            var request = session.Request;
-            var door = request.position;
-            if (cameraFrozen) route = null;
+            var leg = frame.Leg;
+            var route = frame.CameraFrozen ? null : leg.Points;
+            var floor = route != null && leg.Floor > 0 ? leg.Floor : frame.CurrentFloor;
+            var wrongFloor = leg.WrongFloor || floor > 0 && frame.Floor.HasValue && floor != frame.Floor.Value;
             var target = Vector3.zero;
             var origin = Vector3.zero;
-            var floorEstimate = session.EvidenceFloor;
-            if (floorEstimate <= 0) floorEstimate = currentFloor;
-            var wrongFloor = wrongFloorEvidence || session.IsWrongFloor(route != null && routeFloor > 0 ? routeFloor : floorEstimate);
             var waypointIndex = -1;
+            var onStairs = route != null && leg.FloorChange == IndoorRoutePlan.Stairs
+                && leg.StairWaypoint >= 1 && leg.StairWaypoint < route.Length;
             var cause = IndoorRouteBlockedCause.NoRoute;
             // On the wrong floor only a route to stairs or an elevator helps; one to the door would cross floors.
-            if (session.State != IndoorArState.Pinned || door == null || route == null || route.Length < 2 || request.LocalizeOnly || floorUnknown
-                || wrongFloor != (floorChange != null)) route = null;
-            else if (floorChange == "stairs" && stairWaypoint >= 1 && stairWaypoint < route.Length)
+            if (frame.State != IndoorArState.Pinned || !frame.HasDoor || route == null || route.Length < 2
+                || frame.LocalizeOnly || leg.FloorUnknown || wrongFloor != (leg.FloorChange != null)) route = null;
+            else if (onStairs)
             {
-                waypointIndex = stairWaypoint;
+                waypointIndex = leg.StairWaypoint;
                 origin = route[waypointIndex - 1];
                 target = route[waypointIndex];
             }
-            else if (routeGrid == null) route = null;
-            else if (!routeGrid.TryNextWaypoint(route, cameraInMap, RouteLookAheadM, out target, out waypointIndex, out origin))
+            else if (leg.Grid == null) route = null;
+            else if (!leg.Grid.TryNextWaypoint(route, frame.Camera, RouteLookAheadM, out target, out waypointIndex, out origin))
             {
                 route = null;
-                cause = routeGrid.IsWalkableAt(cameraInMap) ? IndoorRouteBlockedCause.NoClearLine : IndoorRouteBlockedCause.CameraCellBlocked;
+                cause = leg.Grid.IsWalkableAt(frame.Camera) ? IndoorRouteBlockedCause.NoClearLine : IndoorRouteBlockedCause.CameraCellBlocked;
             }
-            var routeBlocked = session.State == IndoorArState.Pinned && !request.LocalizeOnly && route == null && !cameraFrozen;
-            var authFailed = AuthFailed(session);
-            var stepFreeUnavailable = StepFreeUnavailable(session);
+            var routeBlocked = frame.State == IndoorArState.Pinned && !frame.LocalizeOnly && route == null && !frame.CameraFrozen;
             // The ribbon carries the route; the arrow only reminds an off-path or turned-away walker.
-            var offRoute = route != null && !GuidanceCue.OnRoute(cameraInMap, route);
-            var showArrow = route != null && GuidanceCue.ArrowNeeded(cameraInMap, cameraForwardInMap, route, origin, target);
-            var arrowTarget = offRoute ? GuidanceCue.NearestPointOnRoute(cameraInMap, route) : target;
+            var offRoute = route != null && !GuidanceCue.OnRoute(frame.Camera, route);
+            var showArrow = GuidanceCue.ArrowNeeded(frame.Camera, frame.Forward, route, origin, target);
+            var arrowTarget = offRoute ? GuidanceCue.NearestPointOnRoute(frame.Camera, route) : target;
             var view = new IndoorHudView
             {
-                State = cameraFrozen ? IndoorHudState.Localized : stepFreeUnavailable ? IndoorHudState.NotFound
-                    : floorUnknown && session.State == IndoorArState.Pinned ? IndoorHudState.Localized : StateFor(session, pinnedForS),
-                Destination = Destination(request),
-                CurrentFloor = floorEstimate,
-                FloorTrend = session.FloorTrend,
-                Floor = int.TryParse(request.floor, out var floor) ? floor : 0,
-                ArrowYaw = route == null ? 0f : GuidanceCue.ArrowYawDegrees(cameraForwardInMap, cameraInMap, arrowTarget),
-                LocalizeOnly = request.LocalizeOnly,
-                WrongFloor = !request.LocalizeOnly && door != null && wrongFloor,
+                State = StateFor(frame),
+                Destination = frame.Destination,
+                CurrentFloor = frame.CurrentFloor,
+                FloorTrend = frame.FloorTrend,
+                Floor = frame.Floor.GetValueOrDefault(),
+                ArrowYaw = route == null ? 0f : GuidanceCue.ArrowYawDegrees(frame.Forward, frame.Camera, arrowTarget),
+                LocalizeOnly = frame.LocalizeOnly,
+                WrongFloor = !frame.LocalizeOnly && frame.HasDoor && wrongFloor,
                 FollowingRoute = route != null,
                 ShowArrow = showArrow,
                 OffRoute = offRoute,
                 RouteBlocked = routeBlocked,
-                RouteStart = origin,
-                RouteWaypointIndex = route == null ? -1 : waypointIndex,
+                RouteWaypointIndex = waypointIndex,
                 RouteBlockedCause = routeBlocked ? cause : IndoorRouteBlockedCause.None,
-                FloorChange = route == null ? null : floorChange,
-                DistanceM = route == null ? double.NaN : IndoorWalkGrid.LengthM(route),
-                TitleOverride = cameraFrozen ? CameraFrozenTitle : stepFreeUnavailable ? "Step-free route unavailable"
-                    : authFailed ? "AR sign-in failed" : routeBlocked ? "Route unavailable" : null,
-                DetailOverride = cameraFrozen ? CameraFrozenDetail
-                    : stepFreeUnavailable ? "A step-free route to this destination cannot be confirmed."
-                    : floorUnknown && session.State == IndoorArState.Pinned ? "Your floor could not be confirmed."
-                    : routeBlocked ? "No clear hallway route from your position."
-                    : session.ArrivedBySign ? "Found the " + RoomLabel(session.SignRoom.Id) + " sign · Floor " + session.SignRoom.Floor
-                    : authFailed ? "The session could not use the AR token." : null,
+                FloorChange = route == null ? null : leg.FloorChange,
+                DistanceM = route == null ? double.NaN : RemainingDistanceM(route, frame.Camera,
+                    onStairs ? waypointIndex : IndoorWalkGrid.FirstAhead(route, frame.Camera)),
             };
-            if (view.State == IndoorHudState.Scanning && session.AwaitingSign) view.TitleOverride = LookAtSignsTitle;
-            if (view.State == IndoorHudState.Scanning && view.WrongFloor)
-                view.DetailOverride = view.Destination + " is on Floor " + view.Floor;
+            view.PinLabel = view.FloorChange == null ? view.Destination
+                : (view.FloorChange == IndoorRoutePlan.Stairs ? "Stairs" : "Elevator") + " · to Floor " + view.Floor
+                    + " · " + IndoorHudText.DistanceLabel(view.DistanceM);
+            SetText(frame, view);
             return view;
+        }
+
+        static void SetText(IndoorGuidanceFrame frame, IndoorHudView view)
+        {
+            var title = frame.CameraFrozen ? CameraFrozenTitle : frame.StepFreeUnavailable ? "Step-free route unavailable"
+                : frame.AuthFailed ? "AR sign-in failed" : view.RouteBlocked ? "Route unavailable" : null;
+            var detail = frame.CameraFrozen ? CameraFrozenDetail
+                : frame.StepFreeUnavailable ? "A step-free route to this destination cannot be confirmed."
+                : frame.Leg.FloorUnknown && frame.State == IndoorArState.Pinned ? "Your floor could not be confirmed."
+                : view.RouteBlocked ? "No clear hallway route from your position."
+                : frame.ArrivedBySign ? "Found the " + RoomLabel(frame.SignRoom.Id) + " sign · Floor " + frame.SignRoom.Floor
+                : frame.AuthFailed ? "The session could not use the AR token." : null;
+            var slowScan = view.State == IndoorHudState.Scanning && frame.ScanTooFast;
+            if (view.State == IndoorHudState.Scanning)
+            {
+                if (frame.AwaitingSign) title = LookAtSignsTitle;
+                if (view.WrongFloor) detail = view.Destination + " is on Floor " + view.Floor;
+                if (frame.HasSignLocalizer && frame.SignRoom == null) detail ??= "Point the camera at room signs as you walk";
+                if (slowScan && !frame.AwaitingSign) title = detail = null;
+            }
+            else if (NeedsRouteInstruction(frame))
+            {
+                var leg = frame.Leg;
+                var continuing = leg.Connector == null
+                    || leg.Connector == IndoorRoutePlan.Elevator && !leg.AwaitingElevatorExit
+                    || leg.Connector == IndoorRoutePlan.Stairs && leg.Floor == view.Floor;
+                var instruction = continuing ? "Continue to " + view.Destination
+                    : "Go " + (view.Floor > leg.StartFloor ? "up" : "down") + " to Floor " + view.Floor;
+                title = frame.LocalizationFailed ? null : instruction;
+                detail = frame.LocalizationFailed ? "Point at a room sign · " + instruction
+                    : continuing ? "Point at a room sign to recover your position"
+                    : leg.Connector == IndoorRoutePlan.Stairs ? "Follow stairs" : "Take the elevator";
+            }
+            IndoorHudText.Apply(view, title, detail, frame.FloorBanner, slowScan);
+        }
+
+        static bool NeedsRouteInstruction(IndoorGuidanceFrame frame) => frame.Leg.StartFloor > 0 && !frame.CameraFrozen
+            && (frame.State == IndoorArState.Localizing || frame.Leg.AwaitingElevatorExit && frame.Leg.Points == null);
+
+        static float RemainingDistanceM(Vector3[] route, Vector3 camera, int next)
+        {
+            // The arrow can look past a corner before the walker reaches it.
+            var foot = GuidanceCue.ClosestPointOnSegment(camera, route[next - 1], route[next]);
+            var remaining = new Vector2(route[next].x - foot.x, route[next].z - foot.z).magnitude;
+            for (var i = next + 1; i < route.Length; i++)
+                remaining += new Vector2(route[i].x - route[i - 1].x, route[i].z - route[i - 1].z).magnitude;
+            return remaining;
         }
 
         public static string Destination(IndoorArRequest request)
@@ -128,12 +236,15 @@ namespace IndoorAr
             return true;
         }
 
-        static IndoorHudState StateFor(IndoorArSession session, float pinnedForS)
+        static IndoorHudState StateFor(IndoorGuidanceFrame frame)
         {
-            if (session.State == IndoorArState.Arrived) return IndoorHudState.Arrived;
-            if (session.State == IndoorArState.Pinned)
-                return session.Request.LocalizeOnly || pinnedForS < LocationFoundHoldS ? IndoorHudState.Localized : IndoorHudState.Straight;
-            if (LocalizationFailed(session) || AuthFailed(session)) return IndoorHudState.NotFound;
+            if (frame.CameraFrozen) return IndoorHudState.Localized;
+            if (frame.StepFreeUnavailable || NeedsRouteInstruction(frame)) return IndoorHudState.NotFound;
+            if (frame.State == IndoorArState.Arrived) return IndoorHudState.Arrived;
+            if (frame.State == IndoorArState.Pinned)
+                return frame.Leg.FloorUnknown || frame.LocalizeOnly || frame.PinnedForS < LocationFoundHoldS
+                    ? IndoorHudState.Localized : IndoorHudState.Straight;
+            if (frame.LocalizationFailed || frame.AuthFailed) return IndoorHudState.NotFound;
             return IndoorHudState.Scanning;
         }
     }
@@ -218,7 +329,7 @@ namespace IndoorAr
             return new Vector2(point.x - position.x, point.z - position.z).magnitude;
         }
 
-        static Vector3 ClosestPointOnSegment(Vector3 position, Vector3 start, Vector3 end)
+        internal static Vector3 ClosestPointOnSegment(Vector3 position, Vector3 start, Vector3 end)
         {
             var p = new Vector2(position.x, position.z);
             var a = new Vector2(start.x, start.z);
