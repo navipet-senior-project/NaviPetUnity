@@ -68,7 +68,7 @@ public class IndoorArRunnerTests
         var path = Field<IndoorRoutePath>(runner, "_path");
         var visible = path?.RefreshVisibility(Field<Camera>(runner, "arCamera")) == true;
         var arrow = ArrowVisible(runner);
-        Assert.IsTrue(visible || arrow || Field<Vector3[]>(runner, "_route") != null, "route guidance remains");
+        Assert.IsTrue(visible || arrow || Plan(runner).Route != null, "route guidance remains");
         if (visible) Assert.IsFalse(arrow, "no reminder arrow beside a visible ribbon");
     }
 
@@ -77,6 +77,8 @@ public class IndoorArRunnerTests
         var arrow = Field<IndoorHud>(runner, "_hud").transform.Find("HUD Canvas/Safe area/Guide arrow");
         return arrow != null && arrow.gameObject.activeInHierarchy;
     }
+
+    static IndoorRoutePlan Plan(IndoorArRunner runner) => Field<IndoorRoutePlan>(runner, "_plan");
 
     static T Field<T>(object target, string name) => (T)target.GetType().GetField(name,
         BindingFlags.Instance | BindingFlags.NonPublic).GetValue(target);
@@ -605,8 +607,8 @@ public class IndoorArRunnerTests
             Call(runner, "Update");
             var hud = _host.GetComponentInChildren<IndoorHud>();
             Assert.AreSame(localizer.MapSpace, hud.transform.parent);
-            var route = Field<Vector3[]>(runner, "_route");
-            Assert.IsTrue(Field<IndoorWalkGrid>(runner, "_walkGrid").TryNextWaypoint(route,
+            var route = Plan(runner).Route;
+            Assert.IsTrue(Plan(runner).DestinationGrid.TryNextWaypoint(route,
                 camObject.transform.position, LiveDoorHud.RouteLookAheadM, out var target));
             camObject.transform.LookAt(target);
             Call(runner, "Update");
@@ -616,7 +618,7 @@ public class IndoorArRunnerTests
             Assert.AreSame(localizer.MapSpace, path.Root.transform.parent);
             var mesh = path.Root.GetComponent<MeshFilter>().sharedMesh;
             Assert.GreaterOrEqual(mesh.vertexCount, 4);
-            var floorY = Field<IndoorWalkGrid>(runner, "_walkGrid").FloorY;
+            var floorY = Plan(runner).DestinationGrid.FloorY;
             var vertices = mesh.vertices.Select(path.Root.transform.TransformPoint).ToArray();
             Assert.IsTrue(vertices.All(v => Mathf.Approximately(v.y, floorY + IndoorRoutePath.LiftM)), "flat on the floor");
             Assert.Less(Vector3.Distance((vertices[1] + vertices[2]) * .5f, target + Vector3.up * IndoorRoutePath.LiftM), 1e-4f,
@@ -1435,7 +1437,6 @@ public class IndoorArRunnerTests
         runner.SetLocalizationMode(IndoorLocalizationMode.MultiSet);
         Assert.IsTrue(((IEnumerator)Call(runner, "Start")).MoveNext());
         Field<Dictionary<int, IndoorWalkGrid>>(runner, "_grids")[1] = grid;
-        typeof(IndoorArRunner).GetField("_walkGrid", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(runner, grid);
         var session = Field<IndoorArSession>(runner, "_session");
         session.OnArSupport(true);
         session.OnAuthenticated();
@@ -1444,13 +1445,12 @@ public class IndoorArRunnerTests
         var position = new Vector3(11.375f, grid.FloorY + 1.5f, 21.5025f);
         camera.transform.localPosition = position + new Vector3(0f, 0f, -.1f);
         Call(runner, "UpdateHud");
-        var planned = Field<Vector3[]>(runner, "_route");
+        var planned = Plan(runner).Route;
         Assert.IsNotNull(planned);
         // Isolate the clearance regression with the diagonal that grazes a blocked cell.
         Assert.IsTrue(grid.TryApproach(door, out var snappedDoor));
         var cached = new[] { planned[0], snappedDoor };
-        typeof(IndoorArRunner).GetField("_cachedHallway", BindingFlags.Instance | BindingFlags.NonPublic)
-            .SetValue(runner, cached);
+        Plan(runner).Hallway = cached;
         Call(runner, "UpdateHud");
         var hud = Field<IndoorHud>(runner, "_hud");
         // The blocked cell snaps to the nearest walkable cell, so guidance continues instead of going blank.
@@ -1459,7 +1459,7 @@ public class IndoorArRunnerTests
 
         camera.transform.localPosition = position;
         Call(runner, "UpdateHud");
-        Assert.AreSame(cached, Field<Vector3[]>(runner, "_route"));
+        Assert.AreSame(cached, Plan(runner).Route);
         Assert.IsFalse(grid.TryNextWaypoint(cached, position, 1f, out _));
         Assert.IsNull(Field<RectTransform>(hud, "_arrow"));
         CollectionAssert.Contains(Labels(runner), "Route unavailable");
@@ -1467,13 +1467,13 @@ public class IndoorArRunnerTests
 
         camera.transform.localPosition = position + new Vector3(0f, 0f, -.1f);
         Call(runner, "UpdateHud");
-        Assert.AreSame(cached, Field<Vector3[]>(runner, "_route"));
+        Assert.AreSame(cached, Plan(runner).Route);
         AssertGuiding(runner);
         CollectionAssert.DoesNotContain(Labels(runner), "Route unavailable");
 
         camera.transform.localPosition = position;
         Call(runner, "UpdateHud");
-        Assert.AreSame(cached, Field<Vector3[]>(runner, "_route"));
+        Assert.AreSame(cached, Plan(runner).Route);
         Assert.IsNull(Field<RectTransform>(hud, "_arrow"));
         CollectionAssert.Contains(Labels(runner), "Route unavailable");
         Assert.AreEqual(IndoorArState.Pinned, session.State);
@@ -1488,11 +1488,11 @@ public class IndoorArRunnerTests
         session.OnTrackingLost();
         Call(runner, "UpdateHud");
         CollectionAssert.Contains(Labels(runner), "Continue to VEC 136");
-        Assert.IsNull(Field<Vector3[]>(runner, "_route"));
+        Assert.IsNull(Plan(runner).Route);
         AssertPath(runner, false);
         session.OnLocalized();
         Call(runner, "UpdateHud");
-        Assert.AreSame(cached, Field<Vector3[]>(runner, "_route"), "recovery reuses the same hallway plan");
+        Assert.AreSame(cached, Plan(runner).Route, "recovery reuses the same hallway plan");
         AssertGuiding(runner);
 
         var started = Field<float>(runner, "_sessionStarted");
@@ -1500,7 +1500,7 @@ public class IndoorArRunnerTests
         Call(runner, "OnSignRead", "VEC 215", null, started, null);
         Call(runner, "OnSignRead", "VEC 215", null, started, null);
         Assert.AreEqual(IndoorArState.Localizing, session.State);
-        Assert.AreEqual(0, Field<int>(runner, "_routeStartFloor"), "a sign correcting the starting floor invalidates the old plan");
+        Assert.AreEqual(0, Plan(runner).StartFloor, "a sign correcting the starting floor invalidates the old plan");
     }
 
     [Test]
@@ -1517,7 +1517,7 @@ public class IndoorArRunnerTests
         Assert.AreEqual(IndoorArState.Done, session.State);
         StringAssert.Contains("\"status\":\"unavailable\"", session.ResultJson);
         StringAssert.Contains("\"errorCode\":\"STEP_FREE_UNVERIFIED\"", session.ResultJson);
-        Assert.IsNull(Field<string>(runner, "_floorChange"));
+        Assert.IsNull(Plan(runner).FloorChange);
     }
 
     [Test]
@@ -1707,7 +1707,7 @@ public class IndoorArRunnerTests
             .SetValue(runner, LiveDoorHud.LocationFoundHoldS);
 
         Call(runner, "UpdateHud");
-        var route = Field<Vector3[]>(runner, "_route");
+        var route = Plan(runner).Route;
         Assert.IsNotNull(route);
         var pin = Field<Transform>(runner, "_pin");
         var selected = connectors.Single(c => c.PositionInMap == pin.position);
@@ -1727,7 +1727,7 @@ public class IndoorArRunnerTests
         // Far off the scan the camera cannot snap to a walkable cell, so there is no route and no guidance.
         camera.transform.position = startCell + new Vector3(200f, 1.5f, 0f);
         Call(runner, "UpdateHud");
-        Assert.IsNull(Field<Vector3[]>(runner, "_route"));
+        Assert.IsNull(Plan(runner).Route);
         Assert.IsNull(hudArea.Find("Guide arrow"));
         AssertPath(runner, false);
         Assert.IsFalse(pin.gameObject.activeSelf);
@@ -1737,15 +1737,15 @@ public class IndoorArRunnerTests
         Call(runner, "UpdateHud");
         AssertGuiding(runner);
         Assert.IsTrue(hudArea.Find("Pin label").gameObject.activeSelf);
-        Assert.AreSame(route, Field<Vector3[]>(runner, "_route"), "walking off and back does not rebuild the plan");
+        Assert.AreSame(route, Plan(runner).Route, "walking off and back does not rebuild the plan");
 
-        var stairs = Field<IndoorStairsLeg.Route>(runner, "_stairsRoute");
+        var stairs = Plan(runner).StairsRoute;
         var scanOnStairs = selected.Type == "stairs" && fromFloor == 3 && toFloor == 5;
         if (selected.Type == "stairs")
         {
             camera.transform.position = (stairs.Points[1] + stairs.Points[2]) * .5f + Vector3.up * 1.6f;
             Call(runner, "UpdateHud");
-            Assert.AreSame(stairs.Points, Field<Vector3[]>(runner, "_route"), "the cached three-dimensional flight is active");
+            Assert.AreSame(stairs.Points, Plan(runner).Route, "the cached three-dimensional flight is active");
             if (scanOnStairs)
             {
                 var started = Field<float>(runner, "_sessionStarted");
@@ -1768,7 +1768,7 @@ public class IndoorArRunnerTests
         if (selected.Type == "elevator")
         {
             var localizer = _host.GetComponent<RunnerFakeLocalizer>();
-            Assert.IsNull(Field<Vector3[]>(runner, "_route"), "pose height alone cannot unlock the exit");
+            Assert.IsNull(Plan(runner).Route, "pose height alone cannot unlock the exit");
             AssertPath(runner, false);
             CollectionAssert.Contains(Labels(runner), "Take the elevator");
             Assert.AreEqual(1, localizer.AttemptCount);
@@ -1795,20 +1795,20 @@ public class IndoorArRunnerTests
             localizer.CompleteLocalized(.73f);
             Call(runner, "Update");
             Assert.AreEqual(IndoorArState.Pinned, session.State);
-            var exit = Field<Vector3[]>(runner, "_route");
+            var exit = Plan(runner).Route;
             Assert.IsNotNull(exit);
             Assert.AreEqual(landingCell, exit[0]);
             camera.transform.position = exit[1] + Vector3.up * 1.5f;
             Call(runner, "Update");
-            Assert.AreSame(exit, Field<Vector3[]>(runner, "_route"), "walking keeps the cached exit leg");
+            Assert.AreSame(exit, Plan(runner).Route, "walking keeps the cached exit leg");
             Assert.AreEqual(2, localizer.AttemptCount);
             camera.transform.position = landingCell + Vector3.up * 1.5f;
             Call(runner, "UpdateHud");
         }
-        Assert.IsNotNull(Field<Vector3[]>(runner, "_route"));
+        Assert.IsNotNull(Plan(runner).Route);
         if (selected.Type == "stairs")
-            Assert.AreSame(stairs.Exit, Field<Vector3[]>(runner, "_route"), "the destination hallway was planned at launch");
-        Assert.IsNull(Field<string>(runner, "_floorChange"));
+            Assert.AreSame(stairs.Exit, Plan(runner).Route, "the destination hallway was planned at launch");
+        Assert.IsNull(Plan(runner).FloorChange);
         Assert.AreEqual(door, pin.position);
         Assert.IsTrue(pin.gameObject.activeSelf);
         AssertGuiding(runner);
@@ -1817,7 +1817,7 @@ public class IndoorArRunnerTests
             CollectionAssert.Contains(Labels(runner), "Floor 4");
             session.OnSignFloor(toFloor);
             Call(runner, "UpdateHud");
-            Assert.AreSame(stairs.Exit, Field<Vector3[]>(runner, "_route"));
+            Assert.AreSame(stairs.Exit, Plan(runner).Route);
         }
         CollectionAssert.Contains(Labels(runner), "Floor " + toFloor);
         Assert.AreEqual(Time.unscaledDeltaTime < IndoorFloorBanner.ShowS, Labels(runner).Contains("You're on Floor " + toFloor),
@@ -1872,7 +1872,7 @@ public class IndoorArRunnerTests
         Assert.AreEqual(IndoorArState.Localizing, session.State);
         Call(runner, "OnSignRead", "ROOM 119", IndoorRoomIdentityMatcher.MatchSign("ROOM 119", directory), started, null);
         Assert.AreEqual(IndoorArState.Arrived, session.State);
-        Assert.IsNull(Field<Vector3[]>(runner, "_route"));
+        Assert.IsNull(Plan(runner).Route);
         var hud = Field<IndoorHud>(runner, "_hud");
         Assert.IsNull(hud.transform.Find("HUD Canvas/Safe area/Guide arrow"));
         AssertPath(runner, false);

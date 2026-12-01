@@ -116,8 +116,11 @@ namespace IndoorAr.Editor
             detail.Save(prefix + "-side.png", side, angle.normalized, Vector3.up);
         }
 
-        static Vector3 StairMarker(string directory, int floor, string well) =>
-            IndoorRoomIdentityMatcher.FloorConnectors(directory, floor).Find(c => c.Id == $"VECstairsF{floor}{well}").PositionInMap;
+        static Vector3 StairMarker(string directory, int floor, string well)
+        {
+            IndoorRoutePlan.TryStairsMarker(directory, floor, well, out var position);
+            return position;
+        }
 
         static Bounds GridBounds(IndoorWalkFloor floor, IndoorWalkGrid grid)
         {

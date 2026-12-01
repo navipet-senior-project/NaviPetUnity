@@ -39,7 +39,6 @@ namespace IndoorAr
         Vector3 _pinVelocity;
         int _pinFloor;
         Vector3 _pinMapPoint;
-        Vector3 _connectorPosition;
         IndoorHud _hud;
         IndoorRoutePath _path;
         float _pinnedFor;
@@ -71,22 +70,7 @@ namespace IndoorAr
         IndoorSignTracker _signs;
         SignFirstLocalizer _signFirst;
         readonly HashSet<int> _sessionAttempts = new HashSet<int>();
-        const float RerouteM = .5f;
-        IndoorWalkGrid _walkGrid;
-        IndoorStairsLeg _stairs;
-        IndoorStairsLeg.Route _stairsRoute;
-        int _stairWaypoint = -1;
-        Vector3[] _route;
-        Vector3[] _cachedHallway;
-        int _routeStartFloor;
-        Vector3 _routeFrom;
-        bool _routeTried;
-        // The hallway leg runs on the current floor, including when it leads to stairs or an elevator.
-        int _routeFloor;
-        bool _routeWrongFloor;
-        string _floorChange;
-        bool _floorUnknown;
-        IndoorElevatorLeg _elevator;
+        IndoorRoutePlan _plan;
         int _elevatorHintFloor;
         // Supported floors, parsed once per session: routing and both pose gates read them every frame.
         Dictionary<int, IndoorWalkGrid> _grids;
@@ -235,10 +219,10 @@ namespace IndoorAr
             _session.PressureSamplingStopped += StopPressureSampling;
             _session.Retrying += OnLocalizationRetry;
             if (_session.PressureSamplingAllowed) StartPressureSampling();
-            _stairs = new IndoorStairsLeg(Resources.Load<TextAsset>("IndoorStairs")?.text);
             _grids = IndoorWalkGrid.LoadFloors(Resources.Load<TextAsset>("IndoorWalkGrid")?.text);
             _floorHeights = _grids.Select(entry => (entry.Key, entry.Value.FloorY)).ToArray();
-            _walkGrid = int.TryParse(request.floor, out var floor) ? Grid(floor) : null;
+            _plan = new IndoorRoutePlan(new IndoorStairsLeg(Resources.Load<TextAsset>("IndoorStairs")?.text),
+                _grids, _floorHeights, request.floor, () => DirectoryJson);
             ResetRoutePlan();
             _baseline = new IndoorArBaseline();
             _baselineLog = null;
@@ -304,7 +288,7 @@ namespace IndoorAr
                 _pinnedFor += Time.unscaledDeltaTime;
                 var cameraY = CameraInMap().y;
                 // Keep the departure pressure anchor while the tracked pose passes other storeys.
-                if (_elevator is not { AwaitingExit: true } elevator
+                if (_plan.ElevatorLeg is not { AwaitingExit: true } elevator
                     || _session.PoseFloor(cameraY, _floorHeights) == elevator.From)
                     _session.OnTrackedPose(cameraY, _floorHeights);
                 NoteFloor(cameraY);
@@ -368,7 +352,7 @@ namespace IndoorAr
                 Debug.Log($"[IndoorAr] localization attempt={_session.Queries + 1} elapsedMs={(long)((Time.realtimeSinceStartup - _sessionStarted) * 1000)}");
             var elevatorExit = NeedsElevatorExitFix();
             if (localizerBehaviour is not MultiSetLocalizer)
-                _elevatorHintFloor = elevatorExit ? _elevator.To : 0;
+                _elevatorHintFloor = elevatorExit ? _plan.ElevatorLeg.To : 0;
             if (elevatorExit && _signFirst != null) _signFirst.LocalizeElevatorExit();
             else _localizer.Localize();
             LogBaseline();
@@ -396,8 +380,8 @@ namespace IndoorAr
             if (wasPinned && wasLocalizing && _session.State == IndoorArState.Pinned)
             {
                 if (_signFirst?.FromSigns != true)
-                    _elevator?.ConfirmExit(_elevatorHintFloor, _session.PoseFloor(CameraInMap().y, _floorHeights));
-                if (_routeStartFloor > 0) _pinnedFor = LiveDoorHud.LocationFoundHoldS;
+                    _plan.ElevatorLeg?.ConfirmExit(_elevatorHintFloor, _session.PoseFloor(CameraInMap().y, _floorHeights));
+                if (_plan.StartFloor > 0) _pinnedFor = LiveDoorHud.LocationFoundHoldS;
                 NoteRepin();
             }
             if (!wasPinned && _session.WasPinned)
@@ -463,7 +447,7 @@ namespace IndoorAr
             {
                 var cameraInMap = CameraInMap();
                 var climbing = ARSession.state == ARSessionState.SessionTracking
-                    && IndoorStairsLeg.TryNextWaypoint(_stairsRoute.Points, cameraInMap, out _);
+                    && IndoorStairsLeg.TryNextWaypoint(_plan.StairsRoute.Points, cameraInMap, out _);
                 if (!climbing && RejectMultiSetFloorConflict(cameraInMap))
                 {
                     // A corrected starting floor needs a new plan. The anticipated elevator exit reuses its saved leg.
@@ -501,7 +485,7 @@ namespace IndoorAr
             return !NeedsElevatorExitFix() && !_session.PoseConflictsWithSign(cameraInMap.y, _floorHeights);
         }
 
-        bool NeedsElevatorExitFix() => _elevator is { AwaitingExit: true } elevator
+        bool NeedsElevatorExitFix() => _plan?.ElevatorLeg is { AwaitingExit: true } elevator
             && _session.Fusion.TryHint(_session.PressureClock(), out var floor, out _) && floor == elevator.To;
 
         // Every MultiSet request (first and relocalizations) asks the session; host evidence age is optional.
@@ -595,7 +579,7 @@ namespace IndoorAr
 
         void OnHudHere()
         {
-            if (_session == null || _session.Request.stepFree && (_route == null || _routeWrongFloor)) return;
+            if (_session == null || _session.Request.stepFree && (_plan?.Route == null || _plan.WrongFloor)) return;
             _session.ImHere(CameraInMap());
         }
         void OnHudDone() => _session?.ConfirmArrival();
@@ -624,16 +608,17 @@ namespace IndoorAr
             var route = Route(cameraInMap);
             var currentFloor = _session.State == IndoorArState.Pinned || _session.State == IndoorArState.Arrived
                 ? _session.CurrentFloor(cameraInMap.y, _floorHeights) : 0;
-            var grid = Grid(_routeFloor);
+            var grid = Grid(_plan.Floor);
             var view = LiveDoorHud.Compose(_session, cameraInMap, CameraForwardInMap(), _pinnedFor, route,
-                _floorChange, _floorUnknown, _routeWrongFloor, grid, currentFloor, _frozenCamera.Frozen, _stairWaypoint, _routeFloor);
-            if (_routeStartFloor > 0 && !_frozenCamera.Frozen && (_session.State == IndoorArState.Localizing
-                || _elevator is { AwaitingExit: true } && route == null))
+                _plan.FloorChange, _plan.FloorUnknown, _plan.WrongFloor, grid, currentFloor, _frozenCamera.Frozen,
+                _plan.StairWaypoint, _plan.Floor);
+            if (_plan.StartFloor > 0 && !_frozenCamera.Frozen && (_session.State == IndoorArState.Localizing
+                || _plan.ElevatorLeg is { AwaitingExit: true } && route == null))
                 ShowRouteInstruction(view);
             view.FloorBanner = _floorBanner.Update(view.CurrentFloor, Time.unscaledDeltaTime);
             NoteRoute(view);
             UpdatePath(view, route, grid, cameraInMap);
-            UpdatePin(view, route == null ? currentFloor : _routeFloor);
+            UpdatePin(view, route == null ? currentFloor : _plan.Floor);
             if (view.State == IndoorHudState.Scanning && _signFirst != null && _session.SignRoom == null)
                 view.DetailOverride ??= "Point the camera at room signs as you walk";
             if (view.State == IndoorHudState.Scanning)
@@ -657,138 +642,38 @@ namespace IndoorAr
 
         void ResetRoutePlan()
         {
-            _stairsRoute = default;
-            _route = null;
-            _cachedHallway = null;
-            _routeStartFloor = 0;
-            _routeTried = false;
-            _floorChange = null;
-            _routeFloor = 0;
-            _routeWrongFloor = false;
-            _floorUnknown = false;
-            _elevator = null;
+            _plan.Reset();
             _elevatorHintFloor = 0;
         }
 
-        // Bake the plan from the first usable pose. Select its visible leg on each frame.
         Vector3[] Route(Vector3 cameraInMap)
         {
-            _route = null;
-            _stairWaypoint = -1;
-            _floorChange = null;
-            _floorUnknown = false;
-            _routeWrongFloor = false;
-            if (_session.State != IndoorArState.Pinned || _session.Request.LocalizeOnly) return null;
-
-            var currentFloor = _stairsRoute.Points != null
-                ? Mathf.Max(0, _session.PoseFloor(cameraInMap.y, _floorHeights))
-                : _session.CurrentFloor(cameraInMap.y, _floorHeights);
-            var floorChanged = currentFloor != _routeFloor;
-            _routeFloor = currentFloor;
-            _routeWrongFloor = _session.IsWrongFloor(currentFloor);
-            _floorUnknown = currentFloor == 0;
-
-            if (_routeStartFloor == 0 && currentFloor > 0)
-            {
-                // Until a plan is possible, retry at a different walk-grid position or floor.
-                var moved = new Vector2(cameraInMap.x - _routeFrom.x, cameraInMap.z - _routeFrom.z).magnitude;
-                if (!_routeTried || floorChanged || moved >= RerouteM) PlanRoute(cameraInMap, currentFloor);
-            }
-
-            if (IndoorStairsLeg.TryNextWaypoint(_stairsRoute.Points, cameraInMap, out _stairWaypoint))
-            {
-                _floorChange = "stairs";
-                _floorUnknown = false;
-                _routeWrongFloor = true;
-                return _route = _stairsRoute.Points;
-            }
-
-            var grid = Grid(currentFloor);
-            if (grid == null || !grid.TryApproach(cameraInMap, out _)) return null;
-            if (_elevator != null)
-            {
-                if (_session.PoseFloor(cameraInMap.y, _floorHeights) != currentFloor) return null;
-                _route = _elevator.PathForFloor(currentFloor);
-                if (_route != null && _elevator.AwaitingExit) _floorChange = "elevator";
-                return _route;
-            }
-
-            if (currentFloor == _routeStartFloor)
-            {
-                if (_stairsRoute.Points != null) _floorChange = "stairs";
-                return _route = _stairsRoute.Approach ?? _cachedHallway;
-            }
-            if (!_routeWrongFloor) return _route = _stairsRoute.Exit;
-            return null;
-        }
-
-        void PlanRoute(Vector3 cameraInMap, int currentFloor)
-        {
-            _routeFrom = cameraInMap;
-            _routeTried = true;
-            var door = _session.Request.position;
-            if (door != null && _walkGrid != null)
-            {
-                if (_routeWrongFloor) RouteToFloorChange(cameraInMap, currentFloor);
-                else _walkGrid.TryRoute(cameraInMap, new Vector3(door.x, door.y, door.z), out _cachedHallway);
-            }
-
-            if (_elevator != null || _stairsRoute.Points != null || _cachedHallway != null)
-            {
-                _routeStartFloor = currentFloor;
-                if (!Application.isEditor)
-                    Debug.Log($"[IndoorAr] route planned from={currentFloor} destination={_session.Request.floor} connector={_floorChange ?? "door"}");
-            }
-            else if (_session.Request.stepFree)
-            {
-                _session.OnStepFreeUnverified();
-                _failureLeft = Application.isEditor ? 0f : 4f;
-            }
+            var planned = _plan.StartFloor > 0;
+            var route = _plan.Update(_session, cameraInMap);
+            if (!planned && _plan.StartFloor > 0 && !Application.isEditor)
+                Debug.Log($"[IndoorAr] route planned from={_plan.StartFloor} destination={_session.Request.floor} connector="
+                    + (_plan.ElevatorLeg != null ? IndoorRoutePlan.Elevator : _plan.StairsRoute.Points != null ? IndoorRoutePlan.Stairs : "door"));
+            // Arm the failure hold in the same frame the plan ends the session, before Update can deliver.
+            if (LiveDoorHud.StepFreeUnavailable(_session) && _failureLeft < 0f) _failureLeft = Application.isEditor ? 0f : 4f;
+            return route;
         }
 
         void ShowRouteInstruction(IndoorHudView view)
         {
-            var connector = _elevator != null ? "elevator" : _stairsRoute.Points != null ? "stairs" : null;
-            var continuing = connector == null || _elevator is { AwaitingExit: false }
-                || _stairsRoute.Points != null && _routeFloor == view.Floor;
+            var connector = _plan.ElevatorLeg != null ? IndoorRoutePlan.Elevator
+                : _plan.StairsRoute.Points != null ? IndoorRoutePlan.Stairs : null;
+            var continuing = connector == null || _plan.ElevatorLeg is { AwaitingExit: false }
+                || _plan.StairsRoute.Points != null && _plan.Floor == view.Floor;
             view.State = IndoorHudState.NotFound;
             var instruction = continuing ? "Continue to " + view.Destination
-                : "Go " + (view.Floor > _routeStartFloor ? "up" : "down") + " to Floor " + view.Floor;
+                : "Go " + (view.Floor > _plan.StartFloor ? "up" : "down") + " to Floor " + view.Floor;
             view.TitleOverride = _session.LocalizationFailed ? null : instruction;
             view.DetailOverride = _session.LocalizationFailed ? "Point at a room sign · " + instruction
                 : continuing ? "Point at a room sign to recover your position"
-                : connector == "stairs" ? "Follow stairs" : "Take the elevator";
+                : connector == IndoorRoutePlan.Stairs ? "Follow stairs" : "Take the elevator";
         }
 
         string DirectoryJson => _iosOcr != null ? _iosOcr.DirectoryJson : _mlKitOcr != null ? _mlKitOcr.DirectoryJson : null;
-
-        /// <summary>Shortest scan-grid route on the user's floor to a directory stairs or elevator marker.</summary>
-        void RouteToFloorChange(Vector3 cameraInMap, int here)
-        {
-            var hereGrid = Grid(here);
-            var door = _session.Request.position;
-            if (hereGrid == null || _walkGrid == null || door == null) return;
-            var destinationFloor = int.Parse(_session.Request.floor);
-            var destination = new Vector3(door.x, door.y, door.z);
-            IndoorElevatorLeg.TryPlan(DirectoryJson, here, destinationFloor, cameraInMap, destination,
-                hereGrid, _walkGrid, out var elevator);
-            if (_session.Request.stepFree
-                || !_stairs.TryPlan(here, destinationFloor, cameraInMap, destination, hereGrid, _walkGrid, out var stairs)
-                || elevator != null && IndoorWalkGrid.LengthM(elevator.Approach) < IndoorWalkGrid.LengthM(stairs.Approach))
-            {
-                if (elevator == null) return;
-                _elevator = elevator;
-                _floorChange = "elevator";
-                _connectorPosition = elevator.EntryMarker;
-                return;
-            }
-
-            var id = "VECstairsF" + here + stairs.Stairwell;
-            var marker = IndoorRoomIdentityMatcher.FloorConnectors(DirectoryJson, here).Find(c => c.Id == id);
-            _stairsRoute = stairs;
-            _floorChange = "stairs";
-            _connectorPosition = marker.Id == null ? stairs.Points[0] : marker.PositionInMap;
-        }
 
         bool SampleScanMotion()
         {
@@ -813,9 +698,9 @@ namespace IndoorAr
                 return;
             }
             _path ??= new IndoorRoutePath(_localizer.MapSpace);
-            if (_stairWaypoint >= 0) _path.HideHallway();
+            if (_plan.StairWaypoint >= 0) _path.HideHallway();
             else _path.PlaceHallway(cameraInMap, route, grid);
-            _path.SetStairs(view.FloorChange == "stairs" ? _stairsRoute.Points : null);
+            _path.SetStairs(view.FloorChange == IndoorRoutePlan.Stairs ? _plan.StairsRoute.Points : null);
         }
 
         void UpdatePin(IndoorHudView view, int currentFloor)
@@ -823,10 +708,10 @@ namespace IndoorAr
             var request = _session.Request;
             var door = request.position;
             var showing = (_session.State == IndoorArState.Pinned || _session.State == IndoorArState.Arrived && !_session.ArrivedBySign)
-                && !request.LocalizeOnly && door != null && (currentFloor > 0 || _stairWaypoint >= 0) && _walkGrid != null
+                && !request.LocalizeOnly && door != null && (currentFloor > 0 || _plan.StairWaypoint >= 0) && _plan.DestinationGrid != null
                 && !_frozenCamera.Frozen; // a camera that no longer follows the phone would draw the pin in the wrong place
-            var connector = showing && (_floorChange != null || _session.IsWrongFloor(currentFloor));
-            if ((connector || _elevator is { AwaitingExit: true }) && view.FloorChange == null) showing = false;
+            var connector = showing && (_plan.FloorChange != null || _session.IsWrongFloor(currentFloor));
+            if ((connector || _plan.ElevatorLeg is { AwaitingExit: true }) && view.FloorChange == null) showing = false;
             WatchMapSpace(showing);
             if (!showing)
             {
@@ -834,7 +719,7 @@ namespace IndoorAr
                 return;
             }
 
-            var mapPoint = connector ? _connectorPosition : new Vector3(door.x, door.y, door.z);
+            var mapPoint = connector ? _plan.ConnectorPosition : new Vector3(door.x, door.y, door.z);
             var at = _localizer.MapSpace.TransformPoint(mapPoint);
             if (_pin == null || _pinFloor != currentFloor || _pinMapPoint != mapPoint)
             {
@@ -851,7 +736,7 @@ namespace IndoorAr
             view.WorldPin = _pin;
             view.LabelAnchor = PinLabelAnchor(_pin);
             if (connector)
-                view.PinLabel = (view.FloorChange == "stairs" ? "Stairs" : "Elevator") + " · to Floor " + view.Floor
+                view.PinLabel = (view.FloorChange == IndoorRoutePlan.Stairs ? "Stairs" : "Elevator") + " · to Floor " + view.Floor
                     + " · " + IndoorHud.DistanceLabel(view.DistanceM);
         }
 
