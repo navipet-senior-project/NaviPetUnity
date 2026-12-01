@@ -40,11 +40,39 @@ namespace IndoorAr.Tests
             session.OnPressure(1000f, now);
             now = 1;
             session.OnPressure(999.7f, now);
-            var moving = LiveDoorHud.Compose(new IndoorGuidanceFrame(session, Vector3.zero, Vector3.forward, 0f));
+            var moving = LiveDoorHud.Compose(new IndoorGuidanceFrame(session, Vector3.zero, Vector3.forward, 0f) { FloorBanner = true });
             Assert.AreEqual(IndoorFloorTrend.Up, moving.FloorTrend);
+            Assert.AreEqual("Moving up", moving.FloorTrendText);
+            Assert.IsNull(moving.CurrentFloorText);
+            Assert.IsNull(moving.FloorBannerText);
             now = 12;
             Assert.AreEqual(IndoorFloorTrend.None,
                 LiveDoorHud.Compose(new IndoorGuidanceFrame(session, Vector3.zero, Vector3.forward, 0f)).FloorTrend);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void HudKeepsThePoseFloorWithNoBarometerOrOnlyPostureShifts(bool hasBarometer)
+        {
+            var request = new IndoorArRequest { mapCode = "VEC", frame = IndoorArContract.Frame };
+            double now = 0;
+            var session = new IndoorArSession(request, "VEC") { PressureClock = () => now };
+            session.OnArSupport(true);
+            session.OnAuthenticated();
+            session.OnLocalized();
+            var floors = new[] { (3, 0f) };
+            var camera = Vector3.up * 1.5f;
+            session.OnTrackedPose(camera.y, floors);
+
+            for (var second = 0; second < 25; second++)
+            {
+                now = second;
+                if (hasBarometer) session.OnPressure(second < 12 || second % 2 == 0 ? 1000f : 1000.12f, now);
+                var currentFloor = session.CurrentFloor(camera.y, floors);
+                var view = LiveDoorHud.Compose(new IndoorGuidanceFrame(session, camera, Vector3.forward, 0f, currentFloor));
+                Assert.AreEqual("You're on the 3rd floor", view.CurrentFloorText);
+                Assert.IsNull(view.FloorTrendText);
+            }
         }
 
         [Test]

@@ -10,14 +10,14 @@ namespace IndoorAr
             view.Title = string.IsNullOrEmpty(title) ? TitleText(view, slowScan) : title;
             view.Detail = string.IsNullOrEmpty(detail) ? DetailText(view, slowScan) : detail;
             view.RoomText = view.LocalizeOnly ? "Location check" : RoomLine(view);
-            view.CurrentFloorText = view.CurrentFloor > 0 ? CurrentFloorLine(view.CurrentFloor) : null;
             view.FloorTrendText = view.FloorTrend switch
             {
-                IndoorFloorTrend.Up => "↑ Changing floors",
-                IndoorFloorTrend.Down => "↓ Changing floors",
+                IndoorFloorTrend.Up => "Moving up",
+                IndoorFloorTrend.Down => "Moving down",
                 _ => null,
             };
-            view.FloorBannerText = floorBanner && view.CurrentFloor > 0 ? CurrentFloorLine(view.CurrentFloor) : null;
+            view.CurrentFloorText = view.FloorTrendText == null && view.CurrentFloor > 0 ? CurrentFloorLine(view.CurrentFloor) : null;
+            view.FloorBannerText = floorBanner ? view.CurrentFloorText : null;
         }
 
         /// <summary>The one wording for the user's own floor: "You're on the 3rd floor".</summary>

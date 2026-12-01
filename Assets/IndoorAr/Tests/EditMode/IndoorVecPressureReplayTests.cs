@@ -9,6 +9,12 @@ using UnityEngine;
 // tools/vec-pressure-fixture.py labels each sample from its pressure trace.
 public class IndoorVecPressureReplayTests
 {
+    static readonly string[] ExpectedFloorText =
+    {
+        "You're on the 1st floor", "You're on the 2nd floor", "You're on the 3rd floor",
+        "You're on the 4th floor", "You're on the 5th floor",
+    };
+
     [Serializable]
     class Sample
     {
@@ -59,7 +65,11 @@ public class IndoorVecPressureReplayTests
         Replay(Load()[run], (fusion, _, nowS) =>
         {
             var floor = fusion.Floor(nowS);
-            if (floor > 0 && (floors.Count == 0 || floors[^1] != floor)) floors.Add(floor);
+            if (floor <= 0 || (floors.Count > 0 && floors[^1] == floor)) return;
+            floors.Add(floor);
+            var view = LiveDoorHud.Compose(new IndoorGuidanceFrame { CurrentFloor = floor, FloorTrend = fusion.Trend(nowS) });
+            Assert.AreEqual(ExpectedFloorText[floor - 1], view.CurrentFloorText);
+            Assert.IsNull(view.FloorTrendText);
         });
         CollectionAssert.AreEqual(expected, floors);
     }
@@ -76,7 +86,11 @@ public class IndoorVecPressureReplayTests
             if (sample.phase != "settled")
             {
                 if (sample.phase != previous) phases.Add((sample.phase, new HashSet<IndoorFloorTrend>()));
-                phases[^1].Seen.Add(fusion.Trend(nowS));
+                var trend = fusion.Trend(nowS);
+                phases[^1].Seen.Add(trend);
+                var view = LiveDoorHud.Compose(new IndoorGuidanceFrame { CurrentFloor = fusion.Floor(nowS), FloorTrend = trend });
+                var expected = trend == IndoorFloorTrend.None ? null : sample.phase == "up" ? "Moving up" : "Moving down";
+                Assert.AreEqual(expected, view.FloorTrendText, $"At {sample.elapsedMs} ms");
             }
             previous = sample.phase;
         });
