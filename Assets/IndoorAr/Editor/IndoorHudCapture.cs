@@ -27,6 +27,8 @@ namespace IndoorAr.Editor
 
         public static void CaptureRoutes() => IndoorRouteCapture.Capture();
 
+        public static void CaptureRouteGallery() => IndoorRouteGallery.Capture();
+
         // Batch-render a deliberately illustrative corridor and each agreed HUD state.
         public static void Capture()
         {
