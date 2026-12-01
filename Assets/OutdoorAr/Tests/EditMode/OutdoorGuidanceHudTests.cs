@@ -117,8 +117,8 @@ namespace OutdoorAr.Tests
         [Test]
         public void NoCoverageAndMissingPermissionsGetTheirOwnWords()
         {
-            Assert.AreEqual("No outdoor AR coverage here", Compose(Request(), OutdoorArState.VpsUnavailable, pose: false).TitleOverride);
-            Assert.AreEqual("Allow camera and location", Compose(Request(), OutdoorArState.CameraPermissionRequired, pose: false).TitleOverride);
+            Assert.AreEqual("No outdoor AR coverage here", Compose(Request(), OutdoorArState.VpsUnavailable, pose: false).Title);
+            Assert.AreEqual("Allow camera and location", Compose(Request(), OutdoorArState.CameraPermissionRequired, pose: false).Title);
         }
 
         [Test]
@@ -134,9 +134,9 @@ namespace OutdoorAr.Tests
             var settled = LiveDoorHud.LocationFoundHoldS + .1f;
             var view = Compose(Request(), OutdoorArState.Approximate, readyFor: settled, distance: 80);
             Assert.AreEqual(IndoorHudState.Straight, view.State);
-            Assert.AreEqual(IndoorHud.DistanceLabel(80) + " · " + OutdoorGuidanceHud.ApproximateNote, view.DetailOverride);
-            Assert.IsNull(Compose(Request(), OutdoorArState.Ready, readyFor: settled).DetailOverride);
-            Assert.IsNull(Compose(Request(), OutdoorArState.Approximate, readyFor: 0.2f).DetailOverride);
+            Assert.AreEqual(IndoorHudText.DistanceLabel(80) + " · " + OutdoorGuidanceHud.ApproximateNote, view.Detail);
+            Assert.AreEqual("262 ft · Direction only, not a route", Compose(Request(), OutdoorArState.Ready, readyFor: settled).Detail);
+            Assert.AreEqual("Direction to Veterans Memorial is ready", Compose(Request(), OutdoorArState.Approximate, readyFor: 0.2f).Detail);
         }
 
         [Test]
@@ -144,7 +144,7 @@ namespace OutdoorAr.Tests
         {
             var view = OutdoorGuidanceHud.Compose(Request(route: true), OutdoorArState.Approximate, true, false,
                 80, 120, 30, true, LiveDoorHud.LocationFoundHoldS + .1f, null);
-            Assert.IsNull(view.DetailOverride);
+            Assert.AreEqual("394 ft · Walk back to the route", view.Detail);
         }
 
         [Test]
@@ -159,7 +159,7 @@ namespace OutdoorAr.Tests
             var view = OutdoorGuidanceHud.Compose(Request(), OutdoorArState.Approximate, true, false,
                 80, 120, 30, false, LiveDoorHud.LocationFoundHoldS + .1f, null,
                 "Precise location needed to confirm arrival.");
-            Assert.AreEqual("Precise location needed to confirm arrival.", view.DetailOverride);
+            Assert.AreEqual("Precise location needed to confirm arrival.", view.Detail);
         }
 
         [Test]

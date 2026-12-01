@@ -609,25 +609,19 @@ namespace IndoorAr
             var currentFloor = _session.State == IndoorArState.Pinned || _session.State == IndoorArState.Arrived
                 ? _session.CurrentFloor(cameraInMap.y, _floorHeights) : 0;
             var grid = Grid(_plan.Floor);
-            var view = LiveDoorHud.Compose(_session, cameraInMap, CameraForwardInMap(), _pinnedFor, route,
-                _plan.FloorChange, _plan.FloorUnknown, _plan.WrongFloor, grid, currentFloor, _frozenCamera.Frozen,
-                _plan.StairWaypoint, _plan.Floor);
-            if (_plan.StartFloor > 0 && !_frozenCamera.Frozen && (_session.State == IndoorArState.Localizing
-                || _plan.ElevatorLeg is { AwaitingExit: true } && route == null))
-                ShowRouteInstruction(view);
-            view.FloorBanner = _floorBanner.Update(view.CurrentFloor, Time.unscaledDeltaTime);
+            var frame = new IndoorGuidanceFrame(_session, cameraInMap, CameraForwardInMap(), _pinnedFor, currentFloor)
+            {
+                Leg = new IndoorGuidanceLeg(_plan, grid),
+                CameraFrozen = _frozenCamera.Frozen,
+                HasSignLocalizer = _signFirst != null,
+                ScanTooFast = SampleScanMotion(),
+            };
+            frame.FloorBanner = _floorBanner.Update(frame.CurrentFloor, Time.unscaledDeltaTime);
+            var view = LiveDoorHud.Compose(frame);
             NoteRoute(view);
             UpdatePath(view, route, grid, cameraInMap);
             UpdatePin(view, route == null ? currentFloor : _plan.Floor);
-            if (view.State == IndoorHudState.Scanning && _signFirst != null && _session.SignRoom == null)
-                view.DetailOverride ??= "Point the camera at room signs as you walk";
-            if (view.State == IndoorHudState.Scanning)
-            {
-                view.ScanTooFast = SampleScanMotion();
-                if (view.ScanTooFast && !_session.AwaitingSign)
-                    view.TitleOverride = view.DetailOverride = null;
-            }
-            else
+            if (view.State != IndoorHudState.Scanning)
             {
                 _scanPoseReady = false;
                 _slowHoldLeft = 0f;
@@ -656,21 +650,6 @@ namespace IndoorAr
             // Arm the failure hold in the same frame the plan ends the session, before Update can deliver.
             if (LiveDoorHud.StepFreeUnavailable(_session) && _failureLeft < 0f) _failureLeft = Application.isEditor ? 0f : 4f;
             return route;
-        }
-
-        void ShowRouteInstruction(IndoorHudView view)
-        {
-            var connector = _plan.ElevatorLeg != null ? IndoorRoutePlan.Elevator
-                : _plan.StairsRoute.Points != null ? IndoorRoutePlan.Stairs : null;
-            var continuing = connector == null || _plan.ElevatorLeg is { AwaitingExit: false }
-                || _plan.StairsRoute.Points != null && _plan.Floor == view.Floor;
-            view.State = IndoorHudState.NotFound;
-            var instruction = continuing ? "Continue to " + view.Destination
-                : "Go " + (view.Floor > _plan.StartFloor ? "up" : "down") + " to Floor " + view.Floor;
-            view.TitleOverride = _session.LocalizationFailed ? null : instruction;
-            view.DetailOverride = _session.LocalizationFailed ? "Point at a room sign · " + instruction
-                : continuing ? "Point at a room sign to recover your position"
-                : connector == IndoorRoutePlan.Stairs ? "Follow stairs" : "Take the elevator";
         }
 
         string DirectoryJson => _iosOcr != null ? _iosOcr.DirectoryJson : _mlKitOcr != null ? _mlKitOcr.DirectoryJson : null;
@@ -735,9 +714,6 @@ namespace IndoorAr
             if (_pinMotion != null) _pinMotion.Apply(Time.unscaledTime);
             view.WorldPin = _pin;
             view.LabelAnchor = PinLabelAnchor(_pin);
-            if (connector)
-                view.PinLabel = (view.FloorChange == IndoorRoutePlan.Stairs ? "Stairs" : "Elevator") + " · to Floor " + view.Floor
-                    + " · " + IndoorHud.DistanceLabel(view.DistanceM);
         }
 
         void Diag(string line)

@@ -309,7 +309,7 @@ public class SignFirstLocalizerTests
             session.Tick(IndoorArSession.LocalizeTimeoutS);
             Assert.IsTrue(LiveDoorHud.LocalizationFailed(session));
             Assert.AreEqual(IndoorHudState.NotFound,
-                LiveDoorHud.Compose(session, Vector3.zero, Vector3.forward, 0f).State);
+                LiveDoorHud.Compose(new IndoorGuidanceFrame(session, Vector3.zero, Vector3.forward, 0f)).State);
             Assert.AreEqual(0, inner.AttemptCount);
             Assert.IsTrue(first.FallbackAvailable, "the failure card does not stop the fallback");
             inner.CompleteAuth();

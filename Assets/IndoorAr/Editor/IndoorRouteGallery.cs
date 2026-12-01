@@ -96,7 +96,7 @@ article{margin-bottom:2rem} img{width:min(100%,720px);height:auto} a{color:#b4dd
                     {
                         var name = $"f{floor.floor}-{kind}";
                         Debug.Log($"[RouteGallery] {name}: {route.Label}");
-                        CaptureRoute(folder, name, camera, grid, route, routeMaterial, walkerMaterial);
+                        CaptureRoute(folder, name, camera, floor.floor, grid, route, routeMaterial, walkerMaterial);
                         gallery.AppendLine($@"<article><h3>{kind} · {WebUtility.HtmlEncode(route.Label)}</h3>
 <img src=""{name}.png"" alt=""{kind} route still""> <img loading=""lazy"" src=""{name}.webp"" alt=""{kind} route animation"">
 </article>");
@@ -201,7 +201,7 @@ article{margin-bottom:2rem} img{width:min(100%,720px);height:auto} a{color:#b4dd
             return overlay;
         }
 
-        static void CaptureRoute(string folder, string name, Camera camera, IndoorWalkGrid grid, Route route,
+        static void CaptureRoute(string folder, string name, Camera camera, int floor, IndoorWalkGrid grid, Route route,
             Material routeMaterial, Material walkerMaterial)
         {
             var bounds = new Bounds(route.Points[0], Vector3.zero);
@@ -224,7 +224,10 @@ article{margin-bottom:2rem} img{width:min(100%,720px);height:auto} a{color:#b4dd
             var walker = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             walker.GetComponent<Renderer>().sharedMaterial = walkerMaterial;
             walker.transform.localScale = Vector3.one * .38f;
-            using var ribbon = new IndoorRoutePath(null);
+            var lifted = new GameObject("Gallery ribbon");
+            lifted.transform.position = Vector3.up * (OverlayLift + .045f);
+            using var ribbon = new IndoorRoutePath(lifted.transform);
+            var frame = WalkFrame(floor, grid, route);
             try
             {
                 void Draw(float progress, string file)
@@ -232,7 +235,10 @@ article{margin-bottom:2rem} img{width:min(100%,720px);height:auto} a{color:#b4dd
                     var foot = route.Sample(route.Length * progress, out var forward);
                     foot += Vector3.Cross(Vector3.up, forward) * (.35f * Mathf.Sin(progress * 4f * Mathf.PI));
                     walker.transform.position = foot + Vector3.up * (OverlayLift + .13f);
-                    PlaceRibbon(ribbon, grid, route, foot, OverlayLift + .045f, out _);
+                    frame.Camera = foot;
+                    frame.Forward = forward;
+                    PlaceRibbon(ribbon, frame, LiveDoorHud.Compose(frame));
+                    ribbon.RefreshVisibility(camera);
                     SaveFrame(camera, file);
                 }
 
@@ -243,6 +249,7 @@ article{margin-bottom:2rem} img{width:min(100%,720px);height:auto} a{color:#b4dd
             {
                 Object.DestroyImmediate(line.gameObject);
                 Object.DestroyImmediate(walker);
+                Object.DestroyImmediate(lifted);
             }
         }
 
@@ -258,11 +265,7 @@ article{margin-bottom:2rem} img{width:min(100%,720px);height:auto} a{color:#b4dd
             var canvas = hud.GetComponentInChildren<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceCamera;
             canvas.planeDistance = .3f;
-            var view = MockIndoorRoute.Snapshot(IndoorHudPreview.DirectionToRoom, floor, IndoorArRunner.PinLabelAnchor(pin));
-            view.Destination = route.Destination;
-            view.PinLabel = route.Destination;
-            view.WorldPin = pin;
-            view.FollowingRoute = true;
+            var frame = WalkFrame(floor, grid, route);
             using var ribbon = new IndoorRoutePath(null);
             try
             {
@@ -280,13 +283,11 @@ article{margin-bottom:2rem} img{width:min(100%,720px);height:auto} a{color:#b4dd
                     var look = new Vector3(ahead.x, grid.FloorY + .55f, ahead.z) - eye;
                     camera.transform.SetPositionAndRotation(eye,
                         Quaternion.LookRotation(look.sqrMagnitude > .01f ? look : forward, Vector3.up));
-                    ribbon.PlaceHallway(new Vector3(foot.x, grid.FloorY, foot.z), route.Points);
-                    view.OffRoute = !GuidanceCue.OnRoute(foot, route.Points);
-                    view.ShowArrow = view.OffRoute;
-                    var pathPoint = GuidanceCue.NearestPointOnRoute(foot, route.Points);
-                    view.ArrowYaw = GuidanceCue.ArrowYawDegrees(camera.transform.forward, eye,
-                        new Vector3(pathPoint.x, eye.y, pathPoint.z));
-                    view.DistanceM = Mathf.Max(0f, route.Length - distance);
+                    frame.Camera = eye;
+                    frame.Forward = camera.transform.forward;
+                    var view = LiveDoorHud.Compose(frame);
+                    PlaceRibbon(ribbon, frame, view);
+                    view.WorldPin = pin;
                     view.LabelAnchor = IndoorArRunner.PinLabelAnchor(pin);
                     hud.Show(view, ribbon);
                     motion.Apply(progress * IndoorPinMotion.PeriodSeconds);
@@ -315,20 +316,22 @@ article{margin-bottom:2rem} img{width:min(100%,720px);height:auto} a{color:#b4dd
             return 1f - Mathf.SmoothStep(0f, 1f, (progress - holdEnd) / (end - holdEnd));
         }
 
-        static bool PlaceRibbon(IndoorRoutePath ribbon, IndoorWalkGrid grid, Route route, Vector3 foot,
-            float lift, out Vector3 waypoint)
+        static IndoorGuidanceFrame WalkFrame(int floor, IndoorWalkGrid grid, Route route) => new IndoorGuidanceFrame
         {
-            if (!grid.TryNextWaypoint(route.Points, foot, LiveDoorHud.RouteLookAheadM, out waypoint))
-            {
-                ribbon.HideHallway();
-                return false;
-            }
-            var origin = foot;
-            if (!grid.IsWalkableAt(foot)) grid.TryApproach(foot, out origin);
-            ribbon.Place(origin, waypoint, grid);
-            ribbon.Root.transform.position += Vector3.up * lift;
-            ribbon.Root.GetComponent<MeshRenderer>().enabled = true;
-            return true;
+            State = IndoorArState.Pinned,
+            Destination = route.Destination,
+            Floor = floor,
+            CurrentFloor = floor,
+            HasDoor = true,
+            PinnedForS = LiveDoorHud.LocationFoundHoldS,
+            Leg = new IndoorGuidanceLeg { Points = route.Points, Grid = grid, Floor = floor },
+        };
+
+        static void PlaceRibbon(IndoorRoutePath ribbon, IndoorGuidanceFrame frame, IndoorHudView view)
+        {
+            if (view.FollowingRoute && view.State == IndoorHudState.Straight)
+                ribbon.PlaceHallway(frame.Camera, frame.Leg.Points, frame.Leg.Grid);
+            else ribbon.HideHallway();
         }
 
         static void SaveFrame(Camera camera, string file)
