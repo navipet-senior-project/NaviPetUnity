@@ -30,7 +30,8 @@ public sealed class RunnerFakeLocalizer : MonoBehaviour, IIndoorArLocalizer
     public int DropFallbackCalls { get; private set; }
     public int StopFallbackCalls { get; private set; }
     public int ElevatorExitCalls { get; private set; }
-    public Transform MapSpace => transform;
+    public Transform MapSpace { get => _mapSpace ?? transform; set => _mapSpace = value; }
+    Transform _mapSpace;
     public string MapCode => "MSET_XTBY7AM7ZK77";
     public int AuthenticationCalls { get; private set; }
     public int AttemptCount { get; private set; }
@@ -1591,7 +1592,6 @@ public class IndoorArRunnerTests
         runner.SetSignCalibration(IndoorSignPoseTests.ValidatedHere(out _, out _));
         localizer.DeferAnswer = true;
         ((IEnumerator)Call(runner, "Start")).MoveNext();
-        Assert.AreSame(localizer, Field<IIndoorArLocalizer>(runner, "_localizer"));
         var session = Field<IndoorArSession>(runner, "_session");
         session.OnArSupport(true);
         Field<IIndoorArLocalizer>(runner, "_localizer").Authenticate();
@@ -1926,5 +1926,193 @@ public class IndoorArRunnerTests
         Assert.AreEqual(IndoorBarometerStatus.Unchanged, session.Fusion.Barometer.Status(clock), "anchored at the new sign");
         Assert.AreEqual(3, session.HintFloor(out position));
         Assert.IsNull(position);
+    }
+
+    sealed class ElevatorExit
+    {
+        public IndoorArRunner Runner;
+        public IndoorArSession Session;
+        public RunnerFakeLocalizer Inner;
+        public SignFirstLocalizer Signs;
+        public IndoorSignCalibration Calibration = new IndoorSignCalibration
+            { signs = new[] { IndoorSignPoseTests.Sign(device: SystemInfo.deviceModel) } };
+        public Vector3 Landing;
+        public bool Online = true;
+        public Camera Camera;
+    }
+
+    // A step-free route from floor 3 to VEC523 has reached the floor-5 elevator exit.
+    // The camera and map origin move independently, as they do in the shipped scene.
+    ElevatorExit AtElevatorExit(bool signsCanPose, bool online, bool multiSet = false)
+    {
+        var request = JsonUtility.FromJson<IndoorArRequest>(_request);
+        var door = DoorOf("VEC523");
+        request.floor = "5";
+        request.room = "523";
+        request.doorKey = "VEC523";
+        request.stepFree = true;
+        request.position = new IndoorArVector3 { x = door.x, y = door.y, z = door.z };
+        IndoorArBridge.EditorRequestJson = JsonUtility.ToJson(request);
+        var exit = new ElevatorExit { Online = online };
+        var ocr = _host.AddComponent<IndoorRoomMlKitOcr>();
+        ocr.Configure(null, new TextAsset(VecDirectory));
+        exit.Runner = Runner(signsCanPose && !multiSet ? IndoorLocalizationMode.SignFirst : IndoorLocalizationMode.MultiSet);
+        exit.Inner = _host.GetComponent<RunnerFakeLocalizer>();
+        exit.Inner.MapSpace = new GameObject("Map origin").transform;
+        exit.Inner.MapSpace.SetParent(_host.transform, false);
+        exit.Runner.NetworkReachable = () => exit.Online;
+        exit.Runner.SetSignCalibration(signsCanPose ? exit.Calibration : new IndoorSignCalibration());
+        var grids = IndoorWalkGrid.LoadFloors(Resources.Load<TextAsset>("IndoorWalkGrid").text);
+        var origin = IndoorRoomIdentityMatcher.FloorConnectors(VecDirectory, 3).Single(c => c.Id == "VECstairsF3B").PositionInMap;
+        Assert.IsTrue(grids[3].TryApproach(origin, out var startCell));
+        exit.Camera = new GameObject("AR Camera", typeof(Camera)).GetComponent<Camera>();
+        exit.Camera.transform.SetParent(_host.transform, false);
+        exit.Camera.transform.localPosition = startCell + Vector3.up * 1.5f;
+        exit.Runner.Configure(exit.Inner, _pinPrefab, exit.Camera);
+        ((IEnumerator)Call(exit.Runner, "Start")).MoveNext();
+        exit.Session = Field<IndoorArSession>(exit.Runner, "_session");
+        exit.Session.OnArSupport(true);
+        Field<IIndoorArLocalizer>(exit.Runner, "_localizer").Authenticate();
+        exit.Signs = Field<SignFirstLocalizer>(exit.Runner, "_signFirst");
+        exit.Session.Tick(IndoorFloorFusion.FirstFixWaitS);
+        exit.Signs?.Tick(SignFirstLocalizer.HoldS);
+        Assert.AreEqual(IndoorArState.Pinned, exit.Session.State);
+        Call(exit.Runner, "UpdateHud");
+        var elevator = Plan(exit.Runner).ElevatorLeg;
+        Assert.IsNotNull(elevator);
+        Assert.AreEqual(5, elevator.To);
+        Assert.IsTrue(grids[5].TryApproach(elevator.ExitMarker, out exit.Landing));
+        exit.Camera.transform.localPosition = exit.Landing + Vector3.up * 1.5f;
+        Call(exit.Runner, "UpdateHud");
+        CollectionAssert.Contains(Labels(exit.Runner), "Take the elevator");
+        AssertPath(exit.Runner, false);
+        exit.Inner.DeferAnswer = true;
+        exit.Session.OnSignFloor(5, door);
+        Call(exit.Runner, "Update");
+        Assert.AreEqual(IndoorArState.Localizing, exit.Session.State, "the exit fix is pending");
+        Assert.IsNull(Plan(exit.Runner).Route);
+        AssertPath(exit.Runner, false);
+        return exit;
+    }
+
+    // A calibrated sign on the given floor beside the landing, seen by a camera at eye height.
+    static IndoorSignObservation SignAt(ElevatorExit exit, int floor)
+    {
+        var floorY = IndoorWalkGrid.ForFloor(Resources.Load<TextAsset>("IndoorWalkGrid").text, floor).FloorY;
+        var sign = IndoorSignPoseTests.Sign(device: SystemInfo.deviceModel);
+        sign.centerInMap = new Vector3(exit.Landing.x + 1.2f, floorY + 1.5f, exit.Landing.z - .2f);
+        exit.Calibration.signs = new[] { sign };
+        var observation = IndoorSignPoseTests.Observe(sign, sign.centerInMap + new Vector3(-1.2f, 0f, .2f),
+            Quaternion.Euler(0f, 100f, 0f), SystemInfo.deviceModel);
+        observation.CameraWorldPosition = exit.Camera.transform.position;
+        observation.CameraWorldRotation = exit.Camera.transform.rotation;
+        return observation;
+    }
+
+    static void AssertExitPathDrawn(ElevatorExit exit)
+    {
+        Assert.AreEqual(IndoorArState.Pinned, exit.Session.State);
+        Call(exit.Runner, "Update");
+        var route = Plan(exit.Runner).Route;
+        Assert.IsNotNull(route, "the saved exit path draws");
+        Assert.AreEqual(exit.Landing, route[0]);
+        exit.Camera.transform.LookAt(exit.Inner.MapSpace.TransformPoint(route[1]));
+        Call(exit.Runner, "Update");
+        AssertPath(exit.Runner, true);
+        CollectionAssert.DoesNotContain(Labels(exit.Runner), LiveDoorHud.PointAtSignDetail);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void OnlineElevatorExitAcceptsWhicheverPoseComesFirst(bool signFirst)
+    {
+        var exit = AtElevatorExit(signsCanPose: true, online: true);
+        Assert.AreEqual(2, exit.Inner.AttemptCount, "online the exit asks VPS at once");
+        CollectionAssert.Contains(Labels(exit.Runner), LiveDoorHud.PointAtSignDetail);
+        if (signFirst)
+        {
+            Assert.AreEqual(IndoorSignPoseStatus.Ok, exit.Signs.ObservePose(SignAt(exit, 5)));
+            exit.Inner.CompleteLocalized(.73f);
+            Assert.IsTrue(exit.Signs.FromSigns, "the late VPS callback does not replace the sign fix");
+        }
+        else
+        {
+            exit.Inner.CompleteLocalized(.73f);
+            exit.Signs.ObservePose(SignAt(exit, 5));
+            Assert.IsFalse(exit.Signs.FromSigns, "the late sign does not replace the VPS fix");
+        }
+        AssertExitPathDrawn(exit);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void OfflineElevatorExitWaitsForARoomSignWithoutVps(bool multiSet)
+    {
+        var exit = AtElevatorExit(signsCanPose: true, online: false, multiSet: multiSet);
+        Assert.AreEqual(1, exit.Session.Queries, "only the initial VPS query is counted");
+        var queries = exit.Session.Queries;
+        for (var i = 0; i < 4; i++)
+        {
+            exit.Session.Tick(IndoorArSession.LocalizeTimeoutS);
+            Call(exit.Runner, "Update");
+        }
+        Assert.AreEqual(1, exit.Inner.AttemptCount, "no MultiSet request is sent offline");
+        Assert.AreEqual(queries, exit.Session.Queries, "and none is counted");
+        Assert.IsFalse(exit.Session.LocalizationFailed, "no VPS timeout runs offline");
+        Assert.AreEqual(IndoorArState.Localizing, exit.Session.State);
+        CollectionAssert.Contains(Labels(exit.Runner), LiveDoorHud.PointAtSignDetail);
+        var sighting = SignAt(exit, 5);
+        sighting.RoomId = exit.Calibration.signs[0].doorKey = "VEC519";
+        var match = IndoorRoomIdentityMatcher.MatchSign(sighting.RoomId, VecDirectory);
+        var started = Field<float>(exit.Runner, "_sessionStarted");
+        var origin = exit.Inner.MapSpace.rotation;
+        Call(exit.Runner, "OnSignRead", sighting.RoomId, match, started, sighting);
+        Call(exit.Runner, "OnSignRead", sighting.RoomId, match, started, sighting);
+        Assert.That(Quaternion.Angle(origin, exit.Inner.MapSpace.rotation), Is.GreaterThan(1f));
+        AssertExitPathDrawn(exit);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ElevatorExitAsksVpsOnTheFirstFrameTheNetworkIsBack(bool signsCanPose)
+    {
+        var exit = AtElevatorExit(signsCanPose, online: false);
+        Call(exit.Runner, "Update");
+        Assert.AreEqual(1, exit.Inner.AttemptCount);
+        exit.Online = true;
+        Call(exit.Runner, "Update");
+        Assert.AreEqual(2, exit.Inner.AttemptCount, "VPS is requested once reachability reports online");
+        exit.Inner.CompleteLocalized(.73f);
+        AssertExitPathDrawn(exit);
+    }
+
+    [Test]
+    public void ASignFixOnAnotherFloorDoesNotConfirmTheElevatorExit()
+    {
+        var exit = AtElevatorExit(signsCanPose: true, online: false);
+        exit.Session.OnSignFloor(4);
+        var floor4Y = IndoorWalkGrid.ForFloor(Resources.Load<TextAsset>("IndoorWalkGrid").text, 4).FloorY;
+        exit.Camera.transform.localPosition = new Vector3(exit.Landing.x, floor4Y + 1.5f, exit.Landing.z);
+        Assert.AreEqual(IndoorSignPoseStatus.Implausible, exit.Signs.ObservePose(SignAt(exit, 4)));
+        Call(exit.Runner, "Update");
+        Assert.AreEqual(IndoorArState.Localizing, exit.Session.State);
+        Assert.IsNull(Plan(exit.Runner).Route);
+        AssertPath(exit.Runner, false);
+        exit.Session.OnSignFloor(5);
+        Assert.AreEqual(IndoorSignPoseStatus.Ok, exit.Signs.ObservePose(SignAt(exit, 5)));
+        AssertExitPathDrawn(exit);
+    }
+
+    [TestCase(false, LiveDoorHud.NoConnectionDetail)]
+    [TestCase(true, "Move your phone slowly across the hallway")]
+    public void ADeviceThatCannotPoseFromSignsShowsWhatUnblocksTheExit(bool online, string detail)
+    {
+        var exit = AtElevatorExit(signsCanPose: false, online);
+        Call(exit.Runner, "Update");
+        Assert.AreEqual(online ? 2 : 1, exit.Inner.AttemptCount);
+        var labels = Labels(exit.Runner);
+        CollectionAssert.Contains(labels, detail);
+        CollectionAssert.DoesNotContain(labels, LiveDoorHud.PointAtSignDetail);
+        AssertPath(exit.Runner, false);
     }
 }

@@ -55,6 +55,9 @@ namespace IndoorAr
         public bool CameraFrozen;
         public bool FloorBanner;
         public bool HasSignLocalizer;
+        public bool ElevatorExitPending;
+        public bool ElevatorExitOffline;
+        public bool SignsCanPose;
         public bool ScanTooFast;
 
         public IndoorGuidanceFrame(IndoorArSession session, Vector3 camera, Vector3 forward, float pinnedForS, int currentFloor = 0)
@@ -93,6 +96,8 @@ namespace IndoorAr
         public const string CameraFrozenDetail = "Close AR and open it again to restart.";
 
         public const string LookAtSignsTitle = "Look around at room signs";
+        public const string PointAtSignDetail = "Point camera at a room sign";
+        public const string NoConnectionDetail = "No connection — reconnect to continue the route";
 
         public static bool LocalizationFailed(IndoorArSession session) => session.LocalizationFailed;
 
@@ -173,6 +178,12 @@ namespace IndoorAr
                 if (view.WrongFloor) detail = view.Destination + " is on Floor " + view.Floor;
                 if (frame.HasSignLocalizer && frame.SignRoom == null) detail ??= "Point the camera at room signs as you walk";
                 if (slowScan && !frame.AwaitingSign) title = detail = null;
+            }
+            else if (frame.ElevatorExitPending && !frame.CameraFrozen)
+            {
+                title = "Finding your position";
+                detail = frame.SignsCanPose ? PointAtSignDetail
+                    : frame.ElevatorExitOffline ? NoConnectionDetail : "Move your phone slowly across the hallway";
             }
             else if (NeedsRouteInstruction(frame))
             {
