@@ -59,13 +59,22 @@ body{font:16px system-ui;margin:2rem;background:#151b23;color:#f0f4f9}
 article{margin-bottom:2rem} img{width:min(100%,720px);height:auto} a{color:#b4ddff}
 </style>
 <h1>Indoor route captures</h1>
-<p>Cyan shows the planned route. Purple shows the live floor ribbon. Amber shows the walker.</p>
+<p>Cyan shows the planned route. Purple shows the live floor ribbon. Amber shows the walker. Each floor ends with a first-person walk through the scan mesh with the ribbon, guide arrow and destination pin.</p>
 ");
                 EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
                 var camera = new GameObject("Gallery camera").AddComponent<Camera>();
                 camera.clearFlags = CameraClearFlags.SolidColor;
                 camera.backgroundColor = new Color(.10f, .13f, .18f);
                 camera.targetTexture = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32);
+                var walkCamera = new GameObject("First-person camera").AddComponent<Camera>();
+                walkCamera.clearFlags = CameraClearFlags.SolidColor;
+                walkCamera.backgroundColor = new Color(.38f, .44f, .50f);
+                walkCamera.fieldOfView = 60f;
+                walkCamera.nearClipPlane = .05f;
+                walkCamera.farClipPlane = 80f;
+                walkCamera.targetTexture = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32);
+                RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+                RenderSettings.ambientLight = new Color(.58f, .62f, .66f);
                 var light = new GameObject("Gallery light").AddComponent<Light>();
                 light.type = LightType.Directional;
                 light.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
@@ -91,6 +100,13 @@ article{margin-bottom:2rem} img{width:min(100%,720px);height:auto} a{color:#b4dd
 <img src=""{name}.png"" alt=""{kind} route still""> <img loading=""lazy"" src=""{name}.webp"" alt=""{kind} route animation"">
 </article>");
                     }
+                    var walk = routes.First(entry => entry.kind == "long");
+                    var walkName = $"f{floor.floor}-walk";
+                    Debug.Log($"[RouteGallery] {walkName}: {walk.route.Label}");
+                    CaptureWalk(folder, walkName, walkCamera, floor.floor, grid, walk.route);
+                    gallery.AppendLine($@"<article><h3>First-person walk · {WebUtility.HtmlEncode(walk.route.Label)}</h3>
+<img loading=""lazy"" src=""{walkName}.webp"" alt=""first-person walk through floor {floor.floor}"">
+</article>");
                     gallery.AppendLine("</section>");
                     Object.DestroyImmediate(overlay.GetComponent<MeshFilter>().sharedMesh);
                     Object.DestroyImmediate(overlay);
@@ -98,6 +114,7 @@ article{margin-bottom:2rem} img{width:min(100%,720px);height:auto} a{color:#b4dd
                 }
                 File.WriteAllText(Path.Combine(folder, "index.html"), gallery.ToString());
                 camera.targetTexture.Release();
+                walkCamera.targetTexture.Release();
                 Debug.Log("[RouteGallery] Saved " + folder);
                 EditorApplication.Exit(0);
             }
@@ -220,6 +237,66 @@ article{margin-bottom:2rem} img{width:min(100%,720px);height:auto} a{color:#b4dd
             {
                 Object.DestroyImmediate(line.gameObject);
                 Object.DestroyImmediate(walker);
+            }
+        }
+
+        static void CaptureWalk(string folder, string name, Camera camera, int floor, IndoorWalkGrid grid, Route route)
+        {
+            var pin = IndoorArRunner.CreatePin(null, out var amber, out var core);
+            var motion = pin.GetComponent<IndoorPinMotion>();
+            var end = route.Points[route.Points.Length - 1];
+            pin.position = new Vector3(end.x, grid.FloorY, end.z);
+            var hudObject = new GameObject("First-person HUD");
+            var hud = hudObject.AddComponent<IndoorHud>();
+            hud.Initialize(camera);
+            var canvas = hud.GetComponentInChildren<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceCamera;
+            canvas.planeDistance = .3f;
+            var view = MockIndoorRoute.Snapshot(IndoorHudPreview.DirectionToRoom, floor, IndoorArRunner.PinLabelAnchor(pin));
+            view.WorldPin = pin;
+            view.FollowingRoute = true;
+            using var ribbon = new IndoorRoutePath(null);
+            try
+            {
+                void Draw(float progress, string file)
+                {
+                    var distance = Mathf.Lerp(.8f, Mathf.Max(.8f, route.Length - 1.2f), progress);
+                    var foot = route.Sample(distance, out var forward);
+                    var eye = new Vector3(foot.x, grid.FloorY + 1.5f, foot.z);
+                    var ahead = route.Sample(Mathf.Min(distance + 2.5f, route.Length), out _);
+                    var look = new Vector3(ahead.x, eye.y, ahead.z) - eye;
+                    camera.transform.SetPositionAndRotation(eye,
+                        Quaternion.LookRotation(look.sqrMagnitude > .01f ? look : forward, Vector3.up));
+                    if (grid.TryNextWaypoint(route.Points, foot, LiveDoorHud.RouteLookAheadM, out var waypoint))
+                    {
+                        var origin = foot;
+                        if (!grid.IsWalkableAt(origin)) grid.TryApproach(origin, out origin);
+                        ribbon.Place(origin, waypoint, grid);
+                        view.ArrowYaw = GuidanceCue.ArrowYawDegrees(camera.transform.forward, camera.transform.position,
+                            new Vector3(waypoint.x, eye.y, waypoint.z));
+                    }
+                    else
+                    {
+                        ribbon.HideHallway();
+                        view.ArrowYaw = 0f;
+                    }
+                    view.DistanceM = Mathf.Max(0f, route.Length - distance);
+                    view.LabelAnchor = IndoorArRunner.PinLabelAnchor(pin);
+                    view.WorldPin = pin;
+                    hud.Show(view);
+                    motion.Apply(progress * IndoorPinMotion.PeriodSeconds);
+                    Canvas.ForceUpdateCanvases();
+                    SaveFrame(camera, file);
+                }
+
+                SaveAnimation(folder, name, 32, 250, 65, 4_000_000, Draw);
+            }
+            finally
+            {
+                Object.DestroyImmediate(hudObject);
+                Object.DestroyImmediate(pin.gameObject);
+                Object.DestroyImmediate(amber);
+                Object.DestroyImmediate(core);
             }
         }
 
