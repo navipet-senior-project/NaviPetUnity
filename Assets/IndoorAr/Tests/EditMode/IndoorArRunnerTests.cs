@@ -65,8 +65,8 @@ public class IndoorArRunnerTests
     static void AssertGuiding(IndoorArRunner runner)
     {
         var path = Field<IndoorRoutePath>(runner, "_path");
-        Assert.AreNotEqual(path != null && path.Root.activeInHierarchy && path.Root.GetComponent<MeshRenderer>().enabled,
-            ArrowVisible(runner), "exactly one of floor path or arrow");
+        var visible = path?.RefreshVisibility(Field<Camera>(runner, "arCamera")) == true;
+        Assert.AreNotEqual(visible, ArrowVisible(runner), "exactly one of floor path or arrow");
     }
 
     static bool ArrowVisible(IndoorArRunner runner)
@@ -1438,8 +1438,14 @@ public class IndoorArRunnerTests
         var position = new Vector3(11.375f, grid.FloorY + 1.5f, 21.5025f);
         camera.transform.localPosition = position + new Vector3(0f, 0f, -.1f);
         Call(runner, "UpdateHud");
-        var cached = Field<Vector3[]>(runner, "_route");
-        Assert.AreEqual(2, cached.Length);
+        var planned = Field<Vector3[]>(runner, "_route");
+        Assert.IsNotNull(planned);
+        // Isolate the clearance regression with the diagonal that grazes a blocked cell.
+        Assert.IsTrue(grid.TryApproach(door, out var snappedDoor));
+        var cached = new[] { planned[0], snappedDoor };
+        typeof(IndoorArRunner).GetField("_cachedHallway", BindingFlags.Instance | BindingFlags.NonPublic)
+            .SetValue(runner, cached);
+        Call(runner, "UpdateHud");
         var hud = Field<IndoorHud>(runner, "_hud");
         // The blocked cell snaps to the nearest walkable cell, so guidance continues instead of going blank.
         AssertGuiding(runner);

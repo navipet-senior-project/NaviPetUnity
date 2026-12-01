@@ -106,6 +106,137 @@ public class IndoorWalkGridTests
     static Vector3 Door(string room) => IndoorRoomIdentityMatcher.MatchSign(room, Directory).Landmark.DoorPositionInMap;
 
     [Test]
+    public void RotatedFloorRoundTripsCellsAndChecksTheRibbonInItsOwnFrame()
+    {
+        const string json = "{\"floors\":[{\"floor\":1,\"cell\":1,\"originX\":10,\"originZ\":20,"
+            + "\"hallwayAngleDeg\":30,\"width\":3,\"height\":3,\"rows\":[\"111\",\"001\",\"001\"]}]}";
+        var grid = IndoorWalkGrid.ForFloor(json, 1);
+        var origin = new Vector3(10f, 0f, 20f);
+        var yaw = Quaternion.Euler(0f, 30f, 0f);
+        var start = origin + yaw * new Vector3(.5f, 0f, .5f);
+        var corner = origin + yaw * new Vector3(2.5f, 0f, .5f);
+        var goal = origin + yaw * new Vector3(2.5f, 0f, 2.5f);
+
+        Assert.That(Vector3.Distance(goal, grid.CenterOf(2, 2)), Is.LessThan(1e-5f));
+        Assert.AreEqual((2, 2), (grid.ColumnOf(goal), grid.RowOf(goal)));
+        Assert.IsTrue(grid.TrySnap(goal, out var column, out var row));
+        Assert.AreEqual((2, 2), (column, row));
+        Assert.IsTrue(grid.TryRoute(start, goal, out var route));
+        Assert.AreEqual(3, route.Length);
+        Assert.That(Vector3.Distance(corner, route[1]), Is.LessThan(1e-5f));
+        Assert.IsTrue(grid.IsRibbonClear(start, corner, .7f));
+        Assert.IsFalse(grid.IsRibbonClear(start, corner, 1.1f));
+    }
+
+    [Test]
+    public void OpenRoomRouteHasOnlyAxisAlignedLegs()
+    {
+        var grid = Corner("11111", "11111", "11111", "11111", "11111");
+        Assert.IsTrue(grid.TryRoute(grid.CenterOf(0, 0), grid.CenterOf(4, 4), out var route));
+        Assert.GreaterOrEqual(route.Length, 3);
+        AssertAxisAlignedAndWalkable(grid, route, 0f, 1f, "open room");
+    }
+
+    [Test]
+    public void WideHallwayRouteRunsDownTheCenter()
+    {
+        var walkable = new string('1', 40);
+        var wall = new string('0', 40);
+        var grid = Corner(wall, walkable, walkable, walkable, walkable, walkable, wall);
+        Assert.IsTrue(grid.TryRoute(grid.CenterOf(1, 2), grid.CenterOf(38, 4), out var route));
+        var longLeg = Enumerable.Range(1, route.Length - 1)
+            .Single(i => Mathf.Abs(route[i].x - route[i - 1].x) > 30f);
+        Assert.AreEqual(3.5f, route[longLeg - 1].z);
+        Assert.AreEqual(3.5f, route[longLeg].z);
+    }
+
+    [Test]
+    public void FewerTurnsWinOverAShorterZigzag()
+    {
+        var grid = Corner(
+            "111111111",
+            "100000001",
+            "100000001",
+            "111000111",
+            "001110100",
+            "000011100");
+        Assert.IsTrue(grid.TryRoute(grid.CenterOf(0, 3), grid.CenterOf(8, 3), out var route));
+        CollectionAssert.AreEqual(new[] { grid.CenterOf(0, 3), grid.CenterOf(0, 0),
+            grid.CenterOf(8, 0), grid.CenterOf(8, 3) }, route);
+    }
+
+    [TestCase(1)]
+    [TestCase(2)]
+    [TestCase(3)]
+    [TestCase(4)]
+    [TestCase(5)]
+    public void EveryConnectedDoorPairHasAxisAlignedWalkableLegs(int floor)
+    {
+        var data = JsonUtility.FromJson<IndoorWalkGridData>(Scan).floors.Single(f => f.floor == floor);
+        var grid = IndoorWalkGrid.ForFloor(Scan, floor);
+        var doors = IndoorRoomIdentityMatcher.FloorMarkers(Directory, floor).Where(m => m.Type == "door").ToArray();
+        var connected = 0;
+        foreach (var from in doors)
+            foreach (var to in doors)
+            {
+                if (from.Id == to.Id || !grid.TryRoute(from.PositionInMap, to.PositionInMap, out var route)) continue;
+                AssertAxisAlignedAndWalkable(grid, route, data.hallwayAngleDeg, data.cell, $"{from.Id} to {to.Id}");
+                connected++;
+            }
+        Assert.Greater(connected, 0, $"Floor {floor} has connected doors");
+    }
+
+    static void AssertAxisAlignedAndWalkable(IndoorWalkGrid grid, Vector3[] route, float angle, float cell, string label)
+    {
+        var inverseYaw = Quaternion.Euler(0f, -angle, 0f);
+        for (var i = 1; i < route.Length; i++)
+        {
+            var delta = inverseYaw * (route[i] - route[i - 1]);
+            Assert.That(Mathf.Min(Mathf.Abs(delta.x), Mathf.Abs(delta.z)), Is.LessThan(1e-4f), $"{label}, leg {i}");
+            var samples = Mathf.Max(1, Mathf.CeilToInt(delta.magnitude / (cell * .25f)));
+            for (var j = 0; j <= samples; j++)
+            {
+                var point = Vector3.Lerp(route[i - 1], route[i], j / (float)samples);
+                Assert.IsTrue(grid.IsWalkableAt(point), $"{label}, leg {i} leaves the floor at {point}");
+            }
+        }
+    }
+
+    [TestCase(0f, 0f, 4)]
+    [TestCase(.08f, .08f, 2)]
+    [TestCase(.08f, 0f, 3)]
+    [TestCase(0f, .08f, 3)]
+    public void StraightHallwayUsesPerpendicularStepsOnlyAtHalfAMeterOrMore(
+        float startInset, float goalInset, int waypoints)
+    {
+        var wall = new string('0', 40);
+        var walkable = new string('1', 40);
+        var grid = IndoorWalkGrid.ForFloor(JsonUtility.ToJson(new IndoorWalkGridData
+        {
+            floors = new[]
+            {
+                new IndoorWalkFloor
+                {
+                    floor = 1, cell = .25f, width = 40, height = 7,
+                    rows = new[] { wall, walkable, walkable, walkable, walkable, walkable, wall }
+                }
+            }
+        }), 1);
+        var start = grid.CenterOf(4, 1) + new Vector3(.04f, 1.6f, startInset);
+        var door = grid.CenterOf(35, 1) + new Vector3(-.04f, .5f, goalInset);
+
+        Assert.IsTrue(grid.TryRoute(start, door, out var route));
+        Assert.AreEqual(waypoints, route.Length);
+        var startFoot = new Vector3(start.x, grid.FloorY, .875f);
+        var doorFoot = new Vector3(door.x, grid.FloorY, .875f);
+        Assert.AreEqual(startFoot, route[startInset == 0f ? 1 : 0]);
+        Assert.AreEqual(doorFoot, route[goalInset == 0f ? route.Length - 2 : route.Length - 1]);
+        if (startInset == 0f) Assert.AreEqual(new Vector3(start.x, grid.FloorY, start.z), route[0]);
+        if (goalInset == 0f) Assert.AreEqual(new Vector3(door.x, grid.FloorY, door.z), route[^1]);
+        AssertAxisAlignedAndWalkable(grid, route, 0f, .25f, "sideways steps");
+    }
+
+    [Test]
     public void RouteGoesAroundTheWallInsteadOfThroughIt()
     {
         var hall = Hall();
@@ -324,20 +455,17 @@ public class IndoorWalkGridTests
         {
             Assert.AreEqual(178, x);
             Assert.AreEqual(85, z);
-            Assert.AreEqual(2, route.Length);
+            Assert.IsTrue(grid.TryApproach(Door("VEC136"), out var snappedDoor));
+            var direct = new[] { grid.CenterOf(x, z), snappedDoor };
             var crossesBlockedCell = false;
             for (var i = 0; i <= 10000; i++)
             {
-                var point = Vector3.Lerp(camera, route[1], i / 10000f);
+                var point = Vector3.Lerp(camera, direct[1], i / 10000f);
                 crossesBlockedCell |= grid.ColumnOf(point.x) == 178 && grid.RowOf(point.z) == 84;
             }
             Assert.IsTrue(crossesBlockedCell);
             Assert.IsFalse(grid.IsWalkable(178, 84));
-        }
-        if (floor == 1)
-        {
-            Assert.IsFalse(grid.TryNextWaypoint(route, camera, 1f, out _));
-            return;
+            Assert.IsFalse(grid.TryNextWaypoint(direct, camera, 1f, out _));
         }
         Assert.IsTrue(grid.TryNextWaypoint(route, camera, 1f, out var target));
         for (var i = 0; i <= 1000; i++)
@@ -395,6 +523,40 @@ public class IndoorWalkGridTests
         // Still on the first leg, the corner is ahead and is chosen.
         Assert.IsTrue(grid.TryNextWaypoint(route, new Vector3(2.5f, 1.5f, .5f), 1f, out var target));
         Assert.AreEqual(route[1], target);
+    }
+
+    [TestCase(1.01f, 1)]
+    [TestCase(.99f, 2)]
+    public void ArrowTargetsTheNextCornerAndAdvancesWithinOneMetre(float distance, int expectedIndex)
+    {
+        var grid = Corner("11111", "11111", "11111", "11111", "11111");
+        var route = new[] { grid.CenterOf(0, 0), grid.CenterOf(4, 0), grid.CenterOf(4, 4) };
+        var camera = route[1] - Vector3.right * distance + Vector3.up * 1.5f;
+
+        Assert.IsTrue(grid.TryNextWaypoint(route, camera, LiveDoorHud.RouteLookAheadM, out var target));
+        Assert.AreEqual(route[expectedIndex], target);
+    }
+
+    [Test]
+    public void ArrowDoesNotSkipABlockedCornerToAVisibleGoal()
+    {
+        var grid = Corner("11111", "11001", "11111", "11111", "11111");
+        var route = new[] { grid.CenterOf(0, 0), grid.CenterOf(4, 0), grid.CenterOf(4, 4) };
+        var camera = new Vector3(2.5f, 1.5f, 2.25f);
+
+        Assert.IsTrue(grid.TryNextWaypoint(new[] { camera, route[2] }, camera, 1f, out _), "the goal is visible");
+        Assert.IsFalse(grid.TryNextWaypoint(route, camera, 1f, out _), "the next corner is blocked");
+    }
+
+    [Test]
+    public void ArrowAdvancesOnlyOneCornerWhenSeveralAreWithinReach()
+    {
+        var grid = Corner("11111", "11111", "11111", "11111", "11111");
+        var route = new[] { new Vector3(.5f, 0f, .5f), new Vector3(2.5f, 0f, .5f),
+            new Vector3(2.5f, 0f, 1f), new Vector3(3f, 0f, 1f), new Vector3(3f, 0f, 4.5f) };
+
+        Assert.IsTrue(grid.TryNextWaypoint(route, new Vector3(2f, 1.5f, .5f), 1f, out var target));
+        Assert.AreEqual(route[2], target);
     }
 
     [Test]

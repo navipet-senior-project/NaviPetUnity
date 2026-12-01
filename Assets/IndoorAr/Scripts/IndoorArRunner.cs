@@ -632,7 +632,7 @@ namespace IndoorAr
                 ShowRouteInstruction(view);
             view.FloorBanner = _floorBanner.Update(view.CurrentFloor, Time.unscaledDeltaTime);
             NoteRoute(view);
-            UpdatePath(view, route, grid);
+            UpdatePath(view, route, grid, cameraInMap);
             UpdatePin(view, route == null ? currentFloor : _routeFloor);
             if (view.State == IndoorHudState.Scanning && _signFirst != null && _session.SignRoom == null)
                 view.DetailOverride ??= "Point the camera at room signs as you walk";
@@ -805,7 +805,7 @@ namespace IndoorAr
         }
 
         // The floor path follows the same clear route the arrow would aim along; with none, nothing is drawn.
-        void UpdatePath(IndoorHudView view, Vector3[] route, IndoorWalkGrid grid)
+        void UpdatePath(IndoorHudView view, Vector3[] route, IndoorWalkGrid grid, Vector3 cameraInMap)
         {
             if (!view.FollowingRoute || view.RouteBlocked || view.State != IndoorHudState.Straight)
             {
@@ -814,7 +814,7 @@ namespace IndoorAr
             }
             _path ??= new IndoorRoutePath(_localizer.MapSpace);
             if (_stairWaypoint >= 0) _path.HideHallway();
-            else _path.Place(view.RouteStart, route[view.RouteWaypointIndex], grid);
+            else _path.PlaceHallway(cameraInMap, route, grid);
             _path.SetStairs(view.FloorChange == "stairs" ? _stairsRoute.Points : null);
         }
 

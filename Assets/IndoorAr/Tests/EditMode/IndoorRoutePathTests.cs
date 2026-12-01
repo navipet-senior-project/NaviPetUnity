@@ -62,6 +62,45 @@ namespace IndoorAr.Tests
             Assert.IsFalse(_path.Root.activeSelf);
         }
 
+        [TestCase(1.5f, .5f, 2)]
+        [TestCase(7f, .5f, 2)]
+        [TestCase(7f, .75f, 3)]
+        [TestCase(7f, -.75f, 3)]
+        public void HallwayRibbonProjectsOntoTheCurrentLegAndPreviewsTheTurn(
+            float followingLength, float offset, int segments)
+        {
+            var corner = Vector3.forward * 5f;
+            var route = new[] { Vector3.zero, corner, corner + Vector3.right * followingLength };
+            var foot = new Vector3(0f, 0f, 4.2f);
+            var camera = foot + new Vector3(offset, 1.6f, 0f);
+
+            _path.PlaceHallway(camera, route);
+
+            var ribbons = _map.GetComponentsInChildren<MeshRenderer>().Select(r => r.transform).ToArray();
+            Assert.AreEqual(segments, ribbons.Length);
+            AssertSegment(foot, corner);
+            AssertSegment(corner, corner + Vector3.right * Mathf.Min(3f, followingLength));
+            if (segments == 3)
+            {
+                camera.y = 0f;
+                AssertSegment(camera, foot);
+            }
+
+            _path.PlaceHallway(corner + Vector3.right, route);
+            Assert.AreEqual(1, _map.GetComponentsInChildren<MeshRenderer>().Length);
+            _path.HideHallway();
+            Assert.IsEmpty(_map.GetComponentsInChildren<MeshRenderer>());
+
+            void AssertSegment(Vector3 start, Vector3 end)
+            {
+                start += Vector3.up * IndoorRoutePath.LiftM;
+                end += Vector3.up * IndoorRoutePath.LiftM;
+                var segment = ribbons.Single(t => Vector3.Distance(t.TransformPoint(Vector3.zero), start) < 1e-4f);
+                Assert.That(Vector3.Distance(segment.TransformPoint(Vector3.forward), end), Is.LessThan(1e-4f));
+                Assert.AreEqual(.7f, segment.localScale.x, 1e-4f);
+            }
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void StairRibbonKeepsBothEndpointHeights(bool descent)
