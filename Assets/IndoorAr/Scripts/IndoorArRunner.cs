@@ -26,7 +26,7 @@ namespace IndoorAr
         [SerializeField] Camera arCamera;
         // Room-sign OCR while AR localizes. Off keeps the MultiSet-only flow and stops OCR.
         [SerializeField] bool signLocalization = true;
-        // The shipped scene gets its pose from MultiSet. SignFirst remains available for calibration.
+        // The shipped scene uses MultiSet for the first fix. A calibrated sign can also fix an elevator exit.
         [SerializeField] IndoorLocalizationMode localizationMode = IndoorLocalizationMode.MultiSet;
 
         IIndoorArLocalizer _localizer;
@@ -70,6 +70,7 @@ namespace IndoorAr
         readonly HashSet<int> _sessionAttempts = new HashSet<int>();
         IndoorRoutePlan _plan;
         int _elevatorHintFloor;
+        bool _elevatorExitPending;
         // Supported floors, parsed once per session: routing and both pose gates read them every frame.
         Dictionary<int, IndoorWalkGrid> _grids;
         (int Floor, float Y)[] _floorHeights;
@@ -93,6 +94,8 @@ namespace IndoorAr
         internal delegate bool PressureRead(out float hpa, out double capturedAtS);
         internal PressureRead ReadPressure { get; set; } = IndoorArPressure.TryRead;
         internal Func<double> RequestClock { get; set; } = IndoorArBridge.RequestClock;
+        // Platform reachability: interface state only, so a captive portal reads as online and hits the VPS timeout.
+        internal Func<bool> NetworkReachable { get; set; } = () => Application.internetReachability != NetworkReachability.NotReachable;
 
         public void Configure(MonoBehaviour localizer, GameObject pinPrefab, Camera camera)
         {
@@ -109,11 +112,17 @@ namespace IndoorAr
         IEnumerator Start()
         {
             _localizer = (IIndoorArLocalizer)localizerBehaviour;
-            if (localizationMode == IndoorLocalizationMode.SignFirst)
-            {
+            var signFirst = localizationMode == IndoorLocalizationMode.SignFirst;
+            if (signLocalization || signFirst)
                 _signCalibration ??= IndoorSignCalibration.Parse(Resources.Load<TextAsset>("IndoorSignCalibration")?.text);
-                _localizer = _signFirst = new SignFirstLocalizer(_localizer, _signCalibration, signLocalization)
+            if (signFirst || signLocalization && _signCalibration.CanPose(SystemInfo.deviceModel))
+                _localizer = _signFirst = new SignFirstLocalizer(_localizer, _signCalibration, signFirst && signLocalization)
                     { CandidatePoseValidator = IsCandidateSignPoseAllowed };
+            if (localizerBehaviour is MultiSetLocalizer multiSet)
+            {
+                var trackingReady = multiSet.TrackingReady;
+                // The SDK can drain a queued request before this runner's Update notices lost reachability.
+                multiSet.TrackingReady = () => trackingReady() && (!_elevatorExitPending || NetworkReachable());
             }
             _localizer.CandidatePoseValidator = IsCandidateMultiSetPoseAllowed;
             _localizer.HintProvider = FloorHint;
@@ -262,9 +271,12 @@ namespace IndoorAr
                 _session.OnPressure(hpa, capturedAtS);
             if (BackPressed()) OnHudExit();
             if (_session.State != IndoorArState.Init) NoteArReady();
-            if (_localizeWhenTracking && _session.State == IndoorArState.Localizing
-                && ARSession.state == ARSessionState.SessionTracking) RequestLocalization();
             var tracking = ARSession.state == ARSessionState.SessionTracking;
+            if (_session.State == IndoorArState.Localizing
+                && (_localizeWhenTracking && tracking
+                    || _elevatorExitPending && _session.ElevatorExitOffline == NetworkReachable()
+                    || !_elevatorExitPending && NeedsElevatorExitFix()))
+                RequestLocalization();
             var pinnedBeforeLoss = _session.State == IndoorArState.Pinned;
             if (pinnedBeforeLoss && !tracking)
             {
@@ -329,17 +341,28 @@ namespace IndoorAr
 
         void RequestLocalization()
         {
-            // On device MultiSet never answered a frame sent before ARKit tracked, and that query holds the process lock.
-            // The session timeouts keep running while this waits, so a session that never tracks still fails on schedule.
+            _elevatorExitPending |= NeedsElevatorExitFix();
+            if (_elevatorExitPending && !NetworkReachable())
+            {
+                _localizeWhenTracking = false;
+                if (!_session.ElevatorExitOffline)
+                {
+                    _session.SetElevatorExitOffline(true);
+                    if (_signFirst != null) _signFirst.LocalizeElevatorExit(false);
+                    else _localizer.DropQueuedFallback();
+                }
+                return;
+            }
+            // MultiSet must wait for tracking. After an offline exit, keep the sign window open until VPS can start.
             _localizeWhenTracking = ARSession.state != ARSessionState.SessionTracking;
             if (_localizeWhenTracking) return;
+            _session.SetElevatorExitOffline(false);
             _baseline?.NoteAttemptStarted(NowMs());
             if (!Application.isEditor)
                 Debug.Log($"[IndoorAr] localization attempt={_session.Queries + 1} elapsedMs={(long)((Time.realtimeSinceStartup - _sessionStarted) * 1000)}");
-            var elevatorExit = NeedsElevatorExitFix();
             if (!_localizer.SamplesFloorHintOnDispatch)
-                _elevatorHintFloor = elevatorExit ? _plan.ElevatorLeg.To : 0;
-            if (elevatorExit) _localizer.LocalizeElevatorExit();
+                _elevatorHintFloor = NeedsElevatorExitFix() ? _plan.ElevatorLeg.To : 0;
+            if (_elevatorExitPending) _localizer.LocalizeElevatorExit();
             else _localizer.Localize();
             LogBaseline();
         }
@@ -357,16 +380,22 @@ namespace IndoorAr
 
         void OnLocalizedObserved(float? confidence)
         {
-            if (_signFirst?.FromSigns == true)
-                LogLocalizationResult(CameraInMap().y, "unavailable", confidence);
-            if (RejectMultiSetFloorConflict(CameraInMap())) return;
+            var fromSigns = _signFirst?.FromSigns == true;
+            var cameraInMap = CameraInMap();
+            if (fromSigns) LogLocalizationResult(cameraInMap.y, "unavailable", confidence);
+            else
+            {
+                if (_session.ElevatorExitOffline) return;
+                if (RejectMultiSetFloorConflict(cameraInMap)) return;
+            }
             var wasPinned = _session.WasPinned;
             var wasLocalizing = _session.State == IndoorArState.Localizing;
             _session.OnLocalized(confidence);
             if (wasPinned && wasLocalizing && _session.State == IndoorArState.Pinned)
             {
-                if (_signFirst?.FromSigns != true)
-                    _plan.ElevatorLeg?.ConfirmExit(_elevatorHintFloor, _session.PoseFloor(CameraInMap().y, _floorHeights));
+                var hintedFloor = fromSigns ? _session.EvidenceFloor : _elevatorHintFloor;
+                if (_plan.ElevatorLeg?.ConfirmExit(hintedFloor, _session.PoseFloor(cameraInMap.y, _floorHeights)) == true)
+                    _elevatorExitPending = false;
                 if (_plan.StartFloor > 0) _pinnedFor = LiveDoorHud.LocationFoundHoldS;
                 NoteRepin();
             }
@@ -434,23 +463,24 @@ namespace IndoorAr
                 var cameraInMap = CameraInMap();
                 var climbing = ARSession.state == ARSessionState.SessionTracking
                     && _plan.StairProgressAt(cameraInMap).OnStairs;
-                if (!climbing && RejectMultiSetFloorConflict(cameraInMap))
+                if (NeedsElevatorExitFix()) _session.OnElevatorArrival();
+                else if (!climbing && _signFirst?.FromSigns != true && RejectMultiSetFloorConflict(cameraInMap))
                 {
-                    // A corrected starting floor needs a new plan. The anticipated elevator exit reuses its saved leg.
-                    if (!NeedsElevatorExitFix()) ResetRoutePlan();
+                    // A corrected starting floor needs a new plan.
+                    ResetRoutePlan();
                     _session.OnTrackingLost();
                 }
             }
+            else if (_session.State == IndoorArState.Localizing && !_elevatorExitPending && NeedsElevatorExitFix())
+                RequestLocalization();
             _session.OnSignInView();
-            if (roomInView && _signFirst != null && observation != null && observation.RoomId == _signs.Confirmed.Id)
+            if (roomInView && _signFirst != null && observation != null && observation.RoomId == _signs.Confirmed.Id
+                && (localizationMode == IndoorLocalizationMode.SignFirst || _elevatorExitPending))
                 ObserveSignPose(observation);
         }
 
         bool RejectMultiSetFloorConflict(Vector3 cameraInMap)
         {
-            var fromMultiSet = localizationMode == IndoorLocalizationMode.MultiSet
-                || _signFirst != null && !_signFirst.FromSigns;
-            if (!fromMultiSet) return false;
             if (!_session.PoseConflictsWithSign(cameraInMap.y, _floorHeights)) return false;
             var poseFloor = _session.PoseFloor(cameraInMap.y, _floorHeights);
             if (poseFloor > 0 && _session.TrustedStartFloor > 0)
@@ -468,7 +498,11 @@ namespace IndoorAr
         bool IsCandidateSignPoseAllowed(Vector3 cameraInMap)
         {
             if (_session == null || _session.State is not (IndoorArState.Localizing or IndoorArState.Pinned)) return false;
-            return !NeedsElevatorExitFix() && !_session.PoseConflictsWithSign(cameraInMap.y, _floorHeights);
+            if (_elevatorExitPending)
+                return NeedsElevatorExitFix()
+                    && _session.PoseFloor(cameraInMap.y, _floorHeights) == _plan.ElevatorLeg.To;
+            return localizationMode == IndoorLocalizationMode.SignFirst
+                && !NeedsElevatorExitFix() && !_session.PoseConflictsWithSign(cameraInMap.y, _floorHeights);
         }
 
         bool NeedsElevatorExitFix() => _plan?.ElevatorLeg is { AwaitingExit: true } elevator
@@ -495,7 +529,10 @@ namespace IndoorAr
         bool IsCandidateMultiSetPoseAllowed(Transform candidateMapSpace)
         {
             if (_session == null || _session.State != IndoorArState.Localizing || arCamera == null) return false;
-            return !RejectMultiSetFloorConflict(candidateMapSpace.InverseTransformPoint(arCamera.transform.position));
+            var cameraInMap = candidateMapSpace.InverseTransformPoint(arCamera.transform.position);
+            if (_elevatorExitPending && (!NetworkReachable() || !NeedsElevatorExitFix()
+                || _session.PoseFloor(cameraInMap.y, _floorHeights) != _plan.ElevatorLeg.To)) return false;
+            return !RejectMultiSetFloorConflict(cameraInMap);
         }
 
         // Poses the map from a sign validated on this device. Logs the status and solve time, never the pose.
@@ -592,7 +629,10 @@ namespace IndoorAr
             {
                 Leg = new IndoorGuidanceLeg(_plan, grid),
                 CameraFrozen = _frozenCamera.Frozen,
-                HasSignLocalizer = _signFirst != null,
+                HasSignLocalizer = localizationMode == IndoorLocalizationMode.SignFirst,
+                ElevatorExitPending = _elevatorExitPending && _session.State == IndoorArState.Localizing,
+                ElevatorExitOffline = _session.ElevatorExitOffline,
+                SignsCanPose = signLocalization && _signFirst?.SignsCanPose == true,
                 ScanTooFast = SampleScanMotion(),
             };
             frame.FloorBanner = _floorBanner.Update(frame.CurrentFloor, Time.unscaledDeltaTime);
@@ -617,6 +657,7 @@ namespace IndoorAr
         {
             _plan.Reset();
             _elevatorHintFloor = 0;
+            _elevatorExitPending = false;
         }
 
         Vector3[] Route(Vector3 cameraInMap)

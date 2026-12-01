@@ -33,7 +33,7 @@ namespace IndoorAr
         void Authenticate();
         /// <summary>Starts one localization attempt against MapCode in MapSet mode.</summary>
         void Localize();
-        /// <summary>Starts an elevator-exit fix without waiting for room signs.</summary>
+        /// <summary>Starts an elevator-exit fix and requests VPS without a sign hold.</summary>
         void LocalizeElevatorExit();
         void AbandonPending();
         void DropQueuedFallback();

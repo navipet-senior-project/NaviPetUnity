@@ -93,6 +93,7 @@ namespace IndoorAr
         public bool WasPinned { get; private set; }
         /// <summary>The last attempt pair found no pose. The HUD shows the failure card while the next pair runs.</summary>
         public bool LocalizationFailed { get; private set; }
+        internal bool ElevatorExitOffline { get; private set; }
         public bool ReadyToDeliver => State == IndoorArState.Done && _failureHoldLeftS <= 0f;
         public string ErrorCode { get; private set; }
         public string ResultJson { get; private set; }
@@ -180,6 +181,7 @@ namespace IndoorAr
         {
             if (State != IndoorArState.Localizing) return;
             State = IndoorArState.Pinned;
+            ElevatorExitOffline = false;
             LocalizationFailed = false;
             _confidence = confidence;
             WasPinned = true;
@@ -274,7 +276,7 @@ namespace IndoorAr
 
         public void OnNotLocalized()
         {
-            if (State != IndoorArState.Localizing) return;
+            if (State != IndoorArState.Localizing || ElevatorExitOffline) return;
             _noPose = true;
             if (!_retried) _retryAtS = Math.Min(_retryAtS, _localizingS + NoPoseRetryS);
         }
@@ -322,7 +324,7 @@ namespace IndoorAr
         /// </summary>
         public void OnSignInView()
         {
-            if (State != IndoorArState.Localizing || !_noPose || _retried) return;
+            if (State != IndoorArState.Localizing || ElevatorExitOffline || !_noPose || _retried) return;
             _retried = true;
             _noPose = false;
             _localizingS = 0f;
@@ -338,6 +340,15 @@ namespace IndoorAr
         internal void OnElevatorArrival()
         {
             if (State == IndoorArState.Pinned) StartLocalizing();
+        }
+
+        internal void SetElevatorExitOffline(bool offline)
+        {
+            if (ElevatorExitOffline == offline) return;
+            ElevatorExitOffline = offline;
+            if (!offline) return;
+            LocalizationFailed = false;
+            ResetLocalizationRetry();
         }
 
         public void Tick(float dt)
@@ -363,7 +374,7 @@ namespace IndoorAr
                 }
                 return;
             }
-            if (State != IndoorArState.Localizing) return;
+            if (State != IndoorArState.Localizing || ElevatorExitOffline) return;
             if (AwaitingSign)
             {
                 _signWaitS -= dt;
@@ -428,10 +439,7 @@ namespace IndoorAr
         {
             State = IndoorArState.Localizing;
             _trackedFloor = 0;
-            _localizingS = 0f;
-            _retried = false;
-            _retryAtS = LocalizeTimeoutS;
-            _noPose = false;
+            ResetLocalizationRetry();
             // First fix: give a sign up to firstFixWaitS so the first request can be hinted.
             if (_firstFixWaitS > 0f && Queries == 0 && !WasPinned && Fusion.Floor(PressureClock()) <= 0)
             {
@@ -439,6 +447,14 @@ namespace IndoorAr
                 return;
             }
             LocalizeRequested?.Invoke();
+        }
+
+        void ResetLocalizationRetry()
+        {
+            _localizingS = 0f;
+            _retried = false;
+            _retryAtS = LocalizeTimeoutS;
+            _noPose = false;
         }
 
         void FinishError(string code) => Finish(IndoorArContract.Error(code, Queries, ElapsedMs), code);
