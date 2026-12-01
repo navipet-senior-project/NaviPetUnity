@@ -20,13 +20,10 @@ namespace IndoorAr
         public static bool LocalizationFailed(IndoorArSession session) => session.LocalizationFailed;
 
         public static bool AuthFailed(IndoorArSession session) =>
-            session.State == IndoorArState.Done
-            && session.ResultJson != null
-            && session.ResultJson.Contains("\"errorCode\":\"MULTISET_AUTH\"");
+            session.ErrorCode == IndoorArContract.MultisetAuth;
 
         public static bool StepFreeUnavailable(IndoorArSession session) =>
-            session.State == IndoorArState.Done && session.ResultJson != null
-            && session.ResultJson.Contains("\"errorCode\":\"STEP_FREE_UNVERIFIED\"");
+            session.ErrorCode == IndoorArContract.StepFreeUnverified;
 
         /// <param name="route">Hallway or stair waypoints in the MapSet frame, or null for none.</param>
         /// <param name="floorChange">"stairs" or "elevator" while following a connector to another floor.</param>
