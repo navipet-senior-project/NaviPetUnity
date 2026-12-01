@@ -454,9 +454,8 @@ namespace IndoorAr
         }
 
         /// <summary>
-        /// Selects a reachable waypoint ahead, advancing nearby waypoints only with grid clearance from the camera.
-        /// A camera in a blocked cell is checked from the nearest
-        /// walkable cell instead. Returns false when no such waypoint has a clear segment.
+        /// Targets the corner at the end of the current leg. Within reach of that corner, advances one waypoint
+        /// if its segment is clear. A camera in a blocked cell is checked from the nearest walkable cell.
         /// </summary>
         public bool TryNextWaypoint(Vector3[] route, Vector3 camera, float lookAhead, out Vector3 waypoint) =>
             TryNextWaypoint(route, camera, lookAhead, out waypoint, out _);
@@ -480,11 +479,9 @@ namespace IndoorAr
             origin = camera;
             if (route == null || route.Length < 2) return false;
             if (!IsWalkableAt(camera) && !TryApproach(camera, out origin)) return false;
-            var ahead = FirstAhead(route, camera);
-            var next = ahead;
-            while (next < route.Length && !LineIsClear(origin, route[next])) next++;
-            if (next == route.Length) return false;
-            while (next < route.Length - 1
+            var next = FirstAhead(route, camera);
+            if (!LineIsClear(origin, route[next])) return false;
+            if (next < route.Length - 1
                 && new Vector2(route[next].x - camera.x, route[next].z - camera.z).magnitude <= lookAhead
                 && LineIsClear(origin, route[next + 1])) next++;
             waypoint = route[next];

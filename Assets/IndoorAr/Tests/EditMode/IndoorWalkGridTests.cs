@@ -541,6 +541,40 @@ public class IndoorWalkGridTests
         Assert.AreEqual(route[1], target);
     }
 
+    [TestCase(1.01f, 1)]
+    [TestCase(.99f, 2)]
+    public void ArrowTargetsTheNextCornerAndAdvancesWithinOneMetre(float distance, int expectedIndex)
+    {
+        var grid = Corner("11111", "11111", "11111", "11111", "11111");
+        var route = new[] { grid.CenterOf(0, 0), grid.CenterOf(4, 0), grid.CenterOf(4, 4) };
+        var camera = route[1] - Vector3.right * distance + Vector3.up * 1.5f;
+
+        Assert.IsTrue(grid.TryNextWaypoint(route, camera, LiveDoorHud.RouteLookAheadM, out var target));
+        Assert.AreEqual(route[expectedIndex], target);
+    }
+
+    [Test]
+    public void ArrowDoesNotSkipABlockedCornerToAVisibleGoal()
+    {
+        var grid = Corner("11111", "11001", "11111", "11111", "11111");
+        var route = new[] { grid.CenterOf(0, 0), grid.CenterOf(4, 0), grid.CenterOf(4, 4) };
+        var camera = new Vector3(2.5f, 1.5f, 2.25f);
+
+        Assert.IsTrue(grid.TryNextWaypoint(new[] { camera, route[2] }, camera, 1f, out _), "the goal is visible");
+        Assert.IsFalse(grid.TryNextWaypoint(route, camera, 1f, out _), "the next corner is blocked");
+    }
+
+    [Test]
+    public void ArrowAdvancesOnlyOneCornerWhenSeveralAreWithinReach()
+    {
+        var grid = Corner("11111", "11111", "11111", "11111", "11111");
+        var route = new[] { new Vector3(.5f, 0f, .5f), new Vector3(2.5f, 0f, .5f),
+            new Vector3(2.5f, 0f, 1f), new Vector3(3f, 0f, 1f), new Vector3(3f, 0f, 4.5f) };
+
+        Assert.IsTrue(grid.TryNextWaypoint(route, new Vector3(2f, 1.5f, .5f), 1f, out var target));
+        Assert.AreEqual(route[2], target);
+    }
+
     [Test]
     public void CameraInABlockedCellSteersFromTheNearestWalkableCell()
     {

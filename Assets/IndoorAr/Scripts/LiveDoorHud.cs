@@ -10,7 +10,7 @@ namespace IndoorAr
     public static class LiveDoorHud
     {
         public const float LocationFoundHoldS = 1.5f;
-        // The arrow aims at the first route point at least this far away, so it does not flip at a corner point.
+        // Reach distance for advancing from a corner to the following waypoint.
         public const float RouteLookAheadM = 1f;
         public const string CameraFrozenTitle = "Camera stopped updating";
         public const string CameraFrozenDetail = "Close AR and open it again to restart.";
