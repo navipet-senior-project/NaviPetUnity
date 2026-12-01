@@ -22,6 +22,7 @@ namespace IndoorAr.Editor
         sealed class Route
         {
             public string Label;
+            public string Destination;
             public Vector3[] Points;
             public float Length => IndoorWalkGrid.LengthM(Points);
 
@@ -133,7 +134,12 @@ article{margin-bottom:2rem} img{width:min(100%,720px);height:auto} a{color:#b4dd
                 for (var j = i + 1; j < doors.Count; j++)
                     if (grid.TryRoute(doors[i].PositionInMap, doors[j].PositionInMap, out var points)
                         && points.Length >= 2 && IndoorWalkGrid.LengthM(points) > 1f)
-                        candidates.Add(new Route { Label = $"{doors[i].Id} to {doors[j].Id}", Points = points });
+                        candidates.Add(new Route
+                        {
+                            Label = $"{doors[i].Id} to {doors[j].Id}",
+                            Destination = LiveDoorHud.RoomLabel(doors[j].Id),
+                            Points = points
+                        });
 
             var result = new List<(string, Route)>();
             void Pick(string kind, IEnumerable<Route> ordered)
@@ -253,6 +259,8 @@ article{margin-bottom:2rem} img{width:min(100%,720px);height:auto} a{color:#b4dd
             canvas.renderMode = RenderMode.ScreenSpaceCamera;
             canvas.planeDistance = .3f;
             var view = MockIndoorRoute.Snapshot(IndoorHudPreview.DirectionToRoom, floor, IndoorArRunner.PinLabelAnchor(pin));
+            view.Destination = route.Destination;
+            view.PinLabel = route.Destination;
             view.WorldPin = pin;
             view.FollowingRoute = true;
             using var ribbon = new IndoorRoutePath(null);
@@ -260,36 +268,33 @@ article{margin-bottom:2rem} img{width:min(100%,720px);height:auto} a{color:#b4dd
             {
                 void Draw(float progress, string file)
                 {
-                    var distance = Mathf.Lerp(.8f, Mathf.Max(.8f, route.Length - 1.2f), progress);
+                    // Hold the last stretch so the destination pin fills the end of the walk.
+                    var travel = Mathf.Clamp01(progress / .85f);
+                    var distance = Mathf.Lerp(.8f, Mathf.Max(.8f, route.Length - 2f), travel);
                     var foot = route.Sample(distance, out var forward);
+                    // One deliberate drift off the centerline: the arrow appears, then clears.
+                    foot += Vector3.Cross(Vector3.up, forward) * (Drift(progress) * .58f);
                     var eye = new Vector3(foot.x, grid.FloorY + 1.5f, foot.z);
                     var ahead = route.Sample(Mathf.Min(distance + 2.5f, route.Length), out _);
-                    var look = new Vector3(ahead.x, eye.y, ahead.z) - eye;
+                    // Tip the camera slightly toward the floor so the ribbon fills the lower half.
+                    var look = new Vector3(ahead.x, grid.FloorY + .55f, ahead.z) - eye;
                     camera.transform.SetPositionAndRotation(eye,
                         Quaternion.LookRotation(look.sqrMagnitude > .01f ? look : forward, Vector3.up));
-                    if (grid.TryNextWaypoint(route.Points, foot, LiveDoorHud.RouteLookAheadM, out var waypoint))
-                    {
-                        var origin = foot;
-                        if (!grid.IsWalkableAt(origin)) grid.TryApproach(origin, out origin);
-                        ribbon.Place(origin, waypoint, grid);
-                        view.ArrowYaw = GuidanceCue.ArrowYawDegrees(camera.transform.forward, camera.transform.position,
-                            new Vector3(waypoint.x, eye.y, waypoint.z));
-                    }
-                    else
-                    {
-                        ribbon.HideHallway();
-                        view.ArrowYaw = 0f;
-                    }
+                    ribbon.PlaceHallway(new Vector3(foot.x, grid.FloorY, foot.z), route.Points);
+                    view.OffRoute = !GuidanceCue.OnRoute(foot, route.Points);
+                    view.ShowArrow = view.OffRoute;
+                    var pathPoint = GuidanceCue.NearestPointOnRoute(foot, route.Points);
+                    view.ArrowYaw = GuidanceCue.ArrowYawDegrees(camera.transform.forward, eye,
+                        new Vector3(pathPoint.x, eye.y, pathPoint.z));
                     view.DistanceM = Mathf.Max(0f, route.Length - distance);
                     view.LabelAnchor = IndoorArRunner.PinLabelAnchor(pin);
-                    view.WorldPin = pin;
-                    hud.Show(view);
+                    hud.Show(view, ribbon);
                     motion.Apply(progress * IndoorPinMotion.PeriodSeconds);
                     Canvas.ForceUpdateCanvases();
                     SaveFrame(camera, file);
                 }
 
-                SaveAnimation(folder, name, 32, 250, 65, 4_000_000, Draw);
+                SaveAnimation(folder, name, 40, 90, 60, 4_000_000, Draw);
             }
             finally
             {
@@ -298,6 +303,16 @@ article{margin-bottom:2rem} img{width:min(100%,720px);height:auto} a{color:#b4dd
                 Object.DestroyImmediate(amber);
                 Object.DestroyImmediate(core);
             }
+        }
+
+        // 0 on the centerline, 1 fully off it, a short plateau across the middle of the walk.
+        static float Drift(float progress)
+        {
+            const float riseStart = .26f, holdStart = .34f, holdEnd = .50f, end = .64f;
+            if (progress <= riseStart || progress >= end) return 0f;
+            if (progress < holdStart) return Mathf.SmoothStep(0f, 1f, (progress - riseStart) / (holdStart - riseStart));
+            if (progress <= holdEnd) return 1f;
+            return 1f - Mathf.SmoothStep(0f, 1f, (progress - holdEnd) / (end - holdEnd));
         }
 
         static bool PlaceRibbon(IndoorRoutePath ribbon, IndoorWalkGrid grid, Route route, Vector3 foot,
