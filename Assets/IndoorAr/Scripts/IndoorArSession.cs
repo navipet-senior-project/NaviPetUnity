@@ -31,22 +31,10 @@ namespace IndoorAr
         bool _noPose;
         float? _confidence;
         float _arrivalDistance;
-        // Supported floor of the accepted pose while tracking stays continuous; 0 until sampled.
-        int _trackedFloor;
         readonly float _firstFixWaitS;
         // Time left before the first request goes out unhinted; 0 when not waiting for a sign.
         float _signWaitS;
         bool _pressureStopped;
-        // The user's confirmed floor, trusted only with settled unchanged pressure. Weaker than a sign: it lapses when a
-        // sign is read, tracked motion or pressure shows another level, or two attempts in a row land on another floor.
-        bool _startSuperseded;
-        // The user's confirmed floor and the host's signed settled pressure change since then, kept only when pressure
-        // had already moved at launch (no start-floor veto then).
-        int _confirmedFloor;
-        double _hostDeltaHpa;
-        int _lastConflictQueries = -1;
-        int _startConflicts;
-        const int MaxStartConflicts = 2;
 
         /// <param name="firstFixWaitS">How long the first request waits for a sign; 0 without OCR.</param>
         /// <param name="failureHoldS">Time to show a terminal failure card before delivering the result.</param>
@@ -56,26 +44,7 @@ namespace IndoorAr
             Request = request;
             _firstFixWaitS = firstFixWaitS;
             _failureHoldS = failureHoldS;
-            if (!IndoorArContract.CheckMap(request, buildMapCode))
-            {
-                FinishError(IndoorArContract.MapMismatch);
-                return;
-            }
-            var pressure = request.pressureSinceStart;
-            if (request.schemaVersion == IndoorArContract.SchemaVersionV2
-                && request.floorEvidenceVersion == IndoorArContract.FloorEvidenceVersion && pressure != null
-                && int.TryParse(request.startFloor, out var floor) && floor > 0
-                && request.startFloorAgeS is >= 0f and <= IndoorFloorBarometer.MaxAnchorAgeS
-                && pressure.sampleAgeS is >= 0f and <= IndoorFloorBarometer.MaxSampleGapS)
-            {
-                Barometer = new IndoorFloorBarometer();
-                if (pressure.settled && !pressure.moved) StartFloor = floor;
-                else if (pressure.settled && pressure.moved && pressure.deltaValid)
-                {
-                    _confirmedFloor = floor;
-                    _hostDeltaHpa = pressure.deltaHpa;
-                }
-            }
+            if (!IndoorArContract.CheckMap(request, buildMapCode)) FinishError(IndoorArContract.MapMismatch);
         }
 
         /// <summary>Raised when the localizer must start a localization attempt.</summary>
@@ -113,37 +82,15 @@ namespace IndoorAr
         internal int EvidenceFloor => Fusion.Floor(PressureClock());
         /// <summary>Up or Down while pressure is moving between floors.</summary>
         internal IndoorFloorTrend FloorTrend => Fusion.Trend(PressureClock());
-        /// <summary>Relative pressure for releasing a stale host start-floor veto; only with legacy host evidence.</summary>
-        IndoorFloorBarometer Barometer { get; set; }
-
-        /// <summary>Confirmed starting floor the host vouched for with settled, unchanged pressure; 0 when absent or distrusted.</summary>
-        int StartFloor { get; set; }
-        /// <summary>StartFloor while it is still evidence of the user's floor, else 0. A sign takes precedence.</summary>
-        public int TrustedStartFloor => _startSuperseded ? 0 : StartFloor;
-
         /// <summary>
         /// Floor (and directory sign position) to hint the next MultiSet request with, or 0 for no hint.
-        /// On-device evidence comes first; the legacy host start floor only hints the first request.
         /// </summary>
-        /// <param name="secondsSinceLaunch">Host evidence age added since launch, or null when unknown.</param>
-        internal int HintFloor(double secondsSinceLaunch) => HintFloor(secondsSinceLaunch, out _);
-
-        internal int HintFloor(double? secondsSinceLaunch, out Vector3? positionInMap)
+        internal int HintFloor(out Vector3? positionInMap)
         {
+            if (State == IndoorArState.Localizing && Fusion.TryHint(PressureClock(), out var fused, out positionInMap))
+                return fused;
             positionInMap = null;
-            if (State != IndoorArState.Localizing) return 0;
-            if (Fusion.TryHint(PressureClock(), out var fused, out positionInMap)) return fused;
-            positionInMap = null;
-            if (secondsSinceLaunch is not double sinceLaunch || Queries != 0 || _retried || _startSuperseded
-                || Request.pressureSinceStart is not { deltaValid: true } pressure
-                || Request.startFloorAgeS + sinceLaunch > IndoorFloorBarometer.MaxAnchorAgeS
-                || pressure.sampleAgeS + sinceLaunch > IndoorFloorBarometer.MaxSampleGapS)
-                return 0;
-            if (TrustedStartFloor > 0) return TrustedStartFloor;
-            if (_confirmedFloor <= 0
-                || !IndoorFloorBarometer.TryStoreyOffset(_hostDeltaHpa, out var offset))
-                return 0;
-            return Math.Max(0, _confirmedFloor + offset);
+            return 0;
         }
 
         long ElapsedMs => (long)(_elapsedS * 1000f);
@@ -196,12 +143,11 @@ namespace IndoorAr
             return 0;
         }
 
-        /// <summary>A pose outside supported floors, or on a floor a sign, the barometer or the start floor contradicts.</summary>
+        /// <summary>A pose outside supported floors, or on a floor a sign or the barometer contradicts.</summary>
         public bool PoseConflictsWithSign(float cameraY, IReadOnlyList<(int Floor, float Y)> floors)
         {
             var poseFloor = PoseFloor(cameraY, floors);
-            return poseFloor <= 0 || Fusion.Contradicts(poseFloor, PressureClock())
-                || TrustedStartFloor > 0 && poseFloor != TrustedStartFloor;
+            return poseFloor <= 0 || Fusion.Contradicts(poseFloor, PressureClock());
         }
 
         /// <summary>The unique floor in the camera's eye-height band. Gaps and overlaps give 0, outside gives -1.</summary>
@@ -228,15 +174,12 @@ namespace IndoorAr
 
         /// <summary>
         /// Camera height supplies a provisional floor when sign and pressure evidence are unavailable.
-        /// Continuous tracking can also release the legacy host start-floor veto.
         /// </summary>
         public void OnTrackedPose(float cameraY, IReadOnlyList<(int Floor, float Y)> floors)
         {
             if (State != IndoorArState.Pinned) return;
             var floor = PoseFloor(cameraY, floors);
             if (floor <= 0) return;
-            if (_trackedFloor > 0 && floor != _trackedFloor && StartFloor != floor) _startSuperseded = true;
-            _trackedFloor = floor;
             Fusion.OnPoseFix(floor, PressureClock());
         }
 
@@ -247,27 +190,7 @@ namespace IndoorAr
         public void OnPressure(float hpa, double capturedAtS)
         {
             if (_pressureStopped) return;
-            var now = PressureClock();
-            Fusion.OnPressure(hpa, capturedAtS, now);
-            if (Barometer == null) return;
-            Barometer.Sample(hpa, capturedAtS);
-            if (TrustedStartFloor > 0)
-            {
-                // Pressure at launch is the baseline for the host's "unchanged" claim; retry until it is settled.
-                if (!Barometer.HasAnchor) Barometer.Anchor(now);
-                else if (Barometer.Status(now) == IndoorBarometerStatus.Moved) _startSuperseded = true;
-            }
-        }
-
-        /// <summary>
-        /// Count one conflict per MultiSet attempt. The second conflicting attempt clears start-floor trust
-        /// so its pose can be reconsidered immediately.
-        /// </summary>
-        public void NoteStartFloorConflict()
-        {
-            if (TrustedStartFloor == 0 || Queries == _lastConflictQueries) return;
-            _lastConflictQueries = Queries;
-            if (++_startConflicts >= MaxStartConflicts) _startSuperseded = true;
+            Fusion.OnPressure(hpa, capturedAtS, PressureClock());
         }
 
         public void OnStepFreeUnverified() =>
@@ -290,7 +213,6 @@ namespace IndoorAr
         {
             if (State is IndoorArState.Done or IndoorArState.Arrived
                 || floor is < IndoorFloorFusion.MinFloor or > IndoorFloorFusion.MaxFloor) return;
-            _startSuperseded = true;
             Fusion.OnSign(floor, positionInMap, PressureClock());
             if (!AwaitingSign) return;
             _signWaitS = 0f;
@@ -302,7 +224,6 @@ namespace IndoorAr
             if (State is IndoorArState.Done or IndoorArState.Arrived || room == null) return;
             SignRoom = room;
             OnSignFloor(room.Floor, room.DoorPositionInMap);
-            _startSuperseded = true;
             if (State is not (IndoorArState.Auth or IndoorArState.Localizing or IndoorArState.Pinned)
                 || Request.LocalizeOnly
                 || !int.TryParse(Request.floor, out var floor) || room.Floor != floor
@@ -389,7 +310,6 @@ namespace IndoorAr
             {
                 // Stay in AR: show the failure card and start the next attempt pair. Only Exit returns to the host.
                 LocalizationFailed = true;
-                _startSuperseded = true;
                 _retryAtS = LocalizeTimeoutS;
                 Retrying?.Invoke();
                 _retried = false;
@@ -438,7 +358,6 @@ namespace IndoorAr
         void StartLocalizing()
         {
             State = IndoorArState.Localizing;
-            _trackedFloor = 0;
             ResetLocalizationRetry();
             // First fix: give a sign up to firstFixWaitS so the first request can be hinted.
             if (_firstFixWaitS > 0f && Queries == 0 && !WasPinned && Fusion.Floor(PressureClock()) <= 0)
@@ -466,7 +385,6 @@ namespace IndoorAr
                 _failureHoldLeftS = _failureHoldS;
             ResultJson = IndoorArContract.WithSignRoom(resultJson, SignRoom?.Id);
             State = IndoorArState.Done;
-            StartFloor = 0;
             StopPressureSampling();
             FallbackStopped?.Invoke();
         }
@@ -475,7 +393,6 @@ namespace IndoorAr
         {
             if (_pressureStopped) return;
             _pressureStopped = true;
-            Barometer = null;
             PressureSamplingStopped?.Invoke();
         }
     }
