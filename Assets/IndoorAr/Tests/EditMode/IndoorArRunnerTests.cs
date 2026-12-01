@@ -1048,7 +1048,7 @@ public class IndoorArRunnerTests
             var hud = _host.GetComponentInChildren<IndoorHud>();
             var labels = hud.GetComponentsInChildren<UnityEngine.UI.Text>(true).Select(t => t.text).ToArray();
             Assert.IsFalse(labels.Any(t => t.Contains("detected") || t.Contains("room sign")), string.Join(" | ", labels));
-            CollectionAssert.Contains(labels, "Floor 1");
+            CollectionAssert.Contains(labels, "You're on the 1st floor");
             Assert.IsFalse(labels.Any(t => t.StartsWith("Walk ")));
             Assert.IsNull(hud.transform.Find("HUD Canvas/Safe area/Guide arrow"), "no arrow before a validated pose");
             Assert.AreEqual(0, localizer.AttemptCount, "MultiSet waits out the sign hold");
@@ -1068,7 +1068,7 @@ public class IndoorArRunnerTests
             Assert.AreSame(camObject.GetComponent<Camera>(), Field<Camera>(runner, "arCamera"));
             Assert.AreEqual(restarted, ArSessionLifecycle.LoaderRestarted, "the AR camera was not restarted");
             AssertGuiding(runner);
-            CollectionAssert.Contains(Labels(runner), "Floor 1");
+            CollectionAssert.Contains(Labels(runner), "You're on the 1st floor");
         }
         finally { arState.Invoke(null, new object[] { previous }); }
     }
@@ -1128,7 +1128,7 @@ public class IndoorArRunnerTests
             Assert.IsTrue(androidOcr.enabled);
             var hud = Field<IndoorHud>(runner, "_hud");
             Assert.IsNull(hud.transform.Find("HUD Canvas/Safe area/Guide arrow"));
-            CollectionAssert.Contains(Labels(runner), "Floor 1");
+            CollectionAssert.Contains(Labels(runner), "You're on the 1st floor");
             StringAssert.Contains("\"state\":\"localizing\"", IndoorArBridge.LastStatusJson);
             StringAssert.Contains("\"fallbackAvailable\":true", IndoorArBridge.LastStatusJson);
             StringAssert.DoesNotContain("\"pose\"", IndoorArBridge.LastStatusJson);
@@ -1763,7 +1763,7 @@ public class IndoorArRunnerTests
         StringAssert.Contains(" · to Floor " + toFloor, hudArea.Find("Pin label")
             .GetComponentInChildren<UnityEngine.UI.Text>().text);
         AssertGuiding(runner);
-        CollectionAssert.Contains(Labels(runner), "Floor " + fromFloor);
+        CollectionAssert.Contains(Labels(runner), IndoorHudText.CurrentFloorLine(fromFloor));
         CollectionAssert.Contains(Labels(runner), "Next: take the " + selected.Type + " to Floor " + toFloor);
 
         // Far off the scan the camera cannot snap to a walkable cell, so there is no route and no guidance.
@@ -1857,14 +1857,14 @@ public class IndoorArRunnerTests
         AssertGuiding(runner);
         if (scanOnStairs)
         {
-            CollectionAssert.Contains(Labels(runner), "Floor 4");
+            CollectionAssert.Contains(Labels(runner), "You're on the 4th floor");
             session.OnSignFloor(toFloor);
             Call(runner, "UpdateHud");
             Assert.AreSame(stairs.Exit, Plan(runner).Route);
         }
-        CollectionAssert.Contains(Labels(runner), "Floor " + toFloor);
-        Assert.AreEqual(Time.unscaledDeltaTime < IndoorFloorBanner.ShowS, Labels(runner).Contains("You're on Floor " + toFloor),
-            "the banner follows the floor change");
+        CollectionAssert.Contains(Labels(runner), IndoorHudText.CurrentFloorLine(toFloor));
+        Assert.AreEqual(Time.unscaledDeltaTime < IndoorFloorBanner.ShowS, Labels(runner).Count(t => t == IndoorHudText.CurrentFloorLine(toFloor)) == 2,
+            "the banner, beside the floor pill, follows the floor change");
         if (stepFree)
         {
             Call(runner, "OnHudHere");
@@ -1907,7 +1907,7 @@ public class IndoorArRunnerTests
         Assert.AreEqual("VEC301", session.FloorSign?.Id);
         Assert.IsFalse(session.PoseConflictsWithSign(floorThreeEyeHeight, floors));
         Assert.IsTrue(session.PoseConflictsWithSign(floors.Single(f => f.Floor == 1).Y + 1.5f, floors));
-        CollectionAssert.Contains(Labels(runner), "Floor 3");
+        CollectionAssert.Contains(Labels(runner), "You're on the 3rd floor");
         CollectionAssert.Contains(Labels(runner), "VEC 119 is on Floor 1");
 
         const string firstRead = "VEC\n119";
