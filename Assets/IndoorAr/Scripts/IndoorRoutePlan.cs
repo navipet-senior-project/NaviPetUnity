@@ -1,0 +1,176 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace IndoorAr
+{
+    /// <summary>
+    /// Plans the walk to the door once per session (hallway, stairs or elevator) and answers, for each
+    /// pose, which leg to show. Planning retries until it succeeds, after the user moves 0.5 m or changes
+    /// floor; a step-free request with no elevator ends the session as unverified.
+    /// </summary>
+    public sealed class IndoorRoutePlan
+    {
+        public const string Stairs = "stairs";
+        public const string Elevator = "elevator";
+        const float RerouteM = .5f;
+
+        readonly IndoorStairsLeg _stairs;
+        readonly Dictionary<int, IndoorWalkGrid> _grids;
+        readonly (int Floor, float Y)[] _floorHeights;
+        readonly int _destinationFloor;
+        readonly Func<string> _directory;
+        Vector3 _routeFrom;
+        bool _routeTried;
+
+        public IndoorRoutePlan(IndoorStairsLeg stairs, Dictionary<int, IndoorWalkGrid> grids,
+            (int Floor, float Y)[] floorHeights, string destinationFloor, Func<string> directory)
+        {
+            _stairs = stairs;
+            _grids = grids;
+            _floorHeights = floorHeights;
+            _destinationFloor = int.TryParse(destinationFloor, out var floor) ? floor : 0;
+            _directory = directory;
+        }
+
+        /// <summary>Walk grid of the door's floor; null when that floor has none.</summary>
+        public IndoorWalkGrid DestinationGrid => _grids.GetValueOrDefault(_destinationFloor);
+        /// <summary>Leg shown for the last pose, or null.</summary>
+        public Vector3[] Route { get; private set; }
+        /// <summary>Floor the last pose was routed on; 0 when unknown.</summary>
+        public int Floor { get; private set; }
+        /// <summary>Floor the plan was made on; 0 until a plan exists.</summary>
+        public int StartFloor { get; private set; }
+        public bool WrongFloor { get; private set; }
+        public bool FloorUnknown { get; private set; }
+        /// <summary><see cref="Stairs"/>, <see cref="Elevator"/>, or null for a same-floor walk.</summary>
+        public string FloorChange { get; private set; }
+        /// <summary>Next stair waypoint while on the flight, otherwise -1.</summary>
+        public int StairWaypoint { get; private set; } = -1;
+        public IndoorStairsLeg.Route StairsRoute { get; private set; }
+        public IndoorElevatorLeg ElevatorLeg { get; private set; }
+        /// <summary>Directory marker of the stairs or elevator the plan leads to.</summary>
+        public Vector3 ConnectorPosition { get; private set; }
+        // Test seam: the same-floor hallway leg.
+        internal Vector3[] Hallway { get; set; }
+
+        public void Reset()
+        {
+            StairsRoute = default;
+            Route = null;
+            Hallway = null;
+            StartFloor = 0;
+            _routeTried = false;
+            FloorChange = null;
+            Floor = 0;
+            WrongFloor = false;
+            FloorUnknown = false;
+            ElevatorLeg = null;
+        }
+
+        /// <summary>Plans if still needed, then returns the leg to show for this pose (also kept in <see cref="Route"/>).</summary>
+        public Vector3[] Update(IndoorArSession session, Vector3 cameraInMap)
+        {
+            Route = null;
+            StairWaypoint = -1;
+            FloorChange = null;
+            FloorUnknown = false;
+            WrongFloor = false;
+            if (session.State != IndoorArState.Pinned || session.Request.LocalizeOnly) return null;
+
+            var currentFloor = StairsRoute.Points != null
+                ? Mathf.Max(0, session.PoseFloor(cameraInMap.y, _floorHeights))
+                : session.CurrentFloor(cameraInMap.y, _floorHeights);
+            var floorChanged = currentFloor != Floor;
+            Floor = currentFloor;
+            WrongFloor = session.IsWrongFloor(currentFloor);
+            FloorUnknown = currentFloor == 0;
+
+            if (StartFloor == 0 && currentFloor > 0)
+            {
+                // Until a plan is possible, retry at a different walk-grid position or floor.
+                var moved = new Vector2(cameraInMap.x - _routeFrom.x, cameraInMap.z - _routeFrom.z).magnitude;
+                if (!_routeTried || floorChanged || moved >= RerouteM) Plan(session, cameraInMap, currentFloor);
+            }
+
+            if (IndoorStairsLeg.TryNextWaypoint(StairsRoute.Points, cameraInMap, out var stairWaypoint))
+            {
+                StairWaypoint = stairWaypoint;
+                FloorChange = Stairs;
+                FloorUnknown = false;
+                WrongFloor = true;
+                return Route = StairsRoute.Points;
+            }
+
+            var grid = _grids.GetValueOrDefault(currentFloor);
+            if (grid == null || !grid.TryApproach(cameraInMap, out _)) return null;
+            if (ElevatorLeg != null)
+            {
+                if (session.PoseFloor(cameraInMap.y, _floorHeights) != currentFloor) return null;
+                Route = ElevatorLeg.PathForFloor(currentFloor);
+                if (Route != null && ElevatorLeg.AwaitingExit) FloorChange = Elevator;
+                return Route;
+            }
+
+            if (currentFloor == StartFloor)
+            {
+                if (StairsRoute.Points != null) FloorChange = Stairs;
+                return Route = StairsRoute.Approach ?? Hallway;
+            }
+            if (!WrongFloor) return Route = StairsRoute.Exit;
+            return null;
+        }
+
+        void Plan(IndoorArSession session, Vector3 cameraInMap, int currentFloor)
+        {
+            _routeFrom = cameraInMap;
+            _routeTried = true;
+            var door = session.Request.position;
+            var destinationGrid = DestinationGrid;
+            if (door != null && destinationGrid != null)
+            {
+                if (WrongFloor) PlanFloorChange(session, cameraInMap, currentFloor);
+                else if (destinationGrid.TryRoute(cameraInMap, new Vector3(door.x, door.y, door.z), out var hallway))
+                    Hallway = hallway;
+            }
+
+            if (ElevatorLeg != null || StairsRoute.Points != null || Hallway != null) StartFloor = currentFloor;
+            else if (session.Request.stepFree) session.OnStepFreeUnverified();
+        }
+
+        /// <summary>Shortest scan-grid route on the user's floor to a directory stairs or elevator marker.</summary>
+        void PlanFloorChange(IndoorArSession session, Vector3 cameraInMap, int here)
+        {
+            var hereGrid = _grids.GetValueOrDefault(here);
+            var door = session.Request.position;
+            if (hereGrid == null) return;
+            var directory = _directory();
+            var destination = new Vector3(door.x, door.y, door.z);
+            IndoorElevatorLeg.TryPlan(directory, here, _destinationFloor, cameraInMap, destination,
+                hereGrid, DestinationGrid, out var elevator);
+            if (session.Request.stepFree
+                || !_stairs.TryPlan(here, _destinationFloor, cameraInMap, destination, hereGrid, DestinationGrid, out var stairs)
+                || elevator != null && IndoorWalkGrid.LengthM(elevator.Approach) < IndoorWalkGrid.LengthM(stairs.Approach))
+            {
+                if (elevator == null) return;
+                ElevatorLeg = elevator;
+                FloorChange = Elevator;
+                ConnectorPosition = elevator.EntryMarker;
+                return;
+            }
+
+            StairsRoute = stairs;
+            FloorChange = Stairs;
+            ConnectorPosition = TryStairsMarker(directory, here, stairs.Stairwell, out var marker) ? marker : stairs.Points[0];
+        }
+
+        /// <summary>Directory position of a stairwell's door on one floor.</summary>
+        public static bool TryStairsMarker(string directory, int floor, string stairwell, out Vector3 position)
+        {
+            var id = "VECstairsF" + floor + stairwell;
+            var marker = IndoorRoomIdentityMatcher.FloorConnectors(directory, floor).Find(c => c.Id == id);
+            position = marker.PositionInMap;
+            return marker.Id != null;
+        }
+    }
+}
