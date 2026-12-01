@@ -57,6 +57,7 @@ namespace IndoorAr
         public bool HasSignLocalizer;
         public bool ElevatorExitPending;
         public bool ElevatorExitOffline;
+        public int ElevatorBarometerFloor;
         public bool SignsCanPose;
         public bool ScanTooFast;
 
@@ -172,14 +173,21 @@ namespace IndoorAr
                 : frame.ArrivedBySign ? "Found the " + RoomLabel(frame.SignRoom.Id) + " sign · Floor " + frame.SignRoom.Floor
                 : frame.AuthFailed ? "The session could not use the AR token." : null;
             var slowScan = view.State == IndoorHudState.Scanning && frame.ScanTooFast;
-            if (view.State == IndoorHudState.Scanning)
+            var elevatorFloor = frame.ElevatorBarometerFloor;
+            var atDeparture = elevatorFloor > 0 && elevatorFloor == frame.Leg.StartFloor;
+            if (!frame.CameraFrozen && elevatorFloor > 0 && !atDeparture && elevatorFloor != view.Floor)
+            {
+                title = "Wrong floor";
+                detail = IndoorHudText.WrongElevatorFloorLine(elevatorFloor, view.Floor);
+            }
+            else if (view.State == IndoorHudState.Scanning)
             {
                 if (frame.AwaitingSign) title = LookAtSignsTitle;
                 if (view.WrongFloor) detail = view.Destination + " is on Floor " + view.Floor;
                 if (frame.HasSignLocalizer && frame.SignRoom == null) detail ??= "Point the camera at room signs as you walk";
                 if (slowScan && !frame.AwaitingSign) title = detail = null;
             }
-            else if (frame.ElevatorExitPending && !frame.CameraFrozen)
+            else if (frame.ElevatorExitPending && !frame.CameraFrozen && !atDeparture)
             {
                 title = "Finding your position";
                 detail = frame.SignsCanPose ? PointAtSignDetail
