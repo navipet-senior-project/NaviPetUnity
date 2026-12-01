@@ -34,6 +34,7 @@ namespace IndoorAr
         string _requestJson;
         bool _started;
         Transform _pin;
+        IndoorPinMotion _pinMotion;
         Vector3 _pinTarget;
         Vector3 _pinVelocity;
         int _pinFloor;
@@ -838,12 +839,15 @@ namespace IndoorAr
             if (_pin == null || _pinFloor != currentFloor || _pinMapPoint != mapPoint)
             {
                 _pin ??= CreatePin(null, out _pinAmberMaterial, out _pinCoreMaterial);
+                _pinMotion = _pin.GetComponent<IndoorPinMotion>();
                 _pin.position = _pinTarget = at;
                 _pinVelocity = Vector3.zero;
                 _pinFloor = currentFloor;
                 _pinMapPoint = mapPoint;
             }
             _pin.position = IndoorHud.EasePin(_pin.position, at, ref _pinTarget, ref _pinVelocity, Time.unscaledDeltaTime);
+            _pinMotion ??= _pin.GetComponent<IndoorPinMotion>();
+            if (_pinMotion != null) _pinMotion.Apply(Time.unscaledTime);
             view.WorldPin = _pin;
             view.LabelAnchor = PinLabelAnchor(_pin);
             if (connector)
@@ -962,29 +966,62 @@ namespace IndoorAr
             amber = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard"));
             amber.color = new Color32(245, 166, 35, 255);
             coreMaterial = new Material(amber) { color = Color.white };
-            var head = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            head.name = "Amber pin";
+            var head = new GameObject("Amber pin");
             head.transform.SetParent(root, false);
-            head.transform.localPosition = new Vector3(0, .23f, 0);
-            head.transform.localScale = Vector3.one * .3f;
-            head.GetComponent<Renderer>().sharedMaterial = amber;
-            DestroyOwned(head.GetComponent<Collider>());
+            head.AddComponent<MeshFilter>().sharedMesh = TeardropMesh();
+            head.AddComponent<MeshRenderer>().sharedMaterial = amber;
             var core = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             core.name = "White core";
             core.transform.SetParent(root, false);
-            core.transform.localPosition = new Vector3(0, .23f, -.14f);
-            core.transform.localScale = Vector3.one * .12f;
+            core.transform.localPosition = new Vector3(0, .25f, -.12f);
+            core.transform.localScale = Vector3.one * .09f;
             core.GetComponent<Renderer>().sharedMaterial = coreMaterial;
             DestroyOwned(core.GetComponent<Collider>());
-            var tip = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            tip.name = "Pin stem";
-            tip.transform.SetParent(root, false);
-            tip.transform.localPosition = new Vector3(0, .08f, 0);
-            tip.transform.localScale = new Vector3(.07f, .08f, .07f);
-            tip.GetComponent<Renderer>().sharedMaterial = amber;
-            DestroyOwned(tip.GetComponent<Collider>());
+            root.gameObject.AddComponent<IndoorPinMotion>().Bind();
             return root;
         }
+
+        // A rounded head that tapers to a point: a teardrop map-pin, revolved around Y.
+        static Mesh TeardropMesh()
+        {
+            var profile = new[]
+            {
+                new Vector2(.001f, 0f), new Vector2(.02f, .035f), new Vector2(.06f, .065f),
+                new Vector2(.1f, .09f), new Vector2(.15f, .115f), new Vector2(.2f, .13f),
+                new Vector2(.25f, .135f), new Vector2(.29f, .13f), new Vector2(.33f, .11f),
+                new Vector2(.365f, .07f), new Vector2(.38f, .001f)
+            };
+            const int segments = 24;
+            var vertices = new Vector3[profile.Length * segments];
+            for (var ring = 0; ring < profile.Length; ring++)
+                for (var segment = 0; segment < segments; segment++)
+                {
+                    var angle = segment * Tau / segments;
+                    vertices[ring * segments + segment] = new Vector3(
+                        Mathf.Cos(angle) * profile[ring].y, profile[ring].x, Mathf.Sin(angle) * profile[ring].y);
+                }
+            var triangles = new int[(profile.Length - 1) * segments * 6];
+            var index = 0;
+            for (var ring = 0; ring < profile.Length - 1; ring++)
+                for (var segment = 0; segment < segments; segment++)
+                {
+                    var next = (segment + 1) % segments;
+                    var a = ring * segments + segment;
+                    var b = ring * segments + next;
+                    var c = (ring + 1) * segments + segment;
+                    var d = (ring + 1) * segments + next;
+                    triangles[index++] = a; triangles[index++] = c; triangles[index++] = b;
+                    triangles[index++] = b; triangles[index++] = c; triangles[index++] = d;
+                }
+            var mesh = new Mesh { name = "Teardrop pin" };
+            mesh.vertices = vertices;
+            mesh.triangles = triangles;
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        const float Tau = Mathf.PI * 2f;
 
         void OnDestroy()
         {
@@ -1009,6 +1046,7 @@ namespace IndoorAr
             {
                 DestroyOwned(_pin.gameObject);
                 _pin = null;
+                _pinMotion = null;
             }
             _path?.Dispose();
             _path = null;
