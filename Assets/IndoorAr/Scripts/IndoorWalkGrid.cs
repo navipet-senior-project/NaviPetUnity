@@ -32,7 +32,14 @@ namespace IndoorAr
     public sealed class IndoorWalkGrid
     {
         public const float SnapRadiusM = 1.6f;
+        const float TurnCost = 12f;
+        static readonly Vector2Int[] Directions =
+        {
+            Vector2Int.right, Vector2Int.up, Vector2Int.left, Vector2Int.down
+        };
+
         readonly IndoorWalkFloor _floor;
+        float[] _wallCost;
 
         readonly float _cos;
         readonly float _sin;
@@ -147,17 +154,14 @@ namespace IndoorAr
                     var x = id % w;
                     var z = id / w;
                     sizes[label]++;
-                    for (var dz = -1; dz <= 1; dz++)
-                        for (var dx = -1; dx <= 1; dx++)
-                        {
-                            if (dx == 0 && dz == 0) continue;
-                            var nx = x + dx;
-                            var nz = z + dz;
-                            if (!IsWalkable(nx, nz) || _region[nz * w + nx] != 0) continue;
-                            if (dx != 0 && dz != 0 && (!IsWalkable(x + dx, z) || !IsWalkable(x, z + dz))) continue;
-                            _region[nz * w + nx] = label;
-                            pending.Push(nz * w + nx);
-                        }
+                    foreach (var direction in Directions)
+                    {
+                        var nx = x + direction.x;
+                        var nz = z + direction.y;
+                        if (!IsWalkable(nx, nz) || _region[nz * w + nx] != 0) continue;
+                        _region[nz * w + nx] = label;
+                        pending.Push(nz * w + nx);
+                    }
                 }
             }
             for (var label = 1; label < sizes.Count; label++)
@@ -174,7 +178,7 @@ namespace IndoorAr
         }
 
         /// <summary>
-        /// A* over 8-connected walkable cells, no corner cutting, then straightened by line of sight.
+        /// A* over 4-connected cells and headings, with a cost for turns and for walking close to walls.
         /// The first point is where the camera snapped onto the floor and the last is where the goal snapped.
         /// </summary>
         public bool TryRoute(Vector3 from, Vector3 to, out Vector3[] waypoints)
@@ -184,12 +188,10 @@ namespace IndoorAr
             var cells = Search(sx, sz, gx, gz);
             if (cells == null) return false;
             var kept = new List<Vector3> { CenterOf(cells[0].x, cells[0].y) };
-            var anchor = 0;
-            for (var i = 2; i < cells.Count; i++)
+            for (var i = 1; i < cells.Count - 1; i++)
             {
-                if (LineIsClear(CenterOf(cells[anchor].x, cells[anchor].y), CenterOf(cells[i].x, cells[i].y))) continue;
-                anchor = i - 1;
-                kept.Add(CenterOf(cells[anchor].x, cells[anchor].y));
+                if (cells[i] - cells[i - 1] != cells[i + 1] - cells[i])
+                    kept.Add(CenterOf(cells[i].x, cells[i].y));
             }
             kept.Add(CenterOf(cells[cells.Count - 1].x, cells[cells.Count - 1].y));
             waypoints = kept.ToArray();
@@ -198,51 +200,107 @@ namespace IndoorAr
 
         List<Vector2Int> Search(int sx, int sz, int gx, int gz)
         {
-            var w = _floor.width;
-            var cost = new Dictionary<int, float> { [sz * w + sx] = 0f };
+            var width = _floor.width;
+            var wallCost = _wallCost ??= BuildWallCost();
+            var cost = new Dictionary<int, float>();
             var from = new Dictionary<int, int>();
-            var open = new SortedSet<(float f, int id)> { (Heuristic(sx, sz, gx, gz), sz * w + sx) };
-            var closed = new HashSet<int>();
+            var open = new SortedSet<(float f, int id)>();
+            // Any heading is free at the first cell.
+            for (var heading = 0; heading < Directions.Length; heading++)
+            {
+                var start = (sz * width + sx) * Directions.Length + heading;
+                cost[start] = 0f;
+                open.Add((Heuristic(sx, sz, gx, gz), start));
+            }
+
             while (open.Count > 0)
             {
                 var (_, id) = open.Min;
                 open.Remove(open.Min);
-                var x = id % w;
-                var z = id / w;
+                var cell = id / Directions.Length;
+                var x = cell % width;
+                var z = cell / width;
                 if (x == gx && z == gz) return Rebuild(from, id);
-                if (!closed.Add(id)) continue;
-                for (var dz = -1; dz <= 1; dz++)
-                    for (var dx = -1; dx <= 1; dx++)
+                var heading = id % Directions.Length;
+                var currentCost = cost[id];
+                for (var direction = 0; direction < Directions.Length; direction++)
+                {
+                    var nx = x + Directions[direction].x;
+                    var nz = z + Directions[direction].y;
+                    if (!IsWalkable(nx, nz)) continue;
+                    var nextCell = nz * width + nx;
+                    var next = nextCell * Directions.Length + direction;
+                    var g = currentCost + 1f + wallCost[nextCell] + (heading == direction ? 0f : TurnCost);
+                    var h = Heuristic(nx, nz, gx, gz);
+                    if (cost.TryGetValue(next, out var known))
                     {
-                        if (dx == 0 && dz == 0) continue;
-                        var nx = x + dx;
-                        var nz = z + dz;
-                        if (!IsWalkable(nx, nz)) continue;
-                        if (dx != 0 && dz != 0 && (!IsWalkable(x + dx, z) || !IsWalkable(x, z + dz))) continue;
-                        var next = nz * w + nx;
-                        var g = cost[id] + (dx != 0 && dz != 0 ? 1.4142f : 1f);
-                        if (cost.TryGetValue(next, out var known) && known <= g) continue;
-                        cost[next] = g;
-                        from[next] = id;
-                        open.Add((g + Heuristic(nx, nz, gx, gz), next));
+                        if (known <= g) continue;
+                        open.Remove((known + h, next));
                     }
+                    cost[next] = g;
+                    from[next] = id;
+                    open.Add((g + h, next));
+                }
             }
             return null;
         }
 
-        static float Heuristic(int x, int z, int gx, int gz) =>
-            Mathf.Sqrt((x - gx) * (x - gx) + (z - gz) * (z - gz));
+        static int Heuristic(int x, int z, int gx, int gz) => Mathf.Abs(x - gx) + Mathf.Abs(z - gz);
 
         List<Vector2Int> Rebuild(Dictionary<int, int> from, int id)
         {
             var path = new List<Vector2Int>();
             while (true)
             {
-                path.Add(new Vector2Int(id % _floor.width, id / _floor.width));
+                var cell = id / Directions.Length;
+                path.Add(new Vector2Int(cell % _floor.width, cell / _floor.width));
                 if (!from.TryGetValue(id, out id)) break;
             }
             path.Reverse();
             return path;
+        }
+
+        float[] BuildWallCost()
+        {
+            var width = _floor.width;
+            var height = _floor.height;
+            var horizontal = new int[width * height];
+            for (var z = 0; z < height; z++)
+            {
+                var wall = -1;
+                for (var x = 0; x < width; x++)
+                {
+                    if (!IsWalkable(x, z)) wall = x;
+                    horizontal[z * width + x] = x - wall;
+                }
+
+                wall = width;
+                for (var x = width - 1; x >= 0; x--)
+                {
+                    if (!IsWalkable(x, z)) wall = x;
+                    var cell = z * width + x;
+                    var distance = Mathf.Min(horizontal[cell], wall - x);
+                    horizontal[cell] = distance * distance;
+                }
+            }
+
+            var wallCost = new float[horizontal.Length];
+            for (var z = 0; z < height; z++)
+                for (var x = 0; x < width; x++)
+                {
+                    var cell = z * width + x;
+                    if (horizontal[cell] == 0) continue;
+                    var edge = Mathf.Min(z + 1, height - z);
+                    var squared = Mathf.Min(horizontal[cell], edge * edge);
+                    // Rows farther away than the current best distance cannot contain a nearer wall.
+                    for (var dz = 1; dz * dz < squared; dz++)
+                    {
+                        squared = Mathf.Min(squared, dz * dz + horizontal[cell - dz * width]);
+                        squared = Mathf.Min(squared, dz * dz + horizontal[cell + dz * width]);
+                    }
+                    wallCost[cell] = 6f / squared;
+                }
+            return wallCost;
         }
 
         bool LineIsClear(Vector3 start, Vector3 end)
