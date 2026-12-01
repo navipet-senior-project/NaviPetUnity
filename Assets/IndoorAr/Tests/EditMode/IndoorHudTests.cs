@@ -964,5 +964,27 @@ namespace IndoorAr.Tests
             Assert.AreEqual("Scanning the hallway", localize.Title);
             Assert.AreEqual("Move your phone slowly across the hallway", localize.Detail, "localize mode has no wrong floor");
         }
+
+        [TestCase(1, "You're on the 1st floor")]
+        [TestCase(2, "You're on the 2nd floor")]
+        [TestCase(3, "You're on the 3rd floor")]
+        [TestCase(4, "You're on the 4th floor")]
+        [TestCase(5, "You're on the 5th floor")]
+        public void CurrentFloorReadsAsAnOrdinalSentence(int floor, string expected)
+        {
+            var view = new IndoorHudView { State = IndoorHudState.Straight, Destination = "VEC 119", Floor = 1, CurrentFloor = floor };
+            IndoorHudText.Apply(view, floorBanner: true);
+            Assert.AreEqual(expected, view.CurrentFloorText);
+            Assert.AreEqual(expected, view.FloorBannerText);
+        }
+
+        [Test]
+        public void NoFloorTextBeforeTheFirstFloorIsKnown()
+        {
+            var view = new IndoorHudView { State = IndoorHudState.Scanning, Destination = "VEC 119", Floor = 1, CurrentFloor = 0 };
+            IndoorHudText.Apply(view, floorBanner: true);
+            Assert.IsNull(view.CurrentFloorText);
+            Assert.IsNull(view.FloorBannerText);
+        }
 }
 }
