@@ -107,28 +107,60 @@ namespace IndoorAr.Editor
         static bool AddSceneFloors(List<IndoorWalkFloor> output, string path, Transform scan, Transform origin,
             (int floor, float offsetY)[] floors)
         {
+            return TryScenePose(path, scan, origin, out var position, out var rotation)
+                && AddFloors(output, path, position, rotation, floors);
+        }
+
+        static bool TryScenePose(string path, Transform scan, Transform origin, out Vector3 position, out Quaternion rotation)
+        {
+            position = Vector3.zero;
+            rotation = Quaternion.identity;
             if (scan == null || PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(scan.gameObject) != path)
             {
                 Debug.LogError($"[WalkGrid] Missing the scene instance of {path}.");
                 return false;
             }
-            var position = IndoorMapFrame.ToMapSet(origin.InverseTransformPoint(scan.position));
+            position = IndoorMapFrame.ToMapSet(origin.InverseTransformPoint(scan.position));
             var angles = (Quaternion.Inverse(origin.rotation) * scan.rotation).eulerAngles;
             var yaw = Mathf.Round(Mathf.DeltaAngle(0f, angles.y) * 1000f) / 1000f;
             angles.y = IndoorMapFrame.HeadingToMapSet(yaw);
-            return AddFloors(output, path, position, Quaternion.Euler(angles), floors);
+            rotation = Quaternion.Euler(angles);
+            return true;
+        }
+
+        internal static GameObject LoadFloorScan(int floor)
+        {
+            if (floor <= 2) return InstantiateScan(ScanPath, Vector3.zero, Quaternion.identity);
+            var path = floor <= 4 ? UpperScanPath : TopScanPath;
+            var name = floor <= 4 ? "floor 3 + 4 (1)" : "floor 2 + 5 (1)";
+            var scene = EditorSceneManager.OpenPreviewScene(SampleScenePath);
+            try
+            {
+                var roots = scene.GetRootGameObjects();
+                var origin = roots.Single(root => root.name == "BuildingOrigin").transform;
+                var scan = roots.Single(root => root.name == "VEC_Building").transform.Find(name);
+                return TryScenePose(path, scan, origin, out var position, out var rotation)
+                    ? InstantiateScan(path, position, rotation) : null;
+            }
+            finally
+            {
+                EditorSceneManager.ClosePreviewScene(scene);
+            }
+        }
+
+        static GameObject InstantiateScan(string path, Vector3 position, Quaternion rotation)
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            if (prefab != null) return Object.Instantiate(prefab, position, rotation);
+            Debug.LogError($"[WalkGrid] {path} did not import as a GameObject.");
+            return null;
         }
 
         static bool AddFloors(List<IndoorWalkFloor> output, string path, Vector3 position, Quaternion rotation,
             (int floor, float offsetY)[] floors)
         {
-            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
-            if (prefab == null)
-            {
-                Debug.LogError($"[WalkGrid] {path} did not import as a GameObject.");
-                return false;
-            }
-            var scan = Object.Instantiate(prefab, position, rotation);
+            var scan = InstantiateScan(path, position, rotation);
+            if (scan == null) return false;
             try
             {
                 var bounds = new Bounds();
