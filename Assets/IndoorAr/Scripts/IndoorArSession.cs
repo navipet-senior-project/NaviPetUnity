@@ -9,10 +9,11 @@ namespace IndoorAr
     /// <summary>
     /// Door verifier state machine. Pure C# so EditMode tests can drive it:
     /// IndoorArRunner feeds it AR, MultiSet and frame-time events and delivers
-    /// ResultJson once State is Done.
+    /// ResultJson when ReadyToDeliver is true.
     /// </summary>
     public sealed class IndoorArSession
     {
+        internal const float FailureHoldS = 4f;
         public const float StartupTimeoutS = 20f;
         public const float LocalizeTimeoutS = 30f;
         // Retry after this delay or at the existing timeout, whichever comes first.
@@ -20,6 +21,8 @@ namespace IndoorAr
         public const float MinEyeHeightM = 1f;
         public const float MaxEyeHeightM = 2.2f;
 
+        readonly float _failureHoldS;
+        float _failureHoldLeftS;
         float _elapsedS;
         float _localizingS;
         float _retryAtS = LocalizeTimeoutS;
@@ -46,14 +49,16 @@ namespace IndoorAr
         const int MaxStartConflicts = 2;
 
         /// <param name="firstFixWaitS">How long the first request waits for a sign; 0 without OCR.</param>
+        /// <param name="failureHoldS">Time to show a terminal failure card before delivering the result.</param>
         public IndoorArSession(IndoorArRequest request, string buildMapCode,
-            float firstFixWaitS = 0f)
+            float firstFixWaitS = 0f, float failureHoldS = 0f)
         {
             Request = request;
             _firstFixWaitS = firstFixWaitS;
+            _failureHoldS = failureHoldS;
             if (!IndoorArContract.CheckMap(request, buildMapCode))
             {
-                Finish(IndoorArContract.Error(IndoorArContract.MapMismatch, 0, 0));
+                FinishError(IndoorArContract.MapMismatch);
                 return;
             }
             var pressure = request.pressureSinceStart;
@@ -88,6 +93,8 @@ namespace IndoorAr
         public bool WasPinned { get; private set; }
         /// <summary>The last attempt pair found no pose. The HUD shows the failure card while the next pair runs.</summary>
         public bool LocalizationFailed { get; private set; }
+        public bool ReadyToDeliver => State == IndoorArState.Done && _failureHoldLeftS <= 0f;
+        public string ErrorCode { get; private set; }
         public string ResultJson { get; private set; }
         /// <summary>Last room sign confirmed by OCR. Room identity only; never a camera pose.</summary>
         public IndoorRoomLandmark SignRoom { get; private set; }
@@ -148,7 +155,7 @@ namespace IndoorAr
                 State = IndoorArState.Auth;
                 _startupS = 0f;
             }
-            else Finish(IndoorArContract.Error(IndoorArContract.ArcoreUnsupported, Queries, ElapsedMs));
+            else FinishError(IndoorArContract.ArcoreUnsupported);
         }
 
         public void OnAuthenticated()
@@ -160,7 +167,7 @@ namespace IndoorAr
         {
             if (State != IndoorArState.Auth) return;
             var code = offline ? IndoorArContract.Network : IndoorArContract.MultisetAuth;
-            Finish(IndoorArContract.Error(code, Queries, ElapsedMs));
+            FinishError(code);
         }
 
         public void OnAttemptStarted()
@@ -262,7 +269,8 @@ namespace IndoorAr
         }
 
         public void OnStepFreeUnverified() =>
-            Finish(IndoorArContract.Unavailable(Queries, ElapsedMs, IndoorArContract.StepFreeUnverified));
+            Finish(IndoorArContract.Unavailable(Queries, ElapsedMs, IndoorArContract.StepFreeUnverified),
+                IndoorArContract.StepFreeUnverified);
 
         public void OnNotLocalized()
         {
@@ -334,6 +342,12 @@ namespace IndoorAr
 
         public void Tick(float dt)
         {
+            AdvanceSession(dt);
+            if (_failureHoldLeftS > 0f) _failureHoldLeftS -= dt;
+        }
+
+        void AdvanceSession(float dt)
+        {
             if (State == IndoorArState.Done) return;
             _elapsedS += dt;
             if (State == IndoorArState.Init || State == IndoorArState.Auth)
@@ -345,7 +359,7 @@ namespace IndoorAr
                     var code = State == IndoorArState.Auth
                         ? IndoorArContract.MultisetAuth
                         : IndoorArContract.Network;
-                    Finish(IndoorArContract.Error(code, Queries, ElapsedMs));
+                    FinishError(code);
                 }
                 return;
             }
@@ -397,7 +411,8 @@ namespace IndoorAr
 
         public void Cancel()
         {
-            if (State != IndoorArState.Done) Finish(IndoorArContract.Cancelled(Queries, ElapsedMs));
+            if (State == IndoorArState.Done) _failureHoldLeftS = 0f;
+            else Finish(IndoorArContract.Cancelled(Queries, ElapsedMs));
         }
 
         public float HorizontalDistance(Vector3 cameraInMap)
@@ -426,8 +441,13 @@ namespace IndoorAr
             LocalizeRequested?.Invoke();
         }
 
-        void Finish(string resultJson)
+        void FinishError(string code) => Finish(IndoorArContract.Error(code, Queries, ElapsedMs), code);
+
+        void Finish(string resultJson, string errorCode = null)
         {
+            ErrorCode = errorCode;
+            if (errorCode is IndoorArContract.MultisetAuth or IndoorArContract.StepFreeUnverified)
+                _failureHoldLeftS = _failureHoldS;
             ResultJson = IndoorArContract.WithSignRoom(resultJson, SignRoom?.Id);
             State = IndoorArState.Done;
             StartFloor = 0;

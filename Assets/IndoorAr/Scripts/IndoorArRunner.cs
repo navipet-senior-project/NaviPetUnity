@@ -42,8 +42,6 @@ namespace IndoorAr
         IndoorHud _hud;
         IndoorRoutePath _path;
         float _pinnedFor;
-        float _failureLeft = -1f;
-        bool _failureRelease;
         IndoorFloorBanner _floorBanner = new IndoorFloorBanner();
         bool _delivered;
         Vector3 _scanPos;
@@ -177,8 +175,6 @@ namespace IndoorAr
             _requestJson = json;
             _delivered = false;
             _pinnedFor = 0f;
-            _failureLeft = -1f;
-            _failureRelease = false;
             _floorBanner = new IndoorFloorBanner();
             _scanPoseReady = false;
             _slowHoldLeft = 0f;
@@ -214,7 +210,8 @@ namespace IndoorAr
             }
             if (!Application.isEditor && ArSessionLifecycle.LoaderActive) ArXrInputProbe.Probe();
             var signWaitS = signLocalization && (_mlKitOcr != null || _iosOcr != null) ? IndoorFloorFusion.FirstFixWaitS : 0f;
-            _session = new IndoorArSession(request, _localizer.MapCode, signWaitS);
+            _session = new IndoorArSession(request, _localizer.MapCode, signWaitS,
+                failureHoldS: Application.isEditor ? 0f : IndoorArSession.FailureHoldS);
             if (_session.State == IndoorArState.Done) return; // MAP_MISMATCH, delivered in Update
             _session.PressureSamplingStopped += StopPressureSampling;
             _session.Retrying += OnLocalizationRetry;
@@ -306,15 +303,9 @@ namespace IndoorAr
                 if (!Application.isEditor)
                     Debug.Log($"[IndoorAr] state={_loggedState} elapsedMs={(long)((Time.realtimeSinceStartup - _sessionStarted) * 1000)} attempts={_session.Queries} multisetFallback={MultiSetFallbackStatus()}");
             }
-            // shortcut: hold the failure card 4s on device so it can be read before the activity closes.
-            if ((LiveDoorHud.AuthFailed(_session) || LiveDoorHud.StepFreeUnavailable(_session)) && _failureLeft < 0f)
-                _failureLeft = Application.isEditor ? 0f : 4f;
-            var holdingFailure = _failureLeft > 0f && !_failureRelease;
-            if (holdingFailure) _failureLeft -= Time.unscaledDeltaTime;
             UpdateHud();
             PostStatus();
-            var keepFailure = _failureLeft > 0f && !_failureRelease;
-            if (_session.State == IndoorArState.Done && !keepFailure) Deliver(_session.ResultJson);
+            if (_session.ReadyToDeliver) Deliver(_session.ResultJson);
         }
 
         void AttachHud()
@@ -336,7 +327,6 @@ namespace IndoorAr
 
         void OnHudExit()
         {
-            _failureRelease = true;
             _session?.Cancel();
             DropQueuedMultiSetFallback();
         }
@@ -653,8 +643,6 @@ namespace IndoorAr
             if (!planned && _plan.StartFloor > 0 && !Application.isEditor)
                 Debug.Log($"[IndoorAr] route planned from={_plan.StartFloor} destination={_session.Request.floor} connector="
                     + (_plan.ElevatorLeg != null ? IndoorRoutePlan.Elevator : _plan.StairsRoute.Points != null ? IndoorRoutePlan.Stairs : "door"));
-            // Arm the failure hold in the same frame the plan ends the session, before Update can deliver.
-            if (LiveDoorHud.StepFreeUnavailable(_session) && _failureLeft < 0f) _failureLeft = Application.isEditor ? 0f : 4f;
             return route;
         }
 

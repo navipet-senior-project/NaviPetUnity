@@ -55,6 +55,52 @@ public class IndoorArSessionTests
         StringAssert.Contains($"\"errorCode\":\"{code}\"", session.ResultJson);
     }
 
+    [TestCase(IndoorArContract.MultisetAuth, 4f)]
+    [TestCase(IndoorArContract.StepFreeUnverified, 4f)]
+    [TestCase(IndoorArContract.MultisetAuth, 0f)]
+    [TestCase(IndoorArContract.StepFreeUnverified, 0f)]
+    [TestCase(IndoorArContract.Network, 4f)]
+    public void OnlyFailureCardsDelayDelivery(string code, float holdS)
+    {
+        var session = new IndoorArSession(Vec119(), MapCode, failureHoldS: holdS);
+        Assert.IsFalse(session.ReadyToDeliver);
+        Assert.IsNull(session.ErrorCode);
+        session.OnArSupport(true);
+        if (code == IndoorArContract.StepFreeUnverified)
+        {
+            session.OnAuthenticated();
+            session.OnStepFreeUnverified();
+        }
+        else session.OnAuthFailed(offline: code == IndoorArContract.Network);
+
+        Assert.AreEqual(IndoorArState.Done, session.State);
+        Assert.AreEqual(code, session.ErrorCode);
+        if (holdS > 0f && code != IndoorArContract.Network)
+        {
+            Assert.IsFalse(session.ReadyToDeliver);
+            session.Tick(3.5f);
+            Assert.IsFalse(session.ReadyToDeliver);
+            session.Tick(0.5f);
+        }
+        Assert.IsTrue(session.ReadyToDeliver);
+    }
+
+    [Test]
+    public void ExitDuringFailureHoldDeliversOriginalFailure()
+    {
+        var session = new IndoorArSession(Vec119(), MapCode, failureHoldS: 4f);
+        session.OnArSupport(true);
+        session.OnAuthFailed(offline: false);
+        Assert.IsFalse(session.ReadyToDeliver);
+        var failure = session.ResultJson;
+
+        session.Cancel();
+
+        Assert.IsTrue(session.ReadyToDeliver);
+        Assert.AreEqual(IndoorArContract.MultisetAuth, session.ErrorCode);
+        Assert.AreEqual(failure, session.ResultJson);
+    }
+
     [TestCase(false)]
     [TestCase(true)]
     public void StartupTimeoutReportsNetworkAndIgnoresLateAuthentication(bool auth)
