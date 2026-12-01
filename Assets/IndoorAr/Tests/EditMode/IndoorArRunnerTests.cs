@@ -20,6 +20,16 @@ public sealed class RunnerFakeLocalizer : MonoBehaviour, IIndoorArLocalizer
     public event Action<int> AttemptStarted;
     public event Action<float?> Localized;
     public event Action<int> NotLocalized;
+    public event Action<Transform, string, float?> CandidateLocalized;
+    public Func<Transform, bool> CandidatePoseValidator { get; set; }
+    public Func<MultiSetHint?> HintProvider { get; set; }
+    public bool SamplesFloorHintOnDispatch => false;
+    public bool FallbackAvailable { get; set; } = true;
+    public string FallbackStatus => FallbackAvailable ? "available" : "unavailable";
+    public int AbandonCalls { get; private set; }
+    public int DropFallbackCalls { get; private set; }
+    public int StopFallbackCalls { get; private set; }
+    public int ElevatorExitCalls { get; private set; }
     public Transform MapSpace => transform;
     public string MapCode => "MSET_XTBY7AM7ZK77";
     public int AuthenticationCalls { get; private set; }
@@ -36,11 +46,25 @@ public sealed class RunnerFakeLocalizer : MonoBehaviour, IIndoorArLocalizer
         LastAttemptId = ++AttemptCount;
         AttemptStarted?.Invoke(LastAttemptId);
         if (DeferAnswer) return;
-        if (Succeed) Localized?.Invoke(0.73f);
+        if (Succeed) CompleteLocalized(0.73f);
         else NotLocalized?.Invoke(LastAttemptId);
     }
     public void CompleteWithoutPose(int attemptId) => NotLocalized?.Invoke(attemptId);
-    public void CompleteLocalized(float? confidence) => Localized?.Invoke(confidence);
+    public void CompleteLocalized(float? confidence)
+    {
+        CandidateLocalized?.Invoke(MapSpace, "unavailable", confidence);
+        Localized?.Invoke(confidence);
+    }
+
+    public void LocalizeElevatorExit()
+    {
+        ElevatorExitCalls++;
+        Localize();
+    }
+
+    public void AbandonPending() => AbandonCalls++;
+    public void DropQueuedFallback() => DropFallbackCalls++;
+    public void StopFallback() => StopFallbackCalls++;
 }
 
 public class IndoorArRunnerTests
@@ -738,7 +762,9 @@ public class IndoorArRunnerTests
     public void SameRoomSearchedTwiceStartsAFreshSession()
     {
         var runner = Runner();
+        var localizer = _host.GetComponent<RunnerFakeLocalizer>();
         Assert.IsTrue(((IEnumerator)Call(runner, "Start")).MoveNext());
+        Assert.AreEqual(0, localizer.AbandonCalls);
         var first = Field<IndoorArSession>(runner, "_session");
         LogAssert.Expect(LogType.Log, new Regex("\\[IndoorAr\\] result .*cancelled"));
         Call(runner, "OnHudExit");
@@ -748,6 +774,7 @@ public class IndoorArRunnerTests
         IndoorArBridge.EditorRequestJson = _request;
         Call(runner, "Update");
         Assert.AreNotSame(first, Field<IndoorArSession>(runner, "_session"));
+        Assert.AreEqual(1, localizer.AbandonCalls);
         Assert.IsFalse(Field<bool>(runner, "_delivered"));
         CollectionAssert.Contains(Labels(runner), "VEC 119 · Floor 1");
         LogAssert.NoUnexpectedReceived();
@@ -925,7 +952,12 @@ public class IndoorArRunnerTests
         session.OnArSupport(true);
         localizer.Authenticate();
         Assert.AreEqual(IndoorArState.Localizing, session.State);
+        localizer.Tick(SignFirstLocalizer.HoldS); // fallback is queued behind VPS authentication
+        Assert.AreEqual(0, inner.AttemptCount);
         Call(runner, "OnHudExit");
+        Assert.IsFalse(localizer.FallbackAvailable);
+        Assert.AreEqual("unavailable: session stopped fallback", localizer.FallbackStatus);
+        Assert.Greater(inner.DropFallbackCalls, 0);
         if (beforeDelivery) inner.CompleteAuth();
         Assert.AreEqual(0, inner.AttemptCount);
         LogAssert.Expect(LogType.Log, new Regex("\\[IndoorAr\\] result .*\"status\":\"cancelled\""));
@@ -1520,8 +1552,9 @@ public class IndoorArRunnerTests
         Assert.IsNull(Plan(runner).FloorChange);
     }
 
-    [Test]
-    public void StatusReachesTheHostOnEachChangeWithAPoseOnlyOnceLocalized()
+    [TestCase(false)]
+    [TestCase(true)]
+    public void StatusReachesTheHostOnEachChangeWithAPoseOnlyOnceLocalized(bool fallbackAvailable)
     {
         var state = typeof(UnityEngine.XR.ARFoundation.ARSession).GetProperty("state").GetSetMethod(true);
         var previous = UnityEngine.XR.ARFoundation.ARSession.state;
@@ -1530,6 +1563,8 @@ public class IndoorArRunnerTests
         try
         {
             var runner = Runner();
+            var localizer = _host.GetComponent<RunnerFakeLocalizer>();
+            localizer.FallbackAvailable = fallbackAvailable;
             Assert.IsTrue(((IEnumerator)Call(runner, "Start")).MoveNext());
             Call(runner, "Update");
             var first = IndoorArBridge.LastStatusJson;
@@ -1550,7 +1585,14 @@ public class IndoorArRunnerTests
             var pinned = IndoorArBridge.LastStatusJson;
             StringAssert.Contains($"\"sessionId\":\"{sessionId}\",\"seq\":2,", pinned);
             StringAssert.Contains("\"state\":\"pinned\",\"tracking\":true,", pinned);
-            StringAssert.Contains("\"localized\":true,\"fallbackAvailable\":false,\"pose\":{\"source\":\"multiset\"", pinned); // the fake is no MultiSetLocalizer
+            var fallback = fallbackAvailable ? "true" : "false";
+            StringAssert.Contains($"\"localized\":true,\"fallbackAvailable\":{fallback},\"pose\":{{\"source\":\"multiset\"", pinned);
+
+            session.OnSignConfirmed(new IndoorRoomLandmark("VEC119", "VEC", "floor_1"));
+            Assert.AreEqual(IndoorArState.Arrived, session.State);
+            Assert.AreEqual(1, localizer.StopFallbackCalls, "arrival stops fallback through the interface");
+            Call(runner, "Update");
+            StringAssert.Contains("\"fallbackAvailable\":false", IndoorArBridge.LastStatusJson);
         }
         finally
         {
@@ -1788,6 +1830,7 @@ public class IndoorArRunnerTests
             Call(runner, "Update");
             Assert.AreEqual(IndoorArState.Localizing, session.State);
             Assert.AreEqual(2, localizer.AttemptCount, "one relocalization after arrival evidence");
+            if (!signFirst) Assert.AreEqual(1, localizer.ElevatorExitCalls);
             Assert.AreEqual(toFloor, session.HintFloor(null, out var position));
             Assert.AreEqual(usePressure ? (Vector3?)null : door, position);
             AssertPath(runner, false);

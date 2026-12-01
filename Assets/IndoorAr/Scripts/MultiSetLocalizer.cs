@@ -126,6 +126,7 @@ namespace IndoorAr
         public Func<Transform, bool> CandidatePoseValidator { get; set; }
         /// <summary>Asked at the start of every request; null means send no hint.</summary>
         public Func<MultiSetHint?> HintProvider { get; set; }
+        public bool SamplesFloorHintOnDispatch => true;
         public event Action<Transform, string, float?> CandidateLocalized;
         public Func<bool> TrackingReady { get; set; } = () => ARSession.state == ARSessionState.SessionTracking;
         public Transform MapSpace => mapSpace;
@@ -239,6 +240,10 @@ namespace IndoorAr
             }
             StartRequest(attemptId, trace);
         }
+
+        public void LocalizeElevatorExit() => Localize();
+
+        public void StopFallback() => DropQueuedFallback();
 
         public void DropQueuedFallback()
         {

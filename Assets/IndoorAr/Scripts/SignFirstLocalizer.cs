@@ -42,16 +42,26 @@ namespace IndoorAr
         public event Action<float?> Localized;
         public event Action<int> NotLocalized { add => _inner.NotLocalized += value; remove => _inner.NotLocalized -= value; }
 
+        public event Action<Transform, string, float?> CandidateLocalized
+        {
+            add => _inner.CandidateLocalized += value;
+            remove => _inner.CandidateLocalized -= value;
+        }
+
         public Func<Vector3, bool> CandidatePoseValidator;
+
+        Func<Transform, bool> IIndoorArLocalizer.CandidatePoseValidator { set => _inner.CandidatePoseValidator = value; }
+        public Func<MultiSetHint?> HintProvider { set => _inner.HintProvider = value; }
+        public bool SamplesFloorHintOnDispatch => _inner.SamplesFloorHintOnDispatch;
 
         public Transform MapSpace => _inner.MapSpace;
         public string MapCode => _inner.MapCode;
         public string LastMapHash => _inner.LastMapHash;
         public bool SignsCanPose { get; }
-        public bool FallbackAvailable => !_fallbackStopped && !_innerAuthFailed && (_inner is not MultiSetLocalizer multiSet || multiSet.FallbackAvailable);
+        public bool FallbackAvailable => !_fallbackStopped && !_innerAuthFailed && _inner.FallbackAvailable;
         public string FallbackStatus => _fallbackStopped ? "unavailable: session stopped fallback"
             : _innerAuthFailed ? "unavailable: authentication failed"
-            : _inner is MultiSetLocalizer multiSet ? multiSet.FallbackStatus : "available";
+            : _inner.FallbackStatus;
         public bool FromSigns { get; private set; }
         public long LastSolveUs { get; private set; }
 
@@ -86,7 +96,7 @@ namespace IndoorAr
         }
 
         // The elevator exit already has floor evidence, so send the VPS request without the sign hold.
-        internal void LocalizeElevatorExit()
+        public void LocalizeElevatorExit()
         {
             CancelSignTrace();
             _open = false;
@@ -112,11 +122,13 @@ namespace IndoorAr
             _inner.Authenticate();
         }
 
+        public void AbandonPending() => _inner.AbandonPending();
+
         public void DropQueuedFallback()
         {
             _innerWanted = false;
             _holdLeft = 0f;
-            if (_inner is MultiSetLocalizer multiSet) multiSet.DropQueuedFallback();
+            _inner.DropQueuedFallback();
         }
 
         public void StopFallback()
