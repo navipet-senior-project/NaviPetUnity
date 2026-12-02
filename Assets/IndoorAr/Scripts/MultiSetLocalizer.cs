@@ -19,7 +19,8 @@ namespace IndoorAr
     /// is an assumed bound. Unverified on device and server: MultiSet documents a filter on frame Y but not whether
     /// it compares the camera or the floor under a stored frame, nor what an empty band returns. The band is advisory.
     /// A pressure estimate can favor the wrong floor. The pose validator decides whether to accept a returned pose.
-    /// The SDK forwards both hints as comma-separated values in the MapSet frame.
+    /// The SDK forwards both hints as raw strings. "x,y,z" follows the MultiSet Quest SDK README; the Unity SDK
+    /// does not document the format, so it is unverified on device.
     /// </summary>
     public readonly struct MultiSetHint
     {
