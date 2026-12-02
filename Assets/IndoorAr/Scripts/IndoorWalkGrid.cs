@@ -36,6 +36,7 @@ namespace IndoorAr
     {
         public const float SnapRadiusM = 1.6f;
         const float TurnCost = 12f;
+        const float WallCostWeight = 16f;
         const float MinSideStepM = .5f;
         static readonly Vector2Int[] Directions =
         {
@@ -370,7 +371,9 @@ namespace IndoorAr
                         squared = Mathf.Min(squared, dz * dz + horizontal[cell - dz * width]);
                         squared = Mathf.Min(squared, dz * dz + horizontal[cell + dz * width]);
                     }
-                    wallCost[cell] = 6f / squared;
+                    // Four cells of clearance cost one extra step per cell, enough to favor the
+                    // middle of a hallway even when joining it requires an extra turn.
+                    wallCost[cell] = WallCostWeight / squared;
                 }
             return wallCost;
         }
