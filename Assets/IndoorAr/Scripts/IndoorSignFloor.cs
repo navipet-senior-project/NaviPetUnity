@@ -7,7 +7,8 @@ namespace IndoorAr
     {
         None = 0,
         Vec = 1,
-        Room = 2
+        Room = 2,
+        Plate = 4 // bare number alone on a line, as VEC door plates print it
     }
 
     /// <summary>A labeled VEC room gives its floor even when absent from the directory.</summary>

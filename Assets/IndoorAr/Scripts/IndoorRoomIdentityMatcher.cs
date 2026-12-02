@@ -67,6 +67,10 @@ namespace IndoorAr
             @"^[ \t]*(?:(?<label>VEC|ROOM)(?:[ \t-]*|[ \t]*\r?\n[ \t]*)(?<number>[0-9]{3})(?:[ \t]+|(?=\r?$)))+\r?$",
             RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant);
 
+        // VEC door plates print the bare number on its own line above the room name.
+        static readonly Regex PlateNumber = new Regex(@"^[ \t]*(?<number>[0-9]{3})[ \t]*\r?$",
+            RegexOptions.Multiline | RegexOptions.CultureInvariant);
+
         [Serializable]
         sealed class VecDirectory
         {
@@ -160,15 +164,17 @@ namespace IndoorAr
         internal static IEnumerable<(string Number, IndoorSignLabel Label)> ReadSignLabels(string text)
         {
             if (string.IsNullOrWhiteSpace(text)) yield break;
+            const RegexOptions wholeText = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+            const string noticeWords = "for|this|the|of|in|to|that|a|an|per|maximum|occupancy|capacity|limit|code";
+            // A label that is the middle of a wrapped notice ("... FOR THIS / ROOM 119 / PERSONS") is a count, not a sign.
+            bool InNotice(Match match, string before) =>
+                Regex.IsMatch(text.Substring(0, match.Index).TrimEnd(), $@"(?:^|\s)(?:{before})$", wholeText)
+                || Regex.IsMatch(text.Substring(match.Index + match.Length).TrimStart(),
+                    @"^(?:persons|people|occupants|students|seats)\b", wholeText);
+
             foreach (Match match in RoomLabel.Matches(text))
             {
-                // A label that is the middle of a wrapped notice ("... FOR THIS / ROOM 119 / PERSONS") is a count, not a sign.
-                var before = text.Substring(0, match.Index).TrimEnd();
-                var after = text.Substring(match.Index + match.Length).TrimStart();
-                const RegexOptions wholeText = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
-                if (Regex.IsMatch(before, @"(?:^|\s)(?:for|this|the|of|in|to|that|a|an|per|maximum|occupancy|capacity|limit|code)$", wholeText)
-                    || Regex.IsMatch(after, @"^(?:persons|people|occupants|students|seats)\b", wholeText))
-                    continue;
+                if (InNotice(match, noticeWords)) continue;
 
                 var labels = match.Groups["label"].Captures;
                 var numbers = match.Groups["number"].Captures;
@@ -179,6 +185,12 @@ namespace IndoorAr
                     yield return (numbers[i].Value, label);
                 }
             }
+
+            // A number under a VEC or ROOM line is already read above. A lone letter after it is a suite ("512 / A").
+            foreach (Match match in PlateNumber.Matches(text))
+                if (!InNotice(match, noticeWords + "|room|vec")
+                    && !Regex.IsMatch(text.Substring(match.Index + match.Length).TrimStart(), @"^[A-Za-z](?![A-Za-z])"))
+                    yield return (match.Groups["number"].Value, IndoorSignLabel.Plate);
         }
 
         /// <summary>
