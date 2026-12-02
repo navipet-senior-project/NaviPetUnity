@@ -463,11 +463,10 @@ namespace IndoorAr
                 var climbing = ARSession.state == ARSessionState.SessionTracking
                     && _plan.StairProgressAt(cameraInMap).OnStairs;
                 if (NeedsElevatorExitFix()) _session.OnElevatorArrival();
-                else if (!climbing && !sameRecoverySign && now >= _nextSignRecoveryAt
+                else if (!climbing
                     && (localizationMode == IndoorLocalizationMode.MultiSet || _signFirst?.FromSigns != true)
                     && (RejectMultiSetFloorConflict(cameraInMap)
-                        || (roomInView || match?.Status != IndoorRoomMatchStatus.Matched)
-                        && SignSuggestsPoseDrift(cameraInMap, room)))
+                        || (!sameRecoverySign && now >= _nextSignRecoveryAt && SignSuggestsPoseDrift(cameraInMap, room))))
                 {
                     // Continuous reads of this sign can refresh the hint without starting another recovery.
                     _recoverySign = (floor, room?.Id, now);
@@ -484,19 +483,14 @@ namespace IndoorAr
                 ObserveSignPose(observation);
         }
 
+        // A door plate is only legible from a few metres; a pose farther from that door is wrong.
+        const float SignReadRangeM = 8f;
+
         bool SignSuggestsPoseDrift(Vector3 cameraInMap, IndoorRoomLandmark room)
         {
-            if (_plan.ElevatorLeg is { AwaitingExit: true }) return false;
-            if (room != null)
-            {
-                var offset = cameraInMap - room.DoorPositionInMap;
-                const float radius = MultiSetHint.PositionRadiusM;
-                if (offset.x * offset.x + offset.z * offset.z > radius * radius) return true;
-            }
-            var grid = Grid(_plan.Floor);
-            if (grid == null || _plan.Route == null) return false;
-            var progress = IndoorRouteProgress.Hallway(_plan.Route, cameraInMap, grid);
-            return progress.HasTarget && progress.OffRouteDistanceM > GuidanceCue.OffRouteM;
+            if (room == null || _plan.ElevatorLeg is { AwaitingExit: true }) return false;
+            var offset = cameraInMap - room.DoorPositionInMap;
+            return offset.x * offset.x + offset.z * offset.z > SignReadRangeM * SignReadRangeM;
         }
 
         bool RejectMultiSetFloorConflict(Vector3 cameraInMap)
