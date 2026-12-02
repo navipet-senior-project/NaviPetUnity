@@ -141,6 +141,25 @@ public class IndoorWalkGridTests
     }
 
     [Test]
+    public void FloorFourRouteTo424UsesTheMiddleOfTheCorridor()
+    {
+        var grid = IndoorWalkGrid.ForFloor(Resources.Load<TextAsset>("IndoorWalkGrid").text, 4);
+        var directory = System.IO.File.ReadAllText("Assets/IndoorNavigation/Data/vec_floors12345.json");
+        var door = IndoorRoomIdentityMatcher.MatchSign("VEC424", directory).Landmark.DoorPositionInMap;
+        Assert.IsTrue(grid.TryRoute(grid.CenterOf(199, 83), door, out var route));
+        for (var i = 1; i < route.Length; i++)
+        {
+            var a = grid.ColumnOf(route[i - 1]);
+            var b = grid.ColumnOf(route[i]);
+            if (Mathf.Min(a, b) >= 180 || Mathf.Max(a, b) <= 180) continue;
+            Assert.That(grid.RowOf(route[i]), Is.InRange(80, 81),
+                "the corridor crosses column 180 with walkable rows 75 through 85");
+            return;
+        }
+        Assert.Fail("route did not cross the hallway");
+    }
+
+    [Test]
     public void WideHallwayRouteRunsDownTheCenter()
     {
         var walkable = new string('1', 40);
