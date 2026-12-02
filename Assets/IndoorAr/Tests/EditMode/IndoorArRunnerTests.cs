@@ -1849,7 +1849,7 @@ public class IndoorArRunnerTests
             System.IO.Path.Combine(Application.dataPath, "IndoorNavigation/Data/vec_floors12345.json"));
         var started = Field<float>(runner, "_sessionStarted");
         const string occupancy = "MAXIMUM OCCUPANCY FOR THIS\nROOM\n119\nPERSONS";
-        foreach (var text in new[] { occupancy, occupancy, "119", "119" })
+        foreach (var text in new[] { occupancy, occupancy })
         {
             Call(runner, "OnSignRead", text, IndoorRoomIdentityMatcher.MatchSign(text, directory), started, null);
             Assert.AreEqual(IndoorArState.Localizing, session.State);
@@ -1910,6 +1910,19 @@ public class IndoorArRunnerTests
     }
 
     static Vector3 DoorOf(string room) => IndoorRoomIdentityMatcher.MatchSign(room, VecDirectory).Landmark.DoorPositionInMap;
+
+    [Test]
+    public void ABareDoorPlateGivesTheMultiSetFloorAndPositionHint()
+    {
+        // IMG_5539: plate 425 over the room name, beside a flyer whose numbers are not rooms.
+        const string plate = "425\nAssistive\nTechnology Lab\nCollege of Engineering\nCHLS 390\nWINTER 2027 (4 WEEKS)";
+        var (session, read) = LocalizingWithSigns();
+        read(plate);
+        read(plate);
+        Assert.AreEqual(4, session.HintFloor(out var position));
+        Assert.AreEqual(DoorOf("VEC 425"), position);
+        Assert.AreEqual("VEC425", session.SignRoom?.Id);
+    }
 
     [TestCase("VEC 512")]
     [TestCase("VEC\n512")]

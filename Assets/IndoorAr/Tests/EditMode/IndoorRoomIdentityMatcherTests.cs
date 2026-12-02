@@ -136,7 +136,6 @@ public class IndoorRoomIdentityMatcherTests
     }
 
     [TestCase("FIRE CODE LIMIT FOR THIS\nROOM\n119")]
-    [TestCase("119")]
     [TestCase("119 120")]
     [TestCase("MAXIMUM OCCUPANCY FOR THIS ROOM\n119")]
     [TestCase("MAXIMUM OCCUPANCY FOR THIS ROOM\n119 PERSONS")]
@@ -150,6 +149,18 @@ public class IndoorRoomIdentityMatcherTests
         var match = IndoorRoomIdentityMatcher.MatchSign(text, VecDirectory);
         Assert.AreEqual(IndoorRoomMatchStatus.InvalidRoomNumber, match.Status);
         Assert.IsNull(match.Landmark);
+    }
+
+    // VEC door plates print the bare number over the room name (IMG_5539: plate 425 beside a course flyer).
+    [TestCase("425\nAssistive\nTechnology Lab\nCollege of Engineering\nGE COURSE THIS WINTER SESSION\nWINTER 2027 (4 WEEKS)\nCHLS 390\nThe U.S.-Mexico\nBorderlands: Historic\n& Literary Images\nONLINE, ASYNCHRONOUS\nFulfills Upper-Division GE 4:\nSciences (UD D3)\nDec 20, 2026 -\nJan 20, 2027\nDr. Azucena Pacheco", "VEC425", "floor_4")]
+    [TestCase("119", "VEC119", "floor_1")]
+    [TestCase(" 215 \nClassroom", "VEC215", "floor_2")]
+    public void BareDoorPlateNumberMatches(string text, string id, string floor)
+    {
+        var result = IndoorRoomIdentityMatcher.MatchSign(text, VecDirectory);
+        Assert.AreEqual(IndoorRoomMatchStatus.Matched, result.Status);
+        Assert.AreEqual(id, result.Landmark.Id);
+        Assert.AreEqual(floor, result.Landmark.FloorId);
     }
 
     [TestCase("ROOM 119\nMAXIMUM OCCUPANCY 40 PERSONS")]
