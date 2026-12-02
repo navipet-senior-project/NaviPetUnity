@@ -19,7 +19,8 @@ namespace IndoorAr
     /// is an assumed bound. Unverified on device and server: MultiSet documents a filter on frame Y but not whether
     /// it compares the camera or the floor under a stored frame, nor what an empty band returns. The band is advisory.
     /// A pressure estimate can favor the wrong floor. The pose validator decides whether to accept a returned pose.
-    /// The SDK sends hintPosition as given; its string format is not documented, so "[x, y, z]" mirrors the band format.
+    /// The SDK forwards both hints as raw strings. "x,y,z" follows the MultiSet Quest SDK README; the Unity SDK
+    /// does not document the format, so it is unverified on device.
     /// </summary>
     public readonly struct MultiSetHint
     {
@@ -300,14 +301,14 @@ namespace IndoorAr
         {
             if (HintFloorHeightField?.FieldType != typeof(string)) return null;
             HintFloorHeightField.SetValue(manager, hint is { } band
-                ? string.Format(CultureInfo.InvariantCulture, "[{0:0.##}, {1:0.##}]", band.MinY, band.MaxY)
+                ? string.Format(CultureInfo.InvariantCulture, "{0:0.##},{1:0.##}", band.MinY, band.MaxY)
                 : "");
             var position = hint?.Position;
             if (HintPositionField?.FieldType != typeof(string) || HintRadiusField?.FieldType != typeof(int)) position = null;
             else
             {
                 HintPositionField.SetValue(manager, position is { } at
-                    ? string.Format(CultureInfo.InvariantCulture, "[{0:0.##}, {1:0.##}, {2:0.##}]", at.x, at.y, at.z)
+                    ? string.Format(CultureInfo.InvariantCulture, "{0:0.##},{1:0.##},{2:0.##}", at.x, at.y, at.z)
                     : "");
                 // The radius only applies with a position (SDK tooltip), so the inspector value can stay otherwise.
                 if (position.HasValue) HintRadiusField.SetValue(manager, MultiSetHint.PositionRadiusM);

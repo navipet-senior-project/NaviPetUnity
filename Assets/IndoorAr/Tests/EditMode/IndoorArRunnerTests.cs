@@ -987,6 +987,72 @@ public class IndoorArRunnerTests
         Assert.AreEqual(0, _host.GetComponent<RunnerFakeLocalizer>().AttemptCount);
     }
 
+    [TestCase(3, 199, 81, true, TestName = "PinnedRouteRecoveryUsesConfirmedRoomHint(pose on wrong floor)")]
+    [TestCase(4, 80, 80, true, TestName = "PinnedRouteRecoveryUsesConfirmedRoomHint(pose 30 m from the plate)")]
+    [TestCase(4, 199, 81, false, TestName = "PinnedRouteRecoveryUsesConfirmedRoomHint(pose at the plate, past the goal)")]
+    public void PinnedRouteRecoveryUsesConfirmedRoomHint(int poseFloor, int poseX, int poseZ, bool recovers)
+    {
+        var ocr = _host.AddComponent<IndoorRoomMlKitOcr>();
+        ocr.Configure(null, new TextAsset(VecDirectory));
+        var runner = Runner();
+        var localizer = _host.GetComponent<RunnerFakeLocalizer>();
+        localizer.DeferAnswer = true;
+        MultiSetHint? lastHint = null;
+        localizer.AttemptStarted += _ => lastHint = localizer.HintProvider();
+        localizer.MapSpace = new GameObject("Map origin").transform;
+        localizer.MapSpace.SetParent(_host.transform, false);
+        var grids = IndoorWalkGrid.LoadFloors(Resources.Load<TextAsset>("IndoorWalkGrid").text);
+        var grid = grids[4];
+        var camera = new GameObject("AR camera", typeof(Camera)).transform;
+        camera.SetParent(_host.transform, false);
+        runner.Configure(localizer, _pinPrefab, camera.GetComponent<Camera>());
+        camera.position = grid.CenterOf(180, 81) + Vector3.up * 1.5f;
+        var goal = IndoorRoomIdentityMatcher.MatchSign("VEC424", VecDirectory).Landmark.DoorPositionInMap;
+        IndoorArBridge.EditorRequestJson = _request.Replace("119", "424").Replace("\"floor\":\"1\"", "\"floor\":\"4\"")
+            .Replace("-5.7651", goal.x.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            .Replace("-1.8186", goal.y.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            .Replace("22.6689", goal.z.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        ((IEnumerator)Call(runner, "Start")).MoveNext();
+        var session = Field<IndoorArSession>(runner, "_session");
+        session.OnArSupport(true);
+        localizer.Authenticate();
+        session.Tick(IndoorFloorFusion.FirstFixWaitS);
+        localizer.CompleteLocalized(.73f);
+        Call(runner, "Update");
+        Assert.AreEqual(IndoorArState.Pinned, session.State);
+        var originalRoute = Plan(runner).Route;
+        Assert.IsNotNull(originalRoute);
+        var atPlate = grid.CenterOf(199, 81); // 1.4 m from the VEC 425 door, past the VEC 424 goal
+        var pose = grid.CenterOf(poseX, poseZ);
+        camera.position = new Vector3(pose.x, grids[poseFloor].FloorY + 1.5f, pose.z);
+
+        var match = IndoorRoomIdentityMatcher.MatchSign("425", VecDirectory);
+        var started = Field<float>(runner, "_sessionStarted");
+        Call(runner, "OnSignRead", "425", match, started, null);
+        Assert.AreEqual(1, localizer.AttemptCount, "one OCR frame is insufficient");
+        Call(runner, "OnSignRead", "425", match, started, null);
+
+        Assert.AreEqual(4, session.EvidenceFloor);
+        if (!recovers)
+        {
+            Assert.AreEqual(1, localizer.AttemptCount, "a pose that agrees with the sign keeps its pin");
+            Assert.AreEqual(IndoorArState.Pinned, session.State);
+            return;
+        }
+        Assert.AreEqual(2, localizer.AttemptCount, "the confirmed sign requests pose recovery");
+        Assert.That(lastHint?.MinY, Is.EqualTo(grid.FloorY - .3f));
+        Assert.That(lastHint?.MaxY, Is.EqualTo(grid.FloorY + 3.3f));
+        Assert.AreEqual(match.Landmark.DoorPositionInMap, lastHint?.Position);
+        localizer.MapSpace.position = camera.position - (atPlate + Vector3.up * 1.5f);
+        localizer.CompleteLocalized(.73f);
+        Call(runner, "Update");
+        Assert.IsNotNull(Plan(runner).Route, "accepted pose rebuilds the route");
+        Assert.AreNotSame(originalRoute, Plan(runner).Route);
+        camera.position += Vector3.right * 20f; // The same readable sign now disagrees with the pinned position.
+        Call(runner, "OnSignRead", "425", match, started, null);
+        Assert.AreEqual(2, localizer.AttemptCount, "consecutive OCR frames do not launch another attempt");
+    }
+
     [Test]
     public void RoomSignShowsFloorThenMultiSetPoseShowsArrowInTheSameSession()
     {

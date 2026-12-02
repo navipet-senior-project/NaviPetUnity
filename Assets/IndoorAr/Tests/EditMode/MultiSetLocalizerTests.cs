@@ -822,7 +822,9 @@ public class MultiSetLocalizerTests
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
         if (info == null) Assert.Ignore("SDK has no " + field);
         var value = info.GetValue(manager);
-        return value is System.Collections.IEnumerable list && value is not string ? string.Join(",", list.Cast<object>()) : (string)value;
+        return value is System.Collections.IEnumerable list && value is not string
+            ? string.Join(",", list.Cast<object>())
+            : System.Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture);
     }
 
     [Test]
@@ -831,7 +833,7 @@ public class MultiSetLocalizerTests
         MultiSetHint? hint = new MultiSetHint(-2f);
         _adapter.HintProvider = () => hint;
         LocalizeWithoutEditorFailure();
-        Assert.AreEqual("[-2.3, 1.3]", ManagerHint(_manager, "hintFloorHeight"));
+        Assert.AreEqual("-2.3,1.3", ManagerHint(_manager, "hintFloorHeight"));
         Assert.AreEqual("", ManagerHint(_manager, "hintMapCodes"), "no map codes are configured");
         TickWithoutEditorFailure(2f);
         LogAssert.Expect(LogType.Log, "[IndoorAr] localization request attempt=1 kind=MultiSet elapsedMs=2000 outcome=GenericFailure lockBusy=false lockWaitMs=0 sdkMs=2000 hint=Height");
@@ -859,7 +861,7 @@ public class MultiSetLocalizerTests
 
     [TestCase(false, 0)]
     [TestCase(true, 2)]
-    public void RunnerDispatchUsesTheFirstConfirmedSignForTheHeightHint(bool confirmSign, int expectedFloor)
+    public void RunnerDispatchUsesTheFirstConfirmedSignForThePositionAndHeightHint(bool confirmSign, int expectedFloor)
     {
         const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
         var arState = UnityEngine.XR.ARFoundation.ARSession.state;
@@ -878,7 +880,7 @@ public class MultiSetLocalizerTests
             session.OnArSupport(true);
             session.OnAuthenticated();
             if (confirmSign)
-                session.OnSignConfirmed(new IndoorRoomLandmark("VEC215", "VEC", "floor_2"));
+                session.OnSignConfirmed(new IndoorRoomLandmark("VEC215", "VEC", "floor_2", new Vector3(1.25f, 2.5f, -3.75f)));
             Assert.AreEqual(0, session.Queries);
             setArState.Invoke(null, new object[] { UnityEngine.XR.ARFoundation.ARSessionState.SessionTracking });
 
@@ -890,9 +892,11 @@ public class MultiSetLocalizerTests
             {
                 var grids = IndoorWalkGrid.LoadFloors(Resources.Load<TextAsset>("IndoorWalkGrid").text);
                 var band = new MultiSetHint(grids[expectedFloor].FloorY);
-                expectedBand = System.FormattableString.Invariant($"[{band.MinY:0.##}, {band.MaxY:0.##}]");
+                expectedBand = System.FormattableString.Invariant($"{band.MinY:0.##},{band.MaxY:0.##}");
             }
             Assert.AreEqual(expectedBand, ManagerHint(_manager, "hintFloorHeight"));
+            Assert.AreEqual(confirmSign ? "1.25,2.5,-3.75" : "", ManagerHint(_manager, "hintPosition"));
+            if (confirmSign) Assert.AreEqual("15", ManagerHint(_manager, "hintRadius"));
             Assert.AreEqual("", ManagerHint(_manager, "hintMapCodes"));
         }
         finally

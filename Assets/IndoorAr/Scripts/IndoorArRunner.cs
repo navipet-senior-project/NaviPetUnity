@@ -64,7 +64,10 @@ namespace IndoorAr
         Material _pinCoreMaterial;
         IndoorRoomOcrDemo _mlKitOcr;
         IndoorRoomMlKitOcr _iosOcr;
+        const float SignRecoveryCooldownS = 5f;
         IndoorSignTracker _signs;
+        (int Floor, string Room, float SeenAt) _recoverySign;
+        float _nextSignRecoveryAt;
         SignFirstLocalizer _signFirst;
         readonly HashSet<int> _sessionAttempts = new HashSet<int>();
         IndoorRoutePlan _plan;
@@ -177,6 +180,8 @@ namespace IndoorAr
             _scanPoseReady = false;
             _slowHoldLeft = 0f;
             _signs = new IndoorSignTracker();
+            _recoverySign = default;
+            _nextSignRecoveryAt = 0f;
             _signPoseStatus = null;
             _frozenCamera.Reset();
             _floorTransitions.Reset();
@@ -440,7 +445,11 @@ namespace IndoorAr
                 && match.Landmark.Id == _signs.Confirmed.Id;
             if (floorBefore != floor && !Application.isEditor)
                 Debug.Log($"[IndoorAr] sign floor confirmed floor={floor} room={(roomInView ? _signs.Confirmed.Id : "none")}");
-            if (roomInView) _session.OnSignConfirmed(_signs.Confirmed);
+            var room = roomInView ? _signs.Confirmed : null;
+            var sameRecoverySign = _recoverySign.Floor == floor && _recoverySign.Room == room?.Id
+                && now - _recoverySign.SeenAt <= IndoorSignTracker.ReadWindowS;
+            if (sameRecoverySign) _recoverySign.SeenAt = now;
+            if (roomInView) _session.OnSignConfirmed(room);
             else _session.OnSignFloor(floor);
             if (_session.State == IndoorArState.Arrived)
             {
@@ -454,10 +463,14 @@ namespace IndoorAr
                 var climbing = ARSession.state == ARSessionState.SessionTracking
                     && _plan.StairProgressAt(cameraInMap).OnStairs;
                 if (NeedsElevatorExitFix()) _session.OnElevatorArrival();
-                else if (!climbing && (localizationMode == IndoorLocalizationMode.MultiSet || _signFirst?.FromSigns != true)
-                    && RejectMultiSetFloorConflict(cameraInMap))
+                else if (!climbing
+                    && (localizationMode == IndoorLocalizationMode.MultiSet || _signFirst?.FromSigns != true)
+                    && (RejectMultiSetFloorConflict(cameraInMap)
+                        || (!sameRecoverySign && now >= _nextSignRecoveryAt && SignSuggestsPoseDrift(cameraInMap, room))))
                 {
-                    // A corrected starting floor needs a new plan.
+                    // Continuous reads of this sign can refresh the hint without starting another recovery.
+                    _recoverySign = (floor, room?.Id, now);
+                    _nextSignRecoveryAt = now + SignRecoveryCooldownS;
                     ResetRoutePlan();
                     _session.OnTrackingLost();
                 }
@@ -468,6 +481,16 @@ namespace IndoorAr
             if (roomInView && _signFirst != null && observation != null && observation.RoomId == _signs.Confirmed.Id
                 && (localizationMode == IndoorLocalizationMode.SignFirst || _elevatorExitPending))
                 ObserveSignPose(observation);
+        }
+
+        // A door plate is only legible from a few metres; a pose farther from that door is wrong.
+        const float SignReadRangeM = 8f;
+
+        bool SignSuggestsPoseDrift(Vector3 cameraInMap, IndoorRoomLandmark room)
+        {
+            if (room == null || _plan.ElevatorLeg is { AwaitingExit: true }) return false;
+            var offset = cameraInMap - room.DoorPositionInMap;
+            return offset.x * offset.x + offset.z * offset.z > SignReadRangeM * SignReadRangeM;
         }
 
         bool RejectMultiSetFloorConflict(Vector3 cameraInMap)
