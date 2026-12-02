@@ -2059,6 +2059,97 @@ public class IndoorArRunnerTests
         Assert.IsNull(position);
     }
 
+    // Device run 2026-12-02 13:00: floor 1 to VEC 330 (floor 3) by elevator. Pinned on floor 1 with the
+    // elevator leg planned; the camera is then moved to poseFloor beside the VEC 330 door.
+    (IndoorArRunner Runner, IndoorArSession Session, RunnerFakeLocalizer Localizer, Transform Camera) RideToVec330(int poseFloor)
+    {
+        var request = JsonUtility.FromJson<IndoorArRequest>(_request);
+        var door = DoorOf("VEC330");
+        request.floor = "3";
+        request.room = "330";
+        request.doorKey = "VEC330";
+        request.stepFree = true;
+        request.position = new IndoorArVector3 { x = door.x, y = door.y, z = door.z };
+        IndoorArBridge.EditorRequestJson = JsonUtility.ToJson(request);
+        var ocr = _host.AddComponent<IndoorRoomMlKitOcr>();
+        ocr.Configure(null, new TextAsset(VecDirectory));
+        var runner = Runner();
+        var localizer = _host.GetComponent<RunnerFakeLocalizer>();
+        localizer.MapSpace = new GameObject("Map origin").transform;
+        localizer.MapSpace.SetParent(_host.transform, false);
+        var grids = IndoorWalkGrid.LoadFloors(Resources.Load<TextAsset>("IndoorWalkGrid").text);
+        var lobby = IndoorRoomIdentityMatcher.FloorConnectors(VecDirectory, 1).Single(c => c.Id == "VECelev1A").PositionInMap;
+        Assert.IsTrue(grids[1].TryApproach(lobby + new Vector3(3f, 0f, 0f), out var start));
+        var camera = new GameObject("AR camera", typeof(Camera)).transform;
+        camera.SetParent(_host.transform, false);
+        camera.position = start + Vector3.up * 1.5f;
+        runner.Configure(localizer, _pinPrefab, camera.GetComponent<Camera>());
+        ((IEnumerator)Call(runner, "Start")).MoveNext();
+        var session = Field<IndoorArSession>(runner, "_session");
+        session.OnArSupport(true);
+        localizer.Authenticate();
+        session.Tick(IndoorFloorFusion.FirstFixWaitS);
+        localizer.CompleteLocalized(.73f);
+        Call(runner, "Update");
+        Assert.AreEqual(IndoorArState.Pinned, session.State);
+        Assert.AreEqual(1, Plan(runner).ElevatorLeg?.From, "route planned from=1 destination=3 connector=elevator");
+        Assert.AreEqual(3, Plan(runner).ElevatorLeg?.To);
+        camera.position = new Vector3(door.x + .8f, grids[poseFloor].FloorY + 1.5f, door.z);
+        Call(runner, "Update");
+        return (runner, session, localizer, camera);
+    }
+
+    void ReadTwice(IndoorArRunner runner, string text)
+    {
+        var match = IndoorRoomIdentityMatcher.MatchSign(text, VecDirectory);
+        Assert.AreEqual(IndoorRoomMatchStatus.Matched, match.Status);
+        var started = Field<float>(runner, "_sessionStarted");
+        Call(runner, "OnSignRead", text, match, started, null);
+        Call(runner, "OnSignRead", text, match, started, null);
+    }
+
+    // IMG_5547: the destination plate arrives while the elevator leg still awaits its exit fix,
+    // but the HUD keeps the elevator card, so the arrival card (and its Done button) never shows.
+    [TestCase(2, TestName = "SignArrivalAwaitingElevatorExitShowsArrival(pose on floor 2)")]
+    [TestCase(3, TestName = "SignArrivalAwaitingElevatorExitShowsArrival(pose on floor 3)")]
+    public void SignArrivalAwaitingElevatorExitShowsArrival(int poseFloor)
+    {
+        var (runner, session, _, _) = RideToVec330(poseFloor);
+        Assert.IsTrue(Plan(runner).ElevatorLeg.AwaitingExit);
+        ReadTwice(runner, "330");
+        Call(runner, "Update");
+        Assert.AreEqual(IndoorArState.Arrived, session.State, "log: state=Arrived");
+        CollectionAssert.DoesNotContain(Labels(runner), "Go up to Floor 3", "IMG_5547: elevator card after arrival");
+        CollectionAssert.Contains(Labels(runner), "Found the VEC 330 sign · Floor 3");
+    }
+
+    // IMG_5546: on floor 3 with the exit fixed, one plate read as VEC201 (floor 2) resets the route and hints
+    // MultiSet to floor 2; MultiSet obeys the hint (look-alike floors) and the route is re-planned from floor 2.
+    [Test]
+    public void OneOffFloorPlateAfterElevatorExitDoesNotReplanFromThatFloor()
+    {
+        var (runner, session, localizer, camera) = RideToVec330(3);
+        ReadTwice(runner, "VEC326");
+        Call(runner, "Update");
+        Assert.AreEqual(IndoorArState.Pinned, session.State, "log: exit fix floor=3");
+        Assert.IsFalse(Plan(runner).ElevatorLeg?.AwaitingExit ?? false, "exit confirmed");
+        var attempts = localizer.AttemptCount;
+
+        localizer.DeferAnswer = true;
+        ReadTwice(runner, "VEC201");
+        if (localizer.AttemptCount > attempts)
+        {
+            // MultiSet answers inside the floor-2 hint band (log: floor=2 confidence=0.64, re-pin 17.22 m).
+            var floorStep = IndoorWalkGrid.ForFloor(Resources.Load<TextAsset>("IndoorWalkGrid").text, 3).FloorY
+                - IndoorWalkGrid.ForFloor(Resources.Load<TextAsset>("IndoorWalkGrid").text, 2).FloorY;
+            localizer.MapSpace.position += Vector3.up * floorStep;
+            localizer.CompleteLocalized(.64f);
+        }
+        Call(runner, "Update");
+        Assert.AreNotEqual(2, Plan(runner).ElevatorLeg?.From,
+            "IMG_5546: route planned from=2 destination=3 connector=elevator");
+    }
+
     sealed class ElevatorExit
     {
         public IndoorArRunner Runner;
