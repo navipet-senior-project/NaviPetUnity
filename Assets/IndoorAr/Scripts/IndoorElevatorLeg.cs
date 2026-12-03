@@ -1,9 +1,8 @@
-using System;
 using UnityEngine;
 
 namespace IndoorAr
 {
-    /// <summary>Two walk-grid legs for one elevator, with the exit gated on a hinted fix.</summary>
+    /// <summary>Two walk-grid legs connected by an elevator ride, with the exit gated on a hinted fix.</summary>
     public sealed class IndoorElevatorLeg
     {
         readonly Vector3[] _exit;
@@ -31,25 +30,20 @@ namespace IndoorAr
         {
             leg = null;
             if (from == to || entryGrid == null || exitGrid == null) return false;
-            var prefix = "VECelev" + from;
-            var landings = IndoorRoomIdentityMatcher.FloorConnectors(directory, to);
-            var bestLength = float.PositiveInfinity;
-            foreach (var (id, type, marker) in IndoorRoomIdentityMatcher.FloorConnectors(directory, from))
-            {
-                if (type != "elevator" || id == null || !id.StartsWith(prefix, StringComparison.Ordinal)
-                    || id.Length != prefix.Length + 1 || id[^1] is not ('A' or 'B')) continue;
-                var landingId = "VECelev" + to + id[^1];
-                var landing = landings.Find(c => c.Type == "elevator" && c.Id == landingId);
-                if (landing.Id == null || !entryGrid.TryRoute(start, marker, out var approach)) continue;
-                var length = IndoorWalkGrid.LengthM(approach);
-                // Route starts and ends at the walkable cells outside the elevator doors.
-                if (length >= bestLength || !exitGrid.TryApproach(landing.PositionInMap, out var outside)
-                    || !exitGrid.TryRoute(outside, destination, out var exit)
-                    || !exitGrid.TryNextWaypoint(exit, outside, LiveDoorHud.RouteLookAheadM, out _)) continue;
-                bestLength = length;
-                leg = new IndoorElevatorLeg(from, to, marker, landing.PositionInMap, approach, exit);
-            }
-            return leg != null;
+            var entryId = "VECelev" + from;
+            var exitId = "VECelev" + to;
+            var entry = IndoorRoomIdentityMatcher.FloorConnectors(directory, from)
+                .Find(c => c.Type == "elevator" && c.Id == entryId);
+            var landing = IndoorRoomIdentityMatcher.FloorConnectors(directory, to)
+                .Find(c => c.Type == "elevator" && c.Id == exitId);
+            if (entry.Id == null || landing.Id == null
+                || !entryGrid.TryRoute(start, entry.PositionInMap, out var approach)
+                || !exitGrid.TryApproach(landing.PositionInMap, out var exitStart)
+                || !exitGrid.TryRoute(exitStart, destination, out var exit)
+                || !exitGrid.TryNextWaypoint(exit, exitStart, LiveDoorHud.RouteLookAheadM, out _)) return false;
+
+            leg = new IndoorElevatorLeg(from, to, entry.PositionInMap, landing.PositionInMap, approach, exit);
+            return true;
         }
 
         public bool ConfirmExit(int hintedFloor, int poseFloor)

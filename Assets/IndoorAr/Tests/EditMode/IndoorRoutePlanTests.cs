@@ -87,7 +87,7 @@ public class IndoorRoutePlanTests
         var heights = grids.Select(entry => (entry.Key, entry.Value.FloorY)).ToArray();
         var plan = new IndoorRoutePlan(new IndoorStairsLeg(Resources.Load<TextAsset>("IndoorStairs").text),
             grids, heights, "1", () => directory, preference);
-        var lobby = IndoorRoomIdentityMatcher.FloorConnectors(directory, 3).Single(c => c.Id == "VECelev3B");
+        var lobby = IndoorRoomIdentityMatcher.FloorConnectors(directory, 3).Single(c => c.Id == "VECelev3");
         Assert.IsTrue(grids[3].TryApproach(lobby.PositionInMap, out var start));
 
         plan.Update(Pinned(Vec119(stepFree)), start + Vector3.up * 1.5f);
