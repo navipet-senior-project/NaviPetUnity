@@ -118,15 +118,19 @@ namespace IndoorAr
             FinishError(code);
         }
 
-        public void OnAttemptStarted()
+        public void OnAttemptStarted() => OnAttemptStarted(background: false);
+
+        internal void OnAttemptStarted(bool background)
         {
             // localizationQueries counts attempts: an upper bound when capture/blur/offline checks block a VPS call.
-            if (State == IndoorArState.Localizing) Queries++;
+            if (State == IndoorArState.Localizing || background && State == IndoorArState.Pinned) Queries++;
         }
 
-        public void OnLocalized(float? confidence = null)
+        public void OnLocalized(float? confidence = null) => OnLocalized(confidence, background: false);
+
+        internal void OnLocalized(float? confidence, bool background)
         {
-            if (State != IndoorArState.Localizing) return;
+            if (State != IndoorArState.Localizing && !(background && State == IndoorArState.Pinned)) return;
             State = IndoorArState.Pinned;
             ElevatorExitOffline = false;
             LocalizationFailed = false;
