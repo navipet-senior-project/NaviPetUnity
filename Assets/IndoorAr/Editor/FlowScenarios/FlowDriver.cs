@@ -275,7 +275,9 @@ namespace IndoorAr.Editor.FlowScenarios
         public bool RouteLineVisible()
         {
             var path = Runner == null ? null : Field<IndoorRoutePath>(Runner, "_path");
-            return path?.RefreshVisibility(Camera) == true; // any ribbon segment (hallway, stairs, other leg) in the AR frustum
+            if (path == null) return false;
+            path.RefreshVisibility(Camera);
+            return path.Drawn; // any ribbon strip (hallway, stairs, side-step) in the AR frustum
         }
 
         public string ConnectorName() => Plan?.ElevatorLeg != null ? IndoorRoutePlan.Elevator

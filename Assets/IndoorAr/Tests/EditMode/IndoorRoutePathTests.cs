@@ -61,12 +61,12 @@ namespace IndoorAr.Tests
             Assert.IsFalse(_path.Root.activeSelf);
         }
 
-        [TestCase(1.5f, .5f, 2)]
-        [TestCase(7f, .5f, 2)]
-        [TestCase(7f, .75f, 3)]
-        [TestCase(7f, -.75f, 3)]
-        public void HallwayRibbonProjectsOntoTheCurrentLegAndPreviewsTheTurn(
-            float followingLength, float offset, int segments)
+        [TestCase(1.5f, .5f, 1)]
+        [TestCase(7f, .5f, 1)]
+        [TestCase(7f, .75f, 2)]
+        [TestCase(7f, -.75f, 2)]
+        public void HallwayRibbonIsOneStripThroughTheCornerAndPreviewsTheTurn(
+            float followingLength, float offset, int strips)
         {
             var corner = Vector3.forward * 5f;
             var route = new[] { Vector3.zero, corner, corner + Vector3.right * followingLength };
@@ -75,14 +75,26 @@ namespace IndoorAr.Tests
 
             _path.PlaceHallway(camera, IndoorRouteProgress.Hallway(route, camera));
 
-            var ribbons = _map.GetComponentsInChildren<MeshRenderer>().Select(r => r.transform).ToArray();
-            Assert.AreEqual(segments, ribbons.Length);
-            AssertSegment(foot, corner);
-            AssertSegment(corner, corner + Vector3.right * Mathf.Min(3f, followingLength));
-            if (segments == 3)
+            var ribbons = _map.GetComponentsInChildren<MeshRenderer>();
+            Assert.AreEqual(strips, ribbons.Length);
+            var center = _path.Centerline;
+            Assert.That(Vector3.Distance(center[0], foot), Is.LessThan(1e-4f), "the strip starts at the feet");
+            Assert.That(Vector3.Distance(center[center.Count - 1], corner + Vector3.right * Mathf.Min(3f, followingLength)),
+                Is.LessThan(1e-4f), "one strip previews the turn");
+            var mesh = Mesh;
+            Assert.AreEqual(center.Count * 2, mesh.vertexCount, "one connected strip, not overlapping quads");
+            var at = center.Count - 1;
+            Assert.AreEqual(IndoorRoutePath.WidthM, Vector3.Distance(mesh.vertices[at], mesh.vertices[at + 1]), 1e-4f);
+            if (strips == 2)
             {
                 camera.y = 0f;
-                AssertSegment(camera, foot);
+                var dashes = ribbons.Single(r => r.sharedMaterial.mainTexture.name == "Side step dashes");
+                var vertices = dashes.GetComponent<MeshFilter>().sharedMesh.vertices;
+                var span = foot - camera;
+                var direction = span.normalized;
+                var along = vertices.Select(v => Vector3.Dot(v - camera, direction)).ToArray();
+                Assert.That(along.Min(), Is.LessThan(.01f), "the dashes start at the walker");
+                Assert.That(along.Max(), Is.GreaterThan(span.magnitude - .01f), "the dashes end at the path");
             }
 
             var afterCorner = corner + Vector3.right;
@@ -90,15 +102,6 @@ namespace IndoorAr.Tests
             Assert.AreEqual(1, _map.GetComponentsInChildren<MeshRenderer>().Length);
             _path.HideHallway();
             Assert.IsEmpty(_map.GetComponentsInChildren<MeshRenderer>());
-
-            void AssertSegment(Vector3 start, Vector3 end)
-            {
-                start += Vector3.up * IndoorRoutePath.LiftM;
-                end += Vector3.up * IndoorRoutePath.LiftM;
-                var segment = ribbons.Single(t => Vector3.Distance(t.TransformPoint(Vector3.zero), start) < 1e-4f);
-                Assert.That(Vector3.Distance(segment.TransformPoint(Vector3.forward), end), Is.LessThan(1e-4f));
-                Assert.AreEqual(.7f, segment.localScale.x, 1e-4f);
-            }
         }
 
         [TestCase(false)]
@@ -110,8 +113,10 @@ namespace IndoorAr.Tests
             if (descent) (start, end) = (end, start);
             _path.PlaceSlope(start, end);
             var vertices = Mesh.vertices.Select(_path.Root.transform.TransformPoint).ToArray();
-            Assert.That(vertices[0].y, Is.EqualTo(start.y + IndoorRoutePath.LiftM).Within(1e-4f));
-            Assert.That(vertices[1].y, Is.EqualTo(end.y + IndoorRoutePath.LiftM).Within(1e-4f));
+            Assert.That(vertices.Min(v => v.y), Is.EqualTo(Mathf.Min(start.y, end.y) + IndoorRoutePath.LiftM).Within(1e-4f),
+                "the strip starts at the lower endpoint");
+            Assert.That(vertices.Max(v => v.y), Is.EqualTo(Mathf.Max(start.y, end.y) + IndoorRoutePath.LiftM).Within(1e-4f),
+                "the strip ends at the upper endpoint");
         }
 
         [Test]
@@ -137,12 +142,13 @@ namespace IndoorAr.Tests
             Assert.IsFalse(grid.IsWalkable(178, 84));
             _path.Place(start, end, grid);
             Assert.IsTrue(_path.Root.activeSelf);
-            Assert.Less(_path.Root.transform.localScale.x, IndoorRoutePath.WidthM);
-            Assert.AreEqual(Vector3.Distance(start, end), _path.Root.transform.localScale.z, 1e-4f);
-            var transform = _path.Root.transform;
-            for (var x = 0; x <= 20; x++)
-                for (var z = 0; z <= 20; z++)
-                    Assert.IsTrue(grid.IsWalkableAt(transform.TransformPoint(new Vector3(x / 20f - .5f, 0f, z / 20f))));
+            var mesh = Mesh;
+            var count = mesh.vertexCount / 2;
+            var width = Vector3.Distance(mesh.vertices[0], mesh.vertices[count * 2 - 1]);
+            Assert.Less(width, IndoorRoutePath.WidthM, "the strip narrows to miss the blocked cell");
+            for (var i = 0; i < count; i++)
+                for (var t = 0; t <= 4; t++)
+                    Assert.IsTrue(grid.IsWalkableAt(Vector3.Lerp(mesh.vertices[i], mesh.vertices[count * 2 - 1 - i], t / 4f)));
         }
 
         [Test]
@@ -181,12 +187,12 @@ namespace IndoorAr.Tests
         }
 
         [Test]
-        public void RoutePoseKeepsTheRibbonAndOnlyShowsTheArrowOffThePath()
+        public void RoutePoseKeepsTheRibbonAndOnlyShowsTheArrowWhenItLeavesTheScreen()
         {
             var root = new GameObject("HUD");
             try
             {
-                var end = Vector3.forward * .25f;
+                var end = Vector3.forward * 4f;
                 AimAt(Vector3.zero, end);
                 _path.Place(Vector3.zero, end);
                 var renderer = _path.Root.GetComponent<MeshRenderer>();
@@ -211,55 +217,59 @@ namespace IndoorAr.Tests
                 view.ArrowYaw = 80f;
                 IndoorHudText.Apply(view);
                 hud.Show(view, _path);
-                Assert.IsTrue(renderer.enabled, "the ribbon stays while the arrow reminds");
-                Assert.IsTrue(arrow.gameObject.activeSelf);
+                Assert.IsTrue(renderer.enabled, "the ribbon stays while the walker steps off it");
+                Assert.IsFalse(arrow.gameObject.activeSelf, "a visible ribbon never brings the arrow back");
                 Assert.AreEqual("You're off the route", title.text);
-                Assert.IsTrue(area.Find("Look right").gameObject.activeSelf);
+                Assert.IsFalse(area.Find("Look right").gameObject.activeSelf, "the look hint waits for the arrow");
                 Assert.AreSame(arrow, area.Find("Guide arrow"));
                 Assert.AreSame(exit, area.Find("Exit"));
                 Assert.AreSame(here, area.Find("Here"));
 
-                view.OffRoute = false;
-                view.ShowArrow = false;
-                IndoorHudText.Apply(view);
+                // Looking away leaves the ribbon planned but off screen; the hold then hands over to the arrow.
+                _camera.transform.rotation = Quaternion.LookRotation(_map.transform.TransformDirection(Vector3.back));
+                hud.AdvancePathVisibility(1f);
                 hud.Show(view, _path);
-                Assert.IsFalse(arrow.gameObject.activeSelf);
-                Assert.IsFalse(area.Find("Look right").gameObject.activeSelf, "the look hint waits for the arrow");
+                Assert.IsFalse(renderer.enabled);
+                Assert.IsTrue(arrow.gameObject.activeSelf);
+                Assert.IsTrue(area.Find("Look right").gameObject.activeSelf);
             }
             finally { Object.DestroyImmediate(root); }
         }
 
-        [Test]
-        public void SubpixelRibbonDoesNotBringBackTheArrow()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RibbonScreenCoverageDecidesTheArrowAfterTheHalfSecondHold(bool offRoute)
         {
             var root = new GameObject("HUD");
             try
             {
-                var end = Vector3.forward * .25f;
                 _camera.orthographic = true;
-                _camera.orthographicSize = .5f;
-                _camera.transform.SetPositionAndRotation(new Vector3(0f, 1.5f, -1f), Quaternion.Euler(45f, 0f, 0f));
-                var tip = end + Vector3.up * IndoorRoutePath.LiftM;
-                var offset = _camera.WorldToViewportPoint(tip).y - .25f / _target.height;
-                _camera.transform.position += _camera.transform.up * offset;
-                Assert.That(_camera.WorldToViewportPoint(tip).y * _target.height, Is.EqualTo(.25f).Within(.01f));
-
-                _path.Place(Vector3.zero, end);
+                // 0.7 m x 4 m is under five percent of a 20 m x 11 m view.
+                _camera.orthographicSize = 10f;
+                _camera.transform.SetPositionAndRotation(new Vector3(0f, 5f, 2f), Quaternion.Euler(90f, 0f, 0f));
+                _path.Place(Vector3.zero, Vector3.forward * 4f);
                 var hud = root.AddComponent<IndoorHud>();
                 hud.Initialize(_camera);
                 var view = MockIndoorRoute.Snapshot(IndoorHudPreview.DirectionToRoom, 1);
                 view.FollowingRoute = true;
-                view.ShowArrow = false;
+                view.OffRoute = offRoute;
+                view.ShowArrow = true;
                 IndoorHudText.Apply(view);
+                Assert.IsFalse(_path.RefreshVisibility(_camera), "a sliver no longer counts as visible");
                 hud.Show(view, _path);
                 var arrow = root.transform.Find("HUD Canvas/Safe area/Guide arrow").gameObject;
-                Assert.IsFalse(_path.RefreshVisibility(_camera), "less than four pixels of ribbon");
-                Assert.IsFalse(arrow.activeSelf);
+                Assert.IsTrue(arrow.activeSelf, "the arrow carries the route while the ribbon is off screen");
 
-                _camera.transform.position -= _camera.transform.up * .05f;
-                Assert.IsTrue(_path.RefreshVisibility(_camera), "several visible pixels once the ribbon moves up");
+                _camera.orthographicSize = 1f;
+                Assert.IsTrue(_path.RefreshVisibility(_camera), "the ribbon fills the view");
                 hud.Show(view, _path);
-                Assert.IsFalse(arrow.activeSelf, "ribbon coverage never decides the arrow on its own");
+                Assert.IsTrue(arrow.activeSelf, "the hold keeps the arrow until the ribbon has held");
+                hud.AdvancePathVisibility(.4f);
+                hud.Show(view, _path);
+                Assert.IsTrue(arrow.activeSelf, "still inside the hold");
+                hud.AdvancePathVisibility(.11f);
+                hud.Show(view, _path);
+                Assert.IsFalse(arrow.activeSelf, "the arrow steps aside once the ribbon holds");
             }
             finally { Object.DestroyImmediate(root); }
         }
@@ -293,6 +303,154 @@ namespace IndoorAr.Tests
                 }
                 return points[points.Length - 1];
             }
+        }
+
+        static IndoorWalkGrid CornerGrid(params string[] rows) => new IndoorWalkGrid(new IndoorWalkFloor
+        {
+            cell = 1f, width = rows[0].Length, height = rows.Length, rows = rows,
+        });
+
+        [Test]
+        public void HallwayTurnsInOneContinuousRoundedStrip()
+        {
+            var grid = CornerGrid("111111", "111111", "111111", "111111", "111111", "111111");
+            var foot = grid.CenterOf(1, 1);
+            var corner = grid.CenterOf(1, 4);
+            var after = grid.CenterOf(4, 4);
+            var route = new[] { foot, corner, after };
+
+            _path.PlaceHallway(foot, IndoorRouteProgress.Hallway(route, foot, grid), grid);
+
+            var center = _path.Centerline;
+            Assert.Greater(center.Count, 3, "the turn is an arc, not a single cut");
+            Assert.IsTrue(center.All(p => Vector3.Distance(p, corner) > .1f), "no centreline point sits on the sharp corner");
+            Assert.IsTrue(center.All(grid.IsWalkableAt), "the fillet stays on the walk grid");
+            for (var i = 1; i < center.Count; i++)
+                Assert.Less(Vector3.Distance(center[i - 1], center[i]), 3.1f, "the strip stays connected");
+            Assert.AreEqual(center.Count * 2, Mesh.vertexCount, "one strip, not overlapping quads");
+            Assert.That(Vector3.Distance(center[center.Count - 1], after), Is.LessThan(1e-4f),
+                "the strip still reaches the previewed turn");
+        }
+
+        [Test]
+        public void CornerStaysSharpButConnectedWhenNoFilletFits()
+        {
+            var grid = CornerGrid("111111", "111111", "111111", "111111", "111111", "111111");
+            // Legs this short leave no room for even the smallest bend.
+            var foot = new Vector3(.5f, 0f, .5f);
+            var corner = foot + Vector3.right * .2f;
+            var after = corner + Vector3.forward * .2f;
+
+            Assert.AreEqual(0f, IndoorRouteRibbon.FitRadius(foot, corner, after, grid, IndoorRoutePath.WidthM));
+
+            _path.PlaceHallway(foot, IndoorRouteProgress.Hallway(new[] { foot, corner, after }, foot, grid), grid);
+
+            var center = _path.Centerline;
+            Assert.IsTrue(center.Any(p => Vector3.Distance(p, corner) < 1e-4f), "the corner is kept");
+            for (var i = 1; i < center.Count; i++)
+                Assert.Less(Vector3.Distance(center[i - 1], center[i]), 1f, "the sharp corner still connects");
+            Assert.IsTrue(_path.Root.activeSelf);
+        }
+
+        [Test]
+        public void HallwayBendsOntoTheFirstStairFlight()
+        {
+            var grid = CornerGrid("111111", "111111", "111111", "111111", "111111", "111111");
+            var foot = grid.CenterOf(1, 1);
+            var stairStart = grid.CenterOf(1, 4);
+            var stairNext = stairStart + new Vector3(3f, 1f, 0f);
+            var route = new[] { foot, stairStart, stairNext };
+
+            _path.SetStairs(new[] { stairStart, stairNext });
+            _path.PlaceHallway(foot, IndoorRouteProgress.Hallway(route, foot, grid), grid);
+
+            var center = _path.Centerline;
+            Assert.IsTrue(center.All(p => Vector3.Distance(p, stairStart) > .1f), "the hallway no longer cuts the stair corner");
+            Assert.That(center[center.Count - 1].x, Is.EqualTo(stairStart.x + IndoorRouteRibbon.RadiusM).Within(.05f),
+                "the bend ends where the stair ribbon starts");
+        }
+
+        [Test]
+        public void PlacingTheSameHallwayTwiceDoesNotRebuildTheMesh()
+        {
+            var route = new[] { Vector3.zero, Vector3.forward * 5f, Vector3.forward * 5f + Vector3.right * 3f };
+            var foot = new Vector3(0f, 0f, 4f);
+            _path.PlaceHallway(foot, IndoorRouteProgress.Hallway(route, foot));
+            var builds = _path.RebuildCount;
+
+            // A few millimetres of walking is inside the rebuild tolerance.
+            var creep = foot + Vector3.forward * .005f;
+            _path.PlaceHallway(creep, IndoorRouteProgress.Hallway(route, creep));
+            Assert.AreEqual(builds, _path.RebuildCount, "an unchanged strip is not rebuilt");
+
+            var moved = foot + Vector3.forward * .2f;
+            _path.PlaceHallway(moved, IndoorRouteProgress.Hallway(route, moved));
+            Assert.Greater(_path.RebuildCount, builds, "a strip that moved still rebuilds");
+        }
+
+        [Test]
+        public void CornerRadiusStaysPutAsTheFootApproachesTheTurn()
+        {
+            var route = new[] { Vector3.zero, Vector3.forward * 6f, Vector3.forward * 6f + Vector3.right * 6f };
+            var far = new Vector3(0f, 0f, 2f);
+            _path.PlaceHallway(far, IndoorRouteProgress.Hallway(route, far));
+            var radius = _path.CornerRadiusM;
+            Assert.That(radius, Is.EqualTo(IndoorRouteRibbon.RadiusM).Within(1e-4f), "long legs take the widest bend");
+
+            for (var z = 3f; z <= 5.9f; z += .3f)
+            {
+                var foot = new Vector3(0f, 0f, z);
+                _path.PlaceHallway(foot, IndoorRouteProgress.Hallway(route, foot));
+                Assert.That(_path.CornerRadiusM, Is.EqualTo(radius).Within(1e-4f), $"the bend holds at {z:0.0} m");
+            }
+        }
+
+        [Test]
+        public void TwoStripsEachUnderFivePercentCountAsVisibleTogether()
+        {
+            _camera.orthographic = true;
+            _camera.orthographicSize = 10f;
+            _camera.transform.SetPositionAndRotation(new Vector3(0f, 10f, 0f), Quaternion.Euler(90f, 0f, 0f));
+            // Each strip is 0.7 m x 9 m, under five percent of a 20 m x 11.25 m view.
+            _path.Place(new Vector3(-1f, 0f, -4.5f), new Vector3(-1f, 0f, 4.5f));
+            Assert.IsFalse(_path.RefreshVisibility(_camera), "one sliver alone is still under the threshold");
+
+            _path.SetStairs(new[] { new Vector3(1f, 0f, -4.5f), new Vector3(1f, 0f, 4.5f) });
+            Assert.IsTrue(_path.RefreshVisibility(_camera), "the two strips add up to the threshold");
+        }
+
+        [Test]
+        public void StairRibbonRebuildsWhenAMiddlePointMoves()
+        {
+            var points = new[] { Vector3.zero, Vector3.forward * 2f, Vector3.forward * 4f };
+            _path.SetStairs(points);
+            var builds = _path.StairRebuildCount;
+            _path.SetStairs(points);
+            Assert.AreEqual(builds, _path.StairRebuildCount, "the same array is reused");
+
+            _path.SetStairs(new[] { points[0], new Vector3(.3f, 1f, 2f), points[2] });
+            Assert.Greater(_path.StairRebuildCount, builds, "same ends with a moved middle still rebuild");
+        }
+
+        [Test]
+        public void StairsStoredBeforeTheHallwayBendKeepTheFirstFrameConnected()
+        {
+            var grid = CornerGrid("111111", "111111", "111111", "111111", "111111", "111111");
+            var foot = grid.CenterOf(1, 1);
+            var stairStart = grid.CenterOf(1, 4);
+            var stairNext = stairStart + new Vector3(3f, 1f, 0f);
+            var route = new[] { foot, stairStart, stairNext };
+
+            _path.StoreStairs(new[] { stairStart, stairNext });
+            _path.PlaceHallway(foot, IndoorRouteProgress.Hallway(route, foot, grid), grid);
+            _path.BuildStairs();
+
+            var center = _path.Centerline;
+            Assert.That(Vector3.Distance(center[center.Count - 1], stairStart), Is.GreaterThan(.1f),
+                "the first stair frame already bends the hallway");
+            var stairVertices = _path.StairRoot.GetComponent<MeshFilter>().sharedMesh.vertices;
+            Assert.That(stairVertices.Min(v => v.x), Is.EqualTo(center[center.Count - 1].x).Within(1e-3f),
+                "the stair strip starts where the bend ends");
         }
     }
 }
