@@ -10,7 +10,8 @@
         "Unity.XR.ARKit",
         "Unity.XR.ARKit.Editor",
         "Unity.RenderPipelines.Universal.Runtime",
-        "UnityEngine.UI"
+        "UnityEngine.UI",
+        "IndoorAr.FlowHarness"
     ],
     "includePlatforms": [
         "Editor"

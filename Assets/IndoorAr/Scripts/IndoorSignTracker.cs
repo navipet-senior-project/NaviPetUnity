@@ -16,6 +16,7 @@ namespace IndoorAr
         int _floorCandidate;
         int _floorHits;
         float _floorLastHitAt;
+        string _lastFloorPlate;
 
         public IndoorRoomLandmark Confirmed { get; private set; }
         /// <summary>Last floor confirmed by ObserveFloor; 0 before any.</summary>
@@ -50,16 +51,24 @@ namespace IndoorAr
         /// keeps confirming. Floor 0 is a frame without one floor and changes nothing.
         /// </summary>
         /// <returns>true for every read that confirms its floor, so each re-read refreshes the floor evidence.</returns>
-        public bool ObserveFloor(int floor, float nowS)
+        public bool ObserveFloor(int floor, float nowS) => ObserveFloor(floor, nowS, null, out _);
+
+        internal bool ObserveFloor(int floor, float nowS, string plate, out string confirmedPlate)
         {
+            confirmedPlate = null;
             if (floor <= 0) return false;
-            if (floor == _floorCandidate && nowS - _floorLastHitAt <= ReadWindowS) _floorHits++;
+            if (floor == _floorCandidate && nowS - _floorLastHitAt <= ReadWindowS)
+            {
+                _floorHits++;
+                if (_floorHits >= ConfirmReads && plate == _lastFloorPlate) confirmedPlate = plate;
+            }
             else
             {
                 _floorCandidate = floor;
                 _floorHits = 1;
             }
             _floorLastHitAt = nowS;
+            _lastFloorPlate = plate;
             if (_floorHits < ConfirmReads) return false;
             Floor = floor;
             return true;

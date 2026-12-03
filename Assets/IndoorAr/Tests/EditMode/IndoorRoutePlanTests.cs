@@ -75,6 +75,26 @@ public class IndoorRoutePlanTests
         Assert.AreNotSame(route, plan.Update(session, start), "a reset plans again");
     }
 
+    [TestCase(IndoorConnectorPreference.Automatic, false, IndoorRoutePlan.Elevator)]
+    [TestCase(IndoorConnectorPreference.Stairs, false, IndoorRoutePlan.Stairs)]
+    [TestCase(IndoorConnectorPreference.Stairs, true, IndoorRoutePlan.Elevator)]
+    public void ConnectorPreferenceOverridesShortestApproachAndRespectsStepFree(
+        IndoorConnectorPreference preference, bool stepFree, string expected)
+    {
+        var directory = System.IO.File.ReadAllText(
+            System.IO.Path.Combine(Application.dataPath, "IndoorNavigation/Data/vec_floors12345.json"));
+        var grids = IndoorWalkGrid.LoadFloors(Resources.Load<TextAsset>("IndoorWalkGrid").text);
+        var heights = grids.Select(entry => (entry.Key, entry.Value.FloorY)).ToArray();
+        var plan = new IndoorRoutePlan(new IndoorStairsLeg(Resources.Load<TextAsset>("IndoorStairs").text),
+            grids, heights, "1", () => directory, preference);
+        var lobby = IndoorRoomIdentityMatcher.FloorConnectors(directory, 3).Single(c => c.Id == "VECelev3");
+        Assert.IsTrue(grids[3].TryApproach(lobby.PositionInMap, out var start));
+
+        plan.Update(Pinned(Vec119(stepFree)), start + Vector3.up * 1.5f);
+
+        Assert.AreEqual(expected, plan.FloorChange);
+    }
+
     [Test]
     public void NoLegUntilPinned()
     {

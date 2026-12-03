@@ -62,6 +62,48 @@ public class IndoorVecDirectoryTests
         Assert.That(IndoorRoomIdentityMatcher.FloorConnectors(Json, 4).Select(c => c.Id), Does.Not.Contain(id));
     }
 
+    [TestCase(1)]
+    [TestCase(2)]
+    [TestCase(3)]
+    [TestCase(4)]
+    [TestCase(5)]
+    public void ElevatorLobbyPinIsWalkableAndCenteredInFrontOfBothDoors(int floor)
+    {
+        var id = $"VECelev{floor}";
+        var elevators = IndoorRoomIdentityMatcher.FloorConnectors(Json, floor)
+            .Where(marker => marker.Type == "elevator").ToDictionary(marker => marker.Id, marker => marker.PositionInMap);
+        CollectionAssert.AreEquivalent(new[] { id, id + "A", id + "B" }, elevators.Keys, $"floor {floor}");
+
+        var grid = IndoorWalkGrid.ForFloor(Resources.Load<TextAsset>("IndoorWalkGrid").text, floor);
+        var lobby = elevators[id];
+        Assert.That(grid.IsWalkableAt(lobby), Is.True, id);
+
+        var doorA = elevators[id + "A"];
+        var doorB = elevators[id + "B"];
+        var doorAxis = Vector3.ProjectOnPlane(doorB - doorA, Vector3.up).normalized;
+        var intoLobby = Vector3.Cross(Vector3.up, doorAxis);
+        var offset = lobby - (doorA + doorB) * 0.5f;
+        Assert.That(Vector3.Dot(offset, doorAxis), Is.EqualTo(0f).Within(0.2f), id);
+        Assert.That(Vector3.Dot(offset, intoLobby), Is.InRange(0.8f, 1.65f), id);
+    }
+
+    [TestCase(1)]
+    [TestCase(2)]
+    [TestCase(3)]
+    [TestCase(4)]
+    [TestCase(5)]
+    public void EveryRoomIsReachableFromElevatorLobby(int floor)
+    {
+        var grid = IndoorWalkGrid.ForFloor(Resources.Load<TextAsset>("IndoorWalkGrid").text, floor);
+        var markers = IndoorRoomIdentityMatcher.FloorMarkers(Json, floor);
+        var lobby = markers.Single(marker => marker.Id == $"VECelev{floor}").PositionInMap;
+        var rooms = markers.Where(marker => marker.Type == "door").ToArray();
+        Assert.That(rooms, Is.Not.Empty, $"floor {floor}");
+
+        foreach (var (id, _, position) in rooms)
+            Assert.That(grid.TryRoute(lobby, position, out _), Is.True, $"floor {floor}, room {id}");
+    }
+
     [TestCase("VEC330", 16.907f)]
     [TestCase("VEC331", 19.81f)]
     public void RoomsThreeThirtyAndThreeThirtyOneUseConfirmedPositions(string id, float x)
