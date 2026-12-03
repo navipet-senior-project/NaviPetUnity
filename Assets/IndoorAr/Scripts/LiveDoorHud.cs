@@ -57,6 +57,7 @@ namespace IndoorAr
         public bool HasSignLocalizer;
         public bool ElevatorExitPending;
         public bool ElevatorExitOffline;
+        public bool FindingWayAfterElevator;
         public int ElevatorBarometerFloor;
         public bool SignsCanPose;
         public bool ScanTooFast;
@@ -100,7 +101,24 @@ namespace IndoorAr
 
         public const string LookAtSignsTitle = "Look around at room signs";
         public const string PointAtSignDetail = "Point camera at a room sign";
+        public const string FindingWayTitle = "Step out of the elevator";
+        public const string FindingWayDetail = "Finding your way…";
         public const string NoConnectionDetail = "No connection — reconnect to continue the route";
+
+        internal static string ElevatorExitLabel(int floor) => $"I'm on Floor {floor}";
+
+        internal static string SwitchConnectorLabel(IndoorConnectorPreference? preference) =>
+            ConnectorName(preference) is { } name ? $"Use {name}" : null;
+
+        internal static string ConnectorUnavailableDetail(IndoorConnectorPreference preference) =>
+            $"No {ConnectorName(preference)} route from here";
+
+        static string ConnectorName(IndoorConnectorPreference? preference) => preference switch
+        {
+            IndoorConnectorPreference.Stairs => IndoorRoutePlan.Stairs,
+            IndoorConnectorPreference.Elevator => IndoorRoutePlan.Elevator,
+            _ => null,
+        };
 
         public static bool LocalizationFailed(IndoorArSession session) => session.LocalizationFailed;
 
@@ -113,7 +131,7 @@ namespace IndoorAr
         internal static IndoorHudView Compose(IndoorGuidanceFrame frame)
         {
             var leg = frame.Leg;
-            var route = frame.CameraFrozen ? null : leg.Points;
+            var route = frame.CameraFrozen || frame.FindingWayAfterElevator ? null : leg.Points;
             var floor = route != null && leg.Floor > 0 ? leg.Floor : frame.CurrentFloor;
             var wrongFloor = leg.WrongFloor || floor > 0 && frame.Floor.HasValue && floor != frame.Floor.Value;
             var progress = default(IndoorRouteProgress);
@@ -131,7 +149,8 @@ namespace IndoorAr
                 }
             }
             var following = progress.HasTarget;
-            var routeBlocked = frame.State == IndoorArState.Pinned && !frame.LocalizeOnly && !following && !frame.CameraFrozen;
+            var routeBlocked = frame.State == IndoorArState.Pinned && !frame.LocalizeOnly && !following && !frame.CameraFrozen
+                && !frame.FindingWayAfterElevator;
             // The ribbon carries the route; the arrow only steps in when the ribbon is out of view.
             var offRoute = following && progress.OffRouteDistanceM > GuidanceCue.OffRouteM;
             var showArrow = following && !frame.PathVisible;
@@ -156,6 +175,7 @@ namespace IndoorAr
                 RouteBlockedCause = routeBlocked ? cause : IndoorRouteBlockedCause.None,
                 FloorChange = following ? leg.FloorChange : null,
                 DistanceM = following ? progress.RemainingDistanceM : double.NaN,
+                ShowRetry = frame.LocalizationFailed,
             };
             view.PinLabel = view.FloorChange == null ? view.Destination
                 : (view.FloorChange == IndoorRoutePlan.Stairs ? "Stairs" : "Elevator") + " · to Floor " + view.Floor
@@ -174,7 +194,8 @@ namespace IndoorAr
                 : view.RouteBlocked ? "No clear hallway route from your position."
                 : frame.ArrivedBySign ? "Found the " + RoomLabel(frame.SignRoom.Id) + " sign · Floor " + frame.SignRoom.Floor
                 : frame.AuthFailed ? "The session could not use the AR token." : null;
-            if (frame.CameraFrozen || frame.StepFreeUnavailable || frame.AuthFailed)
+            if (frame.CameraFrozen || frame.StepFreeUnavailable || frame.AuthFailed
+                || view.State == IndoorHudState.Arrived)
             {
                 IndoorHudText.Apply(view, title, detail, frame.FloorBanner);
                 return;
@@ -186,6 +207,11 @@ namespace IndoorAr
             {
                 title = "Wrong floor";
                 detail = IndoorHudText.WrongElevatorFloorLine(elevatorFloor, view.Floor);
+            }
+            else if (frame.FindingWayAfterElevator)
+            {
+                title = FindingWayTitle;
+                detail = FindingWayDetail;
             }
             else if (view.State == IndoorHudState.Scanning)
             {
@@ -250,8 +276,10 @@ namespace IndoorAr
         static IndoorHudState StateFor(IndoorGuidanceFrame frame)
         {
             if (frame.CameraFrozen) return IndoorHudState.Localized;
-            if (frame.StepFreeUnavailable || NeedsRouteInstruction(frame)) return IndoorHudState.NotFound;
+            if (frame.StepFreeUnavailable) return IndoorHudState.NotFound;
             if (frame.State == IndoorArState.Arrived) return IndoorHudState.Arrived;
+            if (frame.FindingWayAfterElevator) return IndoorHudState.NotFound;
+            if (NeedsRouteInstruction(frame)) return IndoorHudState.NotFound;
             if (frame.State == IndoorArState.Pinned)
                 return frame.Leg.FloorUnknown || frame.LocalizeOnly || frame.PinnedForS < LocationFoundHoldS
                     ? IndoorHudState.Localized : IndoorHudState.Straight;

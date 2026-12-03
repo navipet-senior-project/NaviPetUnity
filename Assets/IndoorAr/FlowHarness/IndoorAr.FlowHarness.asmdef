@@ -1,0 +1,11 @@
+{
+    "name": "IndoorAr.FlowHarness",
+    "rootNamespace": "IndoorAr.Editor.FlowScenarios",
+    "references": [
+        "IndoorAr.Runtime"
+    ],
+    "defineConstraints": [
+        "UNITY_EDITOR"
+    ],
+    "autoReferenced": false
+}

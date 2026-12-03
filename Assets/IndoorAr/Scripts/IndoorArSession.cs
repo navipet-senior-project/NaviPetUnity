@@ -118,15 +118,19 @@ namespace IndoorAr
             FinishError(code);
         }
 
-        public void OnAttemptStarted()
+        public void OnAttemptStarted() => OnAttemptStarted(background: false);
+
+        internal void OnAttemptStarted(bool background)
         {
             // localizationQueries counts attempts: an upper bound when capture/blur/offline checks block a VPS call.
-            if (State == IndoorArState.Localizing) Queries++;
+            if (State == IndoorArState.Localizing || background && State == IndoorArState.Pinned) Queries++;
         }
 
-        public void OnLocalized(float? confidence = null)
+        public void OnLocalized(float? confidence = null) => OnLocalized(confidence, background: false);
+
+        internal void OnLocalized(float? confidence, bool background)
         {
-            if (State != IndoorArState.Localizing) return;
+            if (State != IndoorArState.Localizing && !(background && State == IndoorArState.Pinned)) return;
             State = IndoorArState.Pinned;
             ElevatorExitOffline = false;
             LocalizationFailed = false;
@@ -263,6 +267,16 @@ namespace IndoorAr
             if (State == IndoorArState.Pinned) StartLocalizing();
         }
 
+        /// <summary>"I'm on Floor X" after an elevator ride: the floor is the user's, and the pose needs no new fix.</summary>
+        internal void OnUserElevatorExit(int floor)
+        {
+            if (State is not (IndoorArState.Pinned or IndoorArState.Localizing)) return;
+            Fusion.OnUserFloor(floor, PressureClock());
+            State = IndoorArState.Pinned;
+            ElevatorExitOffline = false;
+            LocalizationFailed = false;
+        }
+
         internal void SetElevatorExitOffline(bool offline)
         {
             if (ElevatorExitOffline == offline) return;
@@ -321,6 +335,16 @@ namespace IndoorAr
             _retried = true;
             _noPose = false;
             _localizingS = 0f;
+            LocalizeRequested?.Invoke();
+        }
+
+        /// <summary>Manual retry from the failure card: clear it and start the next attempt pair at once.</summary>
+        public void RetryLocalization()
+        {
+            if (State != IndoorArState.Localizing || !LocalizationFailed) return;
+            LocalizationFailed = false;
+            Retrying?.Invoke();
+            ResetLocalizationRetry();
             LocalizeRequested?.Invoke();
         }
 

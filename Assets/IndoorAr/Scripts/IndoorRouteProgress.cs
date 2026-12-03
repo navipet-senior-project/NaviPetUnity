@@ -5,7 +5,7 @@ namespace IndoorAr
     /// <summary>One pose projected onto the route, with the target that guidance can use from that pose.</summary>
     internal readonly struct IndoorRouteProgress
     {
-        const float EyeHeightM = 1.6f;
+        internal const float EyeHeightM = 1.6f;
         const float StairReachM = 1.1f;
         const float LandingReachM = .35f;
 

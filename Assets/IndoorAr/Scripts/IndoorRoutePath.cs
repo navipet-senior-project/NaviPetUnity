@@ -345,6 +345,11 @@ namespace IndoorAr
             return area >= VisibleScreenShare * camera.scaledPixelWidth * camera.scaledPixelHeight;
         }
 
+        // Any strip with a sliver on screen, after RefreshVisibility; the arrow threshold is separate.
+        internal bool Drawn => StripDrawn || _sideStep?.StripDrawn == true || _stairPath?.StripDrawn == true;
+
+        bool StripDrawn => _object.activeInHierarchy && _renderer.enabled;
+
         float RefreshSegmentVisibility(Camera camera)
         {
             if (_object == null || !_object.activeInHierarchy) return 0f;
