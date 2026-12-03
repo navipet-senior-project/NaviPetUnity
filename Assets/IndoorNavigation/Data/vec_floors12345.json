@@ -2,6 +2,61 @@
     "buildingId": "VEC",
     "objects": [
         {
+            "id": "VECelev1",
+            "type": "elevator",
+            "floorId": "floor_1",
+            "position": {
+                "x": -1.147126,
+                "y": 0.208989,
+                "z": 18.579433
+            },
+            "rotationY": 270.0
+        },
+        {
+            "id": "VECelev2",
+            "type": "elevator",
+            "floorId": "floor_2",
+            "position": {
+                "x": -0.897127,
+                "y": 4.29041,
+                "z": 18.578806
+            },
+            "rotationY": 270.0
+        },
+        {
+            "id": "VECelev3",
+            "type": "elevator",
+            "floorId": "floor_3",
+            "position": {
+                "x": -0.885463,
+                "y": 8.246026,
+                "z": 18.360254
+            },
+            "rotationY": 270.0
+        },
+        {
+            "id": "VECelev4",
+            "type": "elevator",
+            "floorId": "floor_4",
+            "position": {
+                "x": -0.864184,
+                "y": 12.179707,
+                "z": 17.788611
+            },
+            "rotationY": 270.0
+        },
+        {
+            "id": "VECelev5",
+            "type": "elevator",
+            "floorId": "floor_5",
+            "position": {
+                "x": -0.992045,
+                "y": 16.524892,
+                "z": 18.362711
+            },
+            "rotationY": 270.0
+        },
+        {
             "id": "VEC523",
             "type": "door",
             "floorId": "floor_5",
