@@ -2155,6 +2155,12 @@ public class IndoorArRunnerTests
         Assert.AreEqual(IndoorArState.Arrived, session.State, "log: state=Arrived");
         CollectionAssert.DoesNotContain(Labels(runner), "Go up to Floor 3", "IMG_5547: elevator card after arrival");
         CollectionAssert.Contains(Labels(runner), "Found the VEC 330 sign · Floor 3");
+        var hud = Field<IndoorHud>(runner, "_hud");
+        var done = hud.transform.Find("HUD Canvas/Safe area/Arrival card/Done");
+        Assert.IsNotNull(done);
+        Assert.IsTrue(done.gameObject.activeInHierarchy);
+        done.GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+        StringAssert.Contains("\"status\":\"arrived\"", session.ResultJson);
     }
 
     // IMG_5546: on floor 3 with the exit fixed, one plate read as VEC201 (floor 2) resets the route and hints

@@ -173,7 +173,8 @@ namespace IndoorAr
                 : view.RouteBlocked ? "No clear hallway route from your position."
                 : frame.ArrivedBySign ? "Found the " + RoomLabel(frame.SignRoom.Id) + " sign · Floor " + frame.SignRoom.Floor
                 : frame.AuthFailed ? "The session could not use the AR token." : null;
-            if (frame.CameraFrozen || frame.StepFreeUnavailable || frame.AuthFailed)
+            if (frame.CameraFrozen || frame.StepFreeUnavailable || frame.AuthFailed
+                || view.State == IndoorHudState.Arrived)
             {
                 IndoorHudText.Apply(view, title, detail, frame.FloorBanner);
                 return;
@@ -249,8 +250,9 @@ namespace IndoorAr
         static IndoorHudState StateFor(IndoorGuidanceFrame frame)
         {
             if (frame.CameraFrozen) return IndoorHudState.Localized;
-            if (frame.StepFreeUnavailable || NeedsRouteInstruction(frame)) return IndoorHudState.NotFound;
+            if (frame.StepFreeUnavailable) return IndoorHudState.NotFound;
             if (frame.State == IndoorArState.Arrived) return IndoorHudState.Arrived;
+            if (NeedsRouteInstruction(frame)) return IndoorHudState.NotFound;
             if (frame.State == IndoorArState.Pinned)
                 return frame.Leg.FloorUnknown || frame.LocalizeOnly || frame.PinnedForS < LocationFoundHoldS
                     ? IndoorHudState.Localized : IndoorHudState.Straight;
