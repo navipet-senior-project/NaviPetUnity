@@ -53,6 +53,8 @@ namespace IndoorAr
         public bool FloorUnknown { get; private set; }
         /// <summary><see cref="Stairs"/>, <see cref="Elevator"/>, or null for a same-floor walk.</summary>
         public string FloorChange { get; private set; }
+        public float StairsApproachM { get; private set; } = float.NaN;
+        public float ElevatorApproachM { get; private set; } = float.NaN;
         internal IndoorRouteProgress StairProgress { get; private set; }
         public IndoorStairsLeg.Route StairsRoute { get; private set; }
         public IndoorElevatorLeg ElevatorLeg { get; private set; }
@@ -76,6 +78,7 @@ namespace IndoorAr
             WrongFloor = false;
             FloorUnknown = false;
             ElevatorLeg = null;
+            StairsApproachM = ElevatorApproachM = float.NaN;
         }
 
         /// <summary>Plans if still needed, then returns the leg to show for this pose (also kept in <see cref="Route"/>).</summary>
@@ -170,14 +173,19 @@ namespace IndoorAr
             if (hereGrid == null) return;
             var directory = _directory();
             var destination = new Vector3(door.x, door.y, door.z);
-            var preference = session.Request.stepFree ? IndoorConnectorPreference.Elevator : _preference;
-            IndoorElevatorLeg elevator = null;
-            if (preference != IndoorConnectorPreference.Stairs)
-                IndoorElevatorLeg.TryPlan(directory, here, _destinationFloor, cameraInMap, destination,
-                    hereGrid, DestinationGrid, out elevator);
+            IndoorElevatorLeg.TryPlan(directory, here, _destinationFloor, cameraInMap, destination,
+                hereGrid, DestinationGrid, out var elevator);
+            IndoorStairsLeg.Route stairs = default;
+            var stepFree = session.Request.stepFree;
+            var hasStairs = !stepFree && _stairs != null && _stairs.TryPlan(here, _destinationFloor, cameraInMap,
+                destination, hereGrid, DestinationGrid, out stairs);
+            StairsApproachM = hasStairs ? IndoorWalkGrid.LengthM(stairs.Approach) : float.NaN;
+            ElevatorApproachM = elevator != null ? IndoorWalkGrid.LengthM(elevator.Approach) : float.NaN;
+
+            var preference = stepFree ? IndoorConnectorPreference.Elevator : _preference;
             if (preference == IndoorConnectorPreference.Elevator
-                || !_stairs.TryPlan(here, _destinationFloor, cameraInMap, destination, hereGrid, DestinationGrid, out var stairs)
-                || elevator != null && IndoorWalkGrid.LengthM(elevator.Approach) < IndoorWalkGrid.LengthM(stairs.Approach))
+                || preference != IndoorConnectorPreference.Stairs && elevator != null
+                    && (!hasStairs || ElevatorApproachM < StairsApproachM))
             {
                 if (elevator == null) return;
                 ElevatorLeg = elevator;
@@ -186,6 +194,7 @@ namespace IndoorAr
                 return;
             }
 
+            if (!hasStairs) return;
             StairsRoute = stairs;
             FloorChange = Stairs;
             ConnectorPosition = TryStairsMarker(directory, here, stairs.Stairwell, out var marker) ? marker : stairs.Points[0];

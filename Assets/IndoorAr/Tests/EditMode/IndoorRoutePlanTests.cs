@@ -75,24 +75,73 @@ public class IndoorRoutePlanTests
         Assert.AreNotSame(route, plan.Update(session, start), "a reset plans again");
     }
 
+    static IndoorRoutePlan FloorChangePlan(out IndoorWalkGrid departureGrid, out Vector3 start,
+        IndoorConnectorPreference preference = IndoorConnectorPreference.Automatic, bool elevatorAvailable = true)
+    {
+        var directory = System.IO.File.ReadAllText(
+            System.IO.Path.Combine(Application.dataPath, "IndoorNavigation/Data/vec_floors12345.json"));
+        var grids = IndoorWalkGrid.LoadFloors(Resources.Load<TextAsset>("IndoorWalkGrid").text);
+        var heights = grids.Select(entry => (entry.Key, entry.Value.FloorY)).ToArray();
+        departureGrid = grids[3];
+        var lobby = IndoorRoomIdentityMatcher.FloorConnectors(directory, 3).Single(c => c.Id == "VECelev3");
+        Assert.IsTrue(departureGrid.TryApproach(lobby.PositionInMap, out start));
+        start += Vector3.up * 1.5f;
+        return new IndoorRoutePlan(new IndoorStairsLeg(Resources.Load<TextAsset>("IndoorStairs").text),
+            grids, heights, "1", () => elevatorAvailable ? directory : null, preference);
+    }
+
     [TestCase(IndoorConnectorPreference.Automatic, false, IndoorRoutePlan.Elevator)]
     [TestCase(IndoorConnectorPreference.Stairs, false, IndoorRoutePlan.Stairs)]
     [TestCase(IndoorConnectorPreference.Stairs, true, IndoorRoutePlan.Elevator)]
     public void ConnectorPreferenceOverridesShortestApproachAndRespectsStepFree(
         IndoorConnectorPreference preference, bool stepFree, string expected)
     {
-        var directory = System.IO.File.ReadAllText(
-            System.IO.Path.Combine(Application.dataPath, "IndoorNavigation/Data/vec_floors12345.json"));
-        var grids = IndoorWalkGrid.LoadFloors(Resources.Load<TextAsset>("IndoorWalkGrid").text);
-        var heights = grids.Select(entry => (entry.Key, entry.Value.FloorY)).ToArray();
-        var plan = new IndoorRoutePlan(new IndoorStairsLeg(Resources.Load<TextAsset>("IndoorStairs").text),
-            grids, heights, "1", () => directory, preference);
-        var lobby = IndoorRoomIdentityMatcher.FloorConnectors(directory, 3).Single(c => c.Id == "VECelev3");
-        Assert.IsTrue(grids[3].TryApproach(lobby.PositionInMap, out var start));
+        var plan = FloorChangePlan(out _, out var start, preference);
 
-        plan.Update(Pinned(Vec119(stepFree)), start + Vector3.up * 1.5f);
+        plan.Update(Pinned(Vec119(stepFree)), start);
 
         Assert.AreEqual(expected, plan.FloorChange);
+    }
+
+    [TestCase(IndoorConnectorPreference.Automatic, false, IndoorRoutePlan.Elevator)]
+    [TestCase(IndoorConnectorPreference.Stairs, false, IndoorRoutePlan.Stairs)]
+    [TestCase(IndoorConnectorPreference.Stairs, true, IndoorRoutePlan.Elevator)]
+    public void ApproachLengthsAndRouteReachTheHud(IndoorConnectorPreference preference, bool stepFree, string expected)
+    {
+        var plan = FloorChangePlan(out var grid, out var start, preference);
+        var session = Pinned(Vec119(stepFree));
+
+        var route = plan.Update(session, start);
+        var frame = new IndoorGuidanceFrame(session, start, Vector3.forward, LiveDoorHud.LocationFoundHoldS, 3)
+        {
+            Leg = new IndoorGuidanceLeg(plan, grid),
+        };
+        var view = LiveDoorHud.Compose(frame);
+
+        Assert.AreEqual(expected, plan.FloorChange);
+        Assert.IsNotNull(route);
+        Assert.AreSame(route, view.RoutePoints);
+        Assert.AreEqual(stepFree, view.StepFree);
+        Assert.That(plan.ElevatorApproachM, Is.InRange(0f, 1f), "the user starts at the elevator");
+        if (stepFree) Assert.IsTrue(float.IsNaN(plan.StairsApproachM));
+        else Assert.Greater(plan.StairsApproachM, plan.ElevatorApproachM);
+        Assert.AreEqual(plan.ElevatorApproachM, view.ElevatorApproachM);
+        Assert.AreEqual(plan.StairsApproachM, view.StairsApproachM);
+    }
+
+    [Test]
+    public void MissingElevatorLeavesTheStairsRouteAndNoElevatorLength()
+    {
+        var plan = FloorChangePlan(out _, out var start, elevatorAvailable: false);
+
+        Assert.IsNotNull(plan.Update(Pinned(Vec119()), start));
+
+        Assert.AreEqual(IndoorRoutePlan.Stairs, plan.FloorChange);
+        Assert.Greater(plan.StairsApproachM, 0f);
+        Assert.IsTrue(float.IsNaN(plan.ElevatorApproachM));
+        plan.Reset();
+        Assert.IsTrue(float.IsNaN(plan.StairsApproachM));
+        Assert.IsTrue(float.IsNaN(plan.ElevatorApproachM));
     }
 
     [Test]
