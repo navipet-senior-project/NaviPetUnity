@@ -695,7 +695,7 @@ public class IndoorWalkGridTests
     {
         var grid = IndoorWalkGrid.ForFloor(Scan, floor);
         var connectors = IndoorRoomIdentityMatcher.FloorConnectors(Directory, floor);
-        Assert.AreEqual(4, connectors.Count, "two stairs and two elevators per floor");
+        Assert.AreEqual(5, connectors.Count, "two stairs, two elevator doors, and one elevator lobby per floor");
         var reachable = "";
         foreach (var (_, type, at) in connectors)
             reachable += grid.TryRoute(Door(rooms[0]), at, out _) ? type + " " : "- ";

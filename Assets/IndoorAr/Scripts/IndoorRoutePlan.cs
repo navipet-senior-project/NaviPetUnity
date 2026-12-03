@@ -4,6 +4,8 @@ using UnityEngine;
 
 namespace IndoorAr
 {
+    public enum IndoorConnectorPreference { Automatic, Stairs, Elevator }
+
     /// <summary>
     /// Plans the walk to the door once per session (hallway, stairs or elevator) and answers, for each
     /// pose, which leg to show. Planning retries until it succeeds, after the user moves 0.5 m or changes
@@ -20,6 +22,7 @@ namespace IndoorAr
         readonly (int Floor, float Y)[] _floorHeights;
         readonly int _destinationFloor;
         readonly Func<string> _directory;
+        readonly IndoorConnectorPreference _preference;
         Vector3 _routeFrom;
         bool _routeTried;
         Vector3[] _lastStairPoints;
@@ -27,13 +30,15 @@ namespace IndoorAr
         IndoorRouteProgress _lastStairProgress;
 
         public IndoorRoutePlan(IndoorStairsLeg stairs, Dictionary<int, IndoorWalkGrid> grids,
-            (int Floor, float Y)[] floorHeights, string destinationFloor, Func<string> directory)
+            (int Floor, float Y)[] floorHeights, string destinationFloor, Func<string> directory,
+            IndoorConnectorPreference preference = IndoorConnectorPreference.Automatic)
         {
             _stairs = stairs;
             _grids = grids;
             _floorHeights = floorHeights;
             _destinationFloor = int.TryParse(destinationFloor, out var floor) ? floor : 0;
             _directory = directory;
+            _preference = preference;
         }
 
         /// <summary>Walk grid of the door's floor; null when that floor has none.</summary>
@@ -165,9 +170,12 @@ namespace IndoorAr
             if (hereGrid == null) return;
             var directory = _directory();
             var destination = new Vector3(door.x, door.y, door.z);
-            IndoorElevatorLeg.TryPlan(directory, here, _destinationFloor, cameraInMap, destination,
-                hereGrid, DestinationGrid, out var elevator);
-            if (session.Request.stepFree
+            var preference = session.Request.stepFree ? IndoorConnectorPreference.Elevator : _preference;
+            IndoorElevatorLeg elevator = null;
+            if (preference != IndoorConnectorPreference.Stairs)
+                IndoorElevatorLeg.TryPlan(directory, here, _destinationFloor, cameraInMap, destination,
+                    hereGrid, DestinationGrid, out elevator);
+            if (preference == IndoorConnectorPreference.Elevator
                 || !_stairs.TryPlan(here, _destinationFloor, cameraInMap, destination, hereGrid, DestinationGrid, out var stairs)
                 || elevator != null && IndoorWalkGrid.LengthM(elevator.Approach) < IndoorWalkGrid.LengthM(stairs.Approach))
             {

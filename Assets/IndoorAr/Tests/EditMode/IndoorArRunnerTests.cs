@@ -2093,6 +2093,93 @@ public class IndoorArRunnerTests
         Assert.IsNull(position);
     }
 
+    (IndoorArRunner Runner, Transform Camera, IndoorWalkGrid Grid) StartConnectorRoute(int floor = 3, bool stepFree = false)
+    {
+        var request = JsonUtility.FromJson<IndoorArRequest>(_request);
+        request.stepFree = stepFree;
+        IndoorArBridge.EditorRequestJson = JsonUtility.ToJson(request);
+        _host.AddComponent<IndoorRoomMlKitOcr>().Configure(null, new TextAsset(VecDirectory));
+        var runner = Runner();
+        var localizer = _host.GetComponent<RunnerFakeLocalizer>();
+        var camera = new GameObject("AR camera", typeof(Camera)).transform;
+        camera.SetParent(_host.transform, false);
+        runner.Configure(localizer, _pinPrefab, camera.GetComponent<Camera>());
+        var grid = IndoorWalkGrid.ForFloor(Resources.Load<TextAsset>("IndoorWalkGrid").text, floor);
+        var lobby = IndoorRoomIdentityMatcher.FloorConnectors(VecDirectory, floor).Single(c => c.Id == $"VECelev{floor}B");
+        Assert.IsTrue(grid.TryApproach(lobby.PositionInMap, out var start));
+        camera.position = start + Vector3.up * 1.5f;
+        ((IEnumerator)Call(runner, "Start")).MoveNext();
+        var session = Field<IndoorArSession>(runner, "_session");
+        session.OnArSupport(true);
+        localizer.Authenticate();
+        session.Tick(IndoorFloorFusion.FirstFixWaitS);
+        Assert.AreEqual(IndoorArState.Pinned, session.State);
+        Call(runner, "UpdateHud");
+        return (runner, camera, grid);
+    }
+
+    static void TapConnector(IndoorArRunner runner, string label)
+    {
+        var button = runner.GetComponentsInChildren<UnityEngine.UI.Button>()
+            .SingleOrDefault(b => b.GetComponentInChildren<UnityEngine.UI.Text>()?.text == label);
+        Assert.IsNotNull(button, label);
+        button.onClick.Invoke();
+        Call(runner, "UpdateHud");
+    }
+
+    [Test]
+    public void SwitchConnectorReplansBothWaysFromCurrentPoseToSameRoom()
+    {
+        var (runner, camera, grid) = StartConnectorRoute();
+        Assert.AreEqual(1, Plan(runner).ElevatorLeg?.To);
+        Assert.IsTrue(grid.TryApproach(DoorOf("VEC331"), out var current));
+        Assert.Greater(Vector3.Distance(camera.position, current), 2f);
+        camera.position = current + Vector3.up * 1.5f;
+
+        TapConnector(runner, "Use stairs");
+
+        var stairs = Plan(runner).StairsRoute;
+        Assert.IsNotNull(stairs.Points);
+        Assert.Less(Vector3.Distance(current, stairs.Approach[0]), .5f);
+        TapConnector(runner, "Use elevator");
+
+        Assert.AreEqual(1, Plan(runner).ElevatorLeg?.To);
+        Assert.Less(Vector3.Distance(current, Plan(runner).ElevatorLeg.Approach[0]), .5f);
+        CollectionAssert.Contains(Labels(runner), "Use stairs");
+        Assert.AreEqual("119", Field<IndoorArSession>(runner, "_session").Request.room);
+    }
+
+    [TestCase(2, true)]
+    [TestCase(1, false)]
+    public void ConnectorSwitchHiddenForStepFreeAndSameFloorRoutes(int floor, bool stepFree)
+    {
+        var (runner, _, _) = StartConnectorRoute(floor, stepFree);
+        Assert.IsNotNull(Plan(runner).Route);
+        CollectionAssert.DoesNotContain(Labels(runner), "Use stairs");
+        CollectionAssert.DoesNotContain(Labels(runner), "Use elevator");
+    }
+
+    [TestCase("stairs")]
+    [TestCase("elevator")]
+    public void UnavailableConnectorKeepsCurrentRouteAndExplainsWhy(string unavailable)
+    {
+        // Floor 2's scanned hallway does not connect to either stair landing.
+        var (runner, _, _) = StartConnectorRoute(unavailable == "stairs" ? 2 : 3);
+        if (unavailable == "elevator")
+        {
+            TapConnector(runner, "Use stairs");
+            _host.GetComponent<IndoorRoomMlKitOcr>().Configure(null, new TextAsset("{\"objects\":[]}"));
+        }
+        var route = Plan(runner).Route;
+
+        TapConnector(runner, "Use " + unavailable);
+
+        Assert.IsNotNull(route);
+        Assert.AreSame(route, Plan(runner).Route);
+        CollectionAssert.Contains(Labels(runner), "No " + unavailable + " route from here");
+        CollectionAssert.Contains(Labels(runner), "Use " + unavailable);
+    }
+
     // Device run 2026-12-02 13:00: floor 1 to VEC 330 (floor 3) by elevator. Pinned on floor 1 with the
     // elevator leg planned; the camera is then moved to poseFloor beside the VEC 330 door.
     (IndoorArRunner Runner, IndoorArSession Session, RunnerFakeLocalizer Localizer, Transform Camera) RideToVec330(int poseFloor)
