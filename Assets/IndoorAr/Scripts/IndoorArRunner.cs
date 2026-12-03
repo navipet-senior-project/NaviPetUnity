@@ -67,6 +67,8 @@ namespace IndoorAr
         const float SignRecoveryCooldownS = 5f;
         IndoorSignTracker _signs;
         (int Floor, string Room, float SeenAt) _recoverySign;
+        (int Floor, string Plate) _conflictingPlate;
+        int _acceptedPoseFloor;
         float _nextSignRecoveryAt;
         SignFirstLocalizer _signFirst;
         readonly HashSet<int> _sessionAttempts = new HashSet<int>();
@@ -191,6 +193,8 @@ namespace IndoorAr
             _slowHoldLeft = 0f;
             _signs = new IndoorSignTracker();
             _recoverySign = default;
+            _conflictingPlate = default;
+            _acceptedPoseFloor = 0;
             _nextSignRecoveryAt = 0f;
             _signPoseStatus = null;
             _frozenCamera.Reset();
@@ -423,6 +427,7 @@ namespace IndoorAr
             {
                 _refiningElevatorExit = _elevatorExitRequestOutstanding = _elevatorTrackingLost = false;
                 _session.OnLocalized(confidence, background: true);
+                _acceptedPoseFloor = _session.PoseFloor(CameraInMap().y, _floorHeights);
                 NoteRepin();
                 LogBaseline();
                 return;
@@ -438,6 +443,8 @@ namespace IndoorAr
             var wasPinned = _session.WasPinned;
             var wasLocalizing = _session.State == IndoorArState.Localizing;
             _session.OnLocalized(confidence);
+            if (wasLocalizing && _session.State == IndoorArState.Pinned)
+                _acceptedPoseFloor = _session.PoseFloor(cameraInMap.y, _floorHeights);
             if (_session.State == IndoorArState.Pinned) _elevatorTrackingLost = false;
             if (wasPinned && wasLocalizing && _session.State == IndoorArState.Pinned)
             {
@@ -481,7 +488,7 @@ namespace IndoorAr
             var now = Time.unscaledTime;
             var ocrMs = (long)((Time.realtimeSinceStartup - recognitionStarted) * 1000);
             _baseline?.NoteOcrRead(ocrMs);
-            IndoorSignFloor.TryFrameFloor(text, out var floor, out var label);
+            IndoorSignFloor.TryFrameFloor(text, out var floor, out var label, out var plate);
             // Log only derived OCR data so the recognized text stays private.
             if (!Application.isEditor)
                 Debug.Log($"[IndoorAr] sign read status={match?.Status} room={match?.Landmark?.Id ?? "none"} floor={floor} label={label} ocrMs={ocrMs} corners={observation != null}");
@@ -493,13 +500,21 @@ namespace IndoorAr
                 LogBaseline();
             }
             var floorBefore = _signs.Floor;
-            if (!_signs.ObserveFloor(floor, now)) return;
+            if (!_signs.ObserveFloor(floor, now, plate, out var confirmedPlate)) return;
             // A directory room confirmed in this frame is preferred: it also names the room and its position.
             var roomInView = match?.Status == IndoorRoomMatchStatus.Matched && _signs.InView(now)
                 && match.Landmark.Id == _signs.Confirmed.Id;
             if (floorBefore != floor && !Application.isEditor)
                 Debug.Log($"[IndoorAr] sign floor confirmed floor={floor} room={(roomInView ? _signs.Confirmed.Id : "none")}");
             var room = roomInView ? _signs.Confirmed : null;
+            var corroborated = confirmedPlate != null && _conflictingPlate.Floor == floor
+                && _conflictingPlate.Plate != confirmedPlate;
+            if (!corroborated && ConflictsWithFreshFloorFix(floor))
+            {
+                if (confirmedPlate != null) _conflictingPlate = (floor, confirmedPlate);
+                return;
+            }
+            _conflictingPlate = default;
             var sameRecoverySign = _recoverySign.Floor == floor && _recoverySign.Room == room?.Id
                 && now - _recoverySign.SeenAt <= IndoorSignTracker.ReadWindowS;
             if (sameRecoverySign) _recoverySign.SeenAt = now;
@@ -535,6 +550,15 @@ namespace IndoorAr
             if (roomInView && _signFirst != null && observation != null && observation.RoomId == _signs.Confirmed.Id
                 && (localizationMode == IndoorLocalizationMode.SignFirst || _elevatorExitPending))
                 ObserveSignPose(observation);
+        }
+
+        bool ConflictsWithFreshFloorFix(int floor)
+        {
+            var fusion = _session.Fusion;
+            // The planned exit sign can confirm the ride even when pressure never settles.
+            if (floor == fusion.SignFloor || _plan?.ElevatorLeg is { AwaitingExit: true } exit && floor == exit.To)
+                return false;
+            return _acceptedPoseFloor == fusion.SignFloor && fusion.SignValid(_session.PressureClock());
         }
 
         // A door plate is only legible from a few metres; a pose farther from that door is wrong.
@@ -966,6 +990,7 @@ namespace IndoorAr
             _elevatorExitPending = false;
             _refiningElevatorExit = true;
             _session.OnUserElevatorExit(elevator.To);
+            _conflictingPlate = default;
             _pinnedFor = Mathf.Max(_pinnedFor, LiveDoorHud.LocationFoundHoldS); // the user knows where they are
             // Keep the eye height and heading; move the map so the camera stands at the lobby pin on floor X.
             var cameraInMap = CameraInMap();
@@ -974,6 +999,7 @@ namespace IndoorAr
             var map = _localizer.MapSpace;
             map.position += arCamera.transform.position - map.TransformPoint(
                 new Vector3(elevator.ExitMarker.x, Grid(elevator.To).FloorY + eye, elevator.ExitMarker.z));
+            _acceptedPoseFloor = elevator.To;
             UpdateHud();
             TryStartElevatorExitRefinement(ARSession.state == ARSessionState.SessionTracking);
         }

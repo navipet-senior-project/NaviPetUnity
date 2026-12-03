@@ -2275,6 +2275,7 @@ public class IndoorArRunnerTests
         Assert.AreEqual(IndoorArState.Pinned, session.State, "log: exit fix floor=3");
         Assert.IsFalse(Plan(runner).ElevatorLeg?.AwaitingExit ?? false, "exit confirmed");
         var attempts = localizer.AttemptCount;
+        var route = Plan(runner).Route;
 
         localizer.DeferAnswer = true;
         ReadTwice(runner, "VEC201");
@@ -2289,6 +2290,48 @@ public class IndoorArRunnerTests
         Call(runner, "Update");
         Assert.AreNotEqual(2, Plan(runner).ElevatorLeg?.From,
             "IMG_5546: route planned from=2 destination=3 connector=elevator");
+        Assert.AreEqual(attempts, localizer.AttemptCount, "the off-floor read never hints MultiSet");
+        Assert.AreSame(route, Plan(runner).Route);
+        Assert.AreEqual(3, session.EvidenceFloor);
+    }
+
+    [TestCase(false, TestName = "SecondDistinctPlateAfterElevatorExitRecoversToItsFloor")]
+    [TestCase(true, TestName = "PlateBackedByBarometerStoreyChangeAfterElevatorExitRecoversToItsFloor")]
+    public void CorroboratedOffFloorPlateAfterElevatorExitRecoversToItsFloor(bool usePressure)
+    {
+        var (runner, session, localizer, _) = RideToVec330(3);
+        double clock = 0;
+        session.PressureClock = () => clock;
+        for (var i = 0; i <= 10; i++) session.OnPressure(1000f, clock = i);
+        ReadTwice(runner, "VEC326");
+        Call(runner, "Update");
+        Assert.AreEqual(IndoorArState.Pinned, session.State);
+        Assert.IsFalse(Plan(runner).ElevatorLeg.AwaitingExit);
+        var attempts = localizer.AttemptCount;
+        var floors = Field<(int Floor, float Y)[]>(runner, "_floorHeights");
+        var floorTwoY = floors.Single(f => f.Floor == 2).Y;
+        MultiSetHint? hint = null;
+        localizer.DeferAnswer = true;
+        localizer.AttemptStarted += _ => hint = localizer.HintProvider();
+
+        ReadTwice(runner, "VEC201");
+        ReadTwice(runner, "201");
+        Assert.AreEqual(attempts, localizer.AttemptCount);
+        if (usePressure)
+        {
+            for (var i = 11; i <= 22; i++) session.OnPressure(1000.47f, clock = i);
+            ReadTwice(runner, "VEC201");
+        }
+        else ReadTwice(runner, "202");
+
+        Assert.AreEqual(attempts + 1, localizer.AttemptCount);
+        Assert.That(hint?.MinY, Is.EqualTo(floorTwoY - .3f));
+        Assert.AreEqual(DoorOf(usePressure ? "VEC201" : "VEC202"), hint?.Position);
+        localizer.MapSpace.position += Vector3.up * (floors.Single(f => f.Floor == 3).Y - floorTwoY);
+        localizer.CompleteLocalized(.64f);
+        Call(runner, "Update");
+        Assert.AreEqual(IndoorArState.Pinned, session.State);
+        Assert.AreEqual(2, Plan(runner).ElevatorLeg?.From);
     }
 
     // Pinned on the departure floor with the elevator leg just planned: 1 to 3 going up, 3 to 1 going down.
@@ -2343,6 +2386,26 @@ public class IndoorArRunnerTests
         CollectionAssert.DoesNotContain(labels, $"I'm on Floor {to}");
         CollectionAssert.DoesNotContain(labels, "Take the elevator");
         CollectionAssert.DoesNotContain(labels, $"Go {(up ? "up" : "down")} to Floor {to}");
+    }
+
+    [Test]
+    public void OneOffFloorPlateAfterImOnFloorTapKeepsTheExitRoute()
+    {
+        var (runner, session, localizer, _) = RideToVec330(1);
+        localizer.DeferAnswer = true;
+        Call(runner, "UpdateHud");
+        TapConnector(runner, "I'm on Floor 3");
+        var route = Plan(runner).Route;
+        Assert.IsNotNull(route);
+        var attempts = localizer.AttemptCount;
+
+        ReadTwice(runner, "VEC201");
+        Call(runner, "Update");
+
+        Assert.AreEqual(3, session.EvidenceFloor);
+        Assert.AreEqual(IndoorArState.Pinned, session.State);
+        Assert.AreSame(route, Plan(runner).Route);
+        Assert.AreEqual(attempts, localizer.AttemptCount);
     }
 
     [TestCase(3, TestName = "ImOnFloorTapRefinesTheAnchorWithATargetFloorPose")]
@@ -2653,7 +2716,7 @@ public class IndoorArRunnerTests
     }
 
     [Test]
-    public void MultiSetStillRecoversFromAFloorConflictAfterASignFixedTheExit()
+    public void MultiSetStillRecoversFromACorroboratedFloorConflictAfterASignFixedTheExit()
     {
         var exit = AtElevatorExit(signsCanPose: true, online: true, multiSet: true);
         Assert.AreEqual(IndoorSignPoseStatus.Ok, exit.Signs.ObservePose(SignAt(exit, 5)));
@@ -2664,9 +2727,13 @@ public class IndoorArRunnerTests
         var started = Field<float>(exit.Runner, "_sessionStarted");
         Call(exit.Runner, "OnSignRead", room, match, started, null);
         Call(exit.Runner, "OnSignRead", room, match, started, null);
+        Assert.AreEqual(5, exit.Session.EvidenceFloor);
+        Assert.AreEqual(IndoorArState.Pinned, exit.Session.State);
+
+        ReadTwice(exit.Runner, "VEC425");
         Assert.AreEqual(4, exit.Session.EvidenceFloor);
         Assert.AreEqual(IndoorArState.Localizing, exit.Session.State);
-        Assert.AreEqual(3, exit.Inner.AttemptCount, "confirmed floor conflict requests a new VPS pose");
+        Assert.AreEqual(3, exit.Inner.AttemptCount, "corroborated floor conflict requests a new VPS pose");
     }
 
     [Test]
