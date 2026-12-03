@@ -53,6 +53,9 @@ namespace IndoorAr
             return true;
         }
 
+        /// <summary>The user said they are on the destination floor: no pose floor needed.</summary>
+        public void ConfirmExit() => _exitConfirmed = true;
+
         public Vector3[] PathForFloor(int floor) =>
             AwaitingExit ? (floor == From ? Approach : null) : (floor == To ? _exit : null);
     }
