@@ -87,12 +87,21 @@ public class IndoorArRunnerTests
 
     static object Call(object target, string name, params object[] args) => target.GetType().GetMethod(name,
         BindingFlags.Instance | BindingFlags.NonPublic).Invoke(target, args);
+    // The arrow waits out the ribbon's hold, so settle it before checking that a visible ribbon carries the route.
+    static void SettlePathHold(IndoorArRunner runner)
+    {
+        Field<IndoorHud>(runner, "_hud").AdvancePathVisibility(IndoorPathVisibility.HoldS + .01f);
+        Call(runner, "UpdateHud");
+    }
+
     // The floor path is drawn flat along the current leg and stops at the checked waypoint.
     static void AssertPath(IndoorArRunner runner, bool shown)
     {
         var path = Field<IndoorRoutePath>(runner, "_path");
         Assert.AreEqual(shown, path != null && path.Root.activeInHierarchy && path.Root.GetComponent<MeshRenderer>().enabled, "floor path");
-        if (shown) Assert.IsFalse(ArrowVisible(runner), "no arrow beside the path");
+        if (!shown) return;
+        SettlePathHold(runner);
+        Assert.IsFalse(ArrowVisible(runner), "no arrow beside the path");
     }
 
     // The ribbon carries guidance; without a visible ribbon the route itself is still planned.
@@ -102,7 +111,9 @@ public class IndoorArRunnerTests
         var visible = path?.RefreshVisibility(Field<Camera>(runner, "arCamera")) == true;
         var arrow = ArrowVisible(runner);
         Assert.IsTrue(visible || arrow || Plan(runner).Route != null, "route guidance remains");
-        if (visible) Assert.IsFalse(arrow, "no reminder arrow beside a visible ribbon");
+        if (!visible) return;
+        SettlePathHold(runner);
+        Assert.IsFalse(ArrowVisible(runner), "no reminder arrow beside a visible ribbon");
     }
 
     static bool ArrowVisible(IndoorArRunner runner)
@@ -679,6 +690,8 @@ public class IndoorArRunnerTests
             Call(runner, "Update");
             AssertPath(runner, false);
             AssertGuiding(runner);
+            // The look hint appears with the arrow, after the ribbon's hold.
+            SettlePathHold(runner);
             Assert.IsTrue(hud.GetComponentsInChildren<UnityEngine.UI.Text>().Any(t => t.text.Contains("Look this way")));
         }
         finally { arState.Invoke(null, new object[] { previous }); }
@@ -1573,7 +1586,7 @@ public class IndoorArRunnerTests
         Call(runner, "UpdateHud");
         AssertPath(runner, false);
         AssertGuiding(runner);
-        Assert.IsTrue(ArrowVisible(runner), "turning away from the route brings the reminder arrow back");
+        Assert.IsTrue(ArrowVisible(runner), "with no ribbon drawn, the arrow carries the route");
 
         session.OnTrackingLost();
         Call(runner, "UpdateHud");
@@ -2910,6 +2923,16 @@ public class IndoorArRunnerTests
         exit.Session.OnSignFloor(5);
         Assert.AreEqual(IndoorSignPoseStatus.Ok, exit.Signs.ObservePose(SignAt(exit, 5)));
         AssertExitPathDrawn(exit);
+    }
+
+    [Test]
+    public void StairsPinIsHiddenOutsideDebugBuilds()
+    {
+        Assert.IsFalse(IndoorArRunner.ConnectorPinVisible(IndoorRoutePlan.Stairs, false),
+            "release users follow the path, not a stairs landmark");
+        Assert.IsTrue(IndoorArRunner.ConnectorPinVisible(IndoorRoutePlan.Stairs, true));
+        Assert.IsTrue(IndoorArRunner.ConnectorPinVisible(IndoorRoutePlan.Elevator, false));
+        Assert.IsTrue(IndoorArRunner.ConnectorPinVisible(null, false), "the room pin is never gated");
     }
 
     [TestCase(false, LiveDoorHud.NoConnectionDetail)]

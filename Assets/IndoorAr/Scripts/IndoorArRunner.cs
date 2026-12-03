@@ -720,6 +720,7 @@ namespace IndoorAr
             }
             var cameraInMap = CameraInMap();
             var route = Route(cameraInMap);
+            var pathVisible = _hud.AdvancePathVisibility(Time.unscaledDeltaTime);
             var currentFloor = _session.State == IndoorArState.Pinned || _session.State == IndoorArState.Arrived
                 ? _session.CurrentFloor(cameraInMap.y, _floorHeights) : 0;
             var grid = Grid(_plan.Floor);
@@ -727,6 +728,7 @@ namespace IndoorAr
             {
                 Leg = new IndoorGuidanceLeg(_plan, grid),
                 CameraFrozen = _frozenCamera.Frozen,
+                PathVisible = pathVisible,
                 HasSignLocalizer = localizationMode == IndoorLocalizationMode.SignFirst,
                 ElevatorExitPending = _elevatorExitPending && _session.State == IndoorArState.Localizing,
                 ElevatorExitOffline = _session.ElevatorExitOffline,
@@ -840,10 +842,16 @@ namespace IndoorAr
                 return;
             }
             _path ??= new IndoorRoutePath(_localizer.MapSpace);
+            // Store this frame's stairs first: the hallway's hand-off bend reads them, then the stair strip follows it.
+            _path.StoreStairs(view.FloorChange == IndoorRoutePlan.Stairs ? _plan.StairsRoute.Points : null);
             if (view.RouteProgress.OnStairs) _path.HideHallway();
             else _path.PlaceHallway(cameraInMap, view.RouteProgress, grid);
-            _path.SetStairs(view.FloorChange == IndoorRoutePlan.Stairs ? _plan.StairsRoute.Points : null);
+            _path.BuildStairs();
         }
+
+        /// <summary>Stairs are a development landmark only; release users still see the elevator and the room pin.</summary>
+        public static bool ConnectorPinVisible(string floorChange, bool debugBuild) =>
+            floorChange != IndoorRoutePlan.Stairs || debugBuild;
 
         void UpdatePin(IndoorHudView view, int currentFloor)
         {
@@ -854,6 +862,7 @@ namespace IndoorAr
                 && !_frozenCamera.Frozen // a camera that no longer follows the phone would draw the pin in the wrong place
                 && !FindingWayAfterElevator; // so would an unknown heading
             var connector = showing && (_plan.FloorChange != null || _session.IsWrongFloor(currentFloor));
+            if (connector && !ConnectorPinVisible(_plan.FloorChange, Debug.isDebugBuild)) showing = false;
             if ((connector || _plan.ElevatorLeg is { AwaitingExit: true }) && view.FloorChange == null) showing = false;
             WatchMapSpace(showing);
             if (!showing)

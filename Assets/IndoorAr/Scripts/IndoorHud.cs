@@ -41,7 +41,7 @@ namespace IndoorAr
         // Outdoor guidance reuses this HUD: no floor, and a distance because the walk is long.
         public bool Outdoor;
         public bool FollowingRoute;
-        // The ribbon is the guide; the arrow only shows when the walker leaves it or turns away.
+        // The ribbon is the guide; the arrow only shows when the ribbon is out of view.
         public bool ShowArrow = true;
         public bool RouteBlocked;
         // The waypoint the arrow aims at (-1 for none) and why the route is blocked.
@@ -117,7 +117,11 @@ namespace IndoorAr
         Text _pinText;
         IndoorHudView _view;
         IndoorRoutePath _path;
+        // The arrow follows the settled ribbon visibility, never the raw frame-by-frame clip.
+        // Not readonly: a readonly struct field would mutate a copy and never hold the state.
+        IndoorPathVisibility _pathVisibility;
         bool _pathShown;
+        bool _hadPathGeometry;
         IndoorPinMode? _pinMode;
         public Action<string> DiagnosticSink { get; set; }
         public event Action ExitRequested;
@@ -163,10 +167,23 @@ namespace IndoorAr
                 _chrome = chrome;
             }
             _view = view;
+            if (!ReferenceEquals(_path, path)) _pathVisibility.Reset();
             _path = path;
-            _pathShown = _path?.RefreshVisibility(_camera) == true;
+            _pathShown = AdvancePathVisibility(0f);
             Refresh(view);
             if (!Application.isPlaying || !view.LabelAnchor.HasValue) PlacePin(view);
+        }
+
+        /// <summary>Feeds the ribbon's raw visibility into the hold; the runner drives it once per frame.</summary>
+        internal bool AdvancePathVisibility(float deltaSeconds)
+        {
+            var visible = _path != null && _path.RefreshVisibility(_camera);
+            var geometry = _path != null && _path.HasGeometry;
+            // A ribbon that is drawn or cleared outright seeds the next state at once, so the arrow cannot blink on a route change.
+            if (geometry != _hadPathGeometry) _pathVisibility.Reset();
+            _hadPathGeometry = geometry;
+            _pathShown = _pathVisibility.Update(visible, deltaSeconds);
+            return _pathShown;
         }
 
         void OnEnable() => RenderPipelineManager.beginCameraRendering += RefreshForRender;
@@ -176,13 +193,8 @@ namespace IndoorAr
         void RefreshForRender(ScriptableRenderContext context, Camera camera)
         {
             if (camera != _camera || _view == null) return;
-            var pathShown = _path?.RefreshVisibility(camera) == true;
-            if (pathShown != _pathShown)
-            {
-                _pathShown = pathShown;
-                Refresh(_view);
-                Canvas.ForceUpdateCanvases();
-            }
+            // Renderer visibility uses the exact render camera; the hold itself only advances from Update.
+            _path?.RefreshVisibility(camera);
             if (_view.LabelAnchor.HasValue) PlacePin(_view);
         }
 
@@ -317,7 +329,8 @@ namespace IndoorAr
                 _detail.text = view.Detail;
             }
             var routeMode = view.FollowingRoute && !view.Outdoor;
-            var arrowShown = routeMode ? view.ShowArrow : !_pathShown;
+            // Route mode trusts the composed view and the settled hold: a stale arrow never outlives a visible ribbon.
+            var arrowShown = routeMode ? view.ShowArrow && !_pathShown : !_pathShown;
             if (_arrow != null)
             {
                 _arrow.gameObject.SetActive(arrowShown);

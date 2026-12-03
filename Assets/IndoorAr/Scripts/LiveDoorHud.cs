@@ -61,6 +61,8 @@ namespace IndoorAr
         public int ElevatorBarometerFloor;
         public bool SignsCanPose;
         public bool ScanTooFast;
+        /// <summary>The ribbon covers enough of the screen to guide on its own; the arrow then stays hidden.</summary>
+        public bool PathVisible;
 
         public IndoorGuidanceFrame(IndoorArSession session, Vector3 camera, Vector3 forward, float pinnedForS, int currentFloor = 0)
         {
@@ -149,9 +151,9 @@ namespace IndoorAr
             var following = progress.HasTarget;
             var routeBlocked = frame.State == IndoorArState.Pinned && !frame.LocalizeOnly && !following && !frame.CameraFrozen
                 && !frame.FindingWayAfterElevator;
-            // The ribbon carries the route; the arrow only reminds an off-path or turned-away walker.
+            // The ribbon carries the route; the arrow only steps in when the ribbon is out of view.
             var offRoute = following && progress.OffRouteDistanceM > GuidanceCue.OffRouteM;
-            var showArrow = following && (offRoute || !GuidanceCue.FacingAlongRoute(frame.Forward, progress.ArrowOrigin, progress.NextTarget));
+            var showArrow = following && !frame.PathVisible;
             var arrowYaw = following
                 ? GuidanceCue.ArrowYawDegrees(frame.Forward, frame.Camera, offRoute ? progress.Foot : progress.NextTarget) : 0f;
             var view = new IndoorHudView
@@ -309,17 +311,12 @@ namespace IndoorAr
     public static class GuidanceCue
     {
         public const float LookAheadDegrees = 20f;
-        // The ribbon is the guide. The arrow only returns as a reminder.
+        // Off route only changes the HUD wording; the arrow still follows the ribbon's visibility.
         public const float OffRouteM = .5f;
-        public const float FacingAwayDegrees = 60f;
         // shortcut: not measured in the VEC hallway; raise only if a slow scan still times out.
         public const float SlowScanMetersPerSecond = 0.75f;
         public const float SlowScanDegreesPerSecond = 45f;
         public const float SlowScanHoldS = 1f;
-
-        /// <summary>The walker is still roughly looking along the hallway leg they are on.</summary>
-        public static bool FacingAlongRoute(Vector3 cameraForward, Vector3 legStart, Vector3 legEnd) =>
-            Mathf.Abs(ArrowYawDegrees(cameraForward, legStart, legEnd)) <= FacingAwayDegrees + 1e-3f;
 
         /// <summary>Seconds the slow-scan reminder stays up: restarts on every too-fast frame, then counts down.</summary>
         public static float HoldSlowScan(float remaining, bool tooFast, float deltaSeconds) =>
