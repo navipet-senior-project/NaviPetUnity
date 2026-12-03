@@ -2514,19 +2514,38 @@ public class IndoorArRunnerTests
         Assert.AreEqual(1, exit.Inner.ElevatorExitCalls, "the existing exit request already refines the tap");
     }
 
-    [TestCase(true, TestName = "ImOnFloorTapAfterTrackingLossShowsFindingYourWayUntilAFloor3Pose")]
-    [TestCase(false, TestName = "ImOnFloorTapWithTrackingHeldShowsTheRouteAtOnce")]
-    public void ImOnFloorTapShowsFindingYourWayOnlyAfterTrackingLoss(bool trackingLost)
+    static void BeginElevatorPressureTravel(IndoorArRunner runner, IndoorArSession session)
+    {
+        double clock = 0;
+        session.PressureClock = () => clock;
+        for (; clock <= 10; clock++)
+        {
+            session.OnPressure(1000f, clock);
+            Call(runner, "Update");
+        }
+        session.OnPressure(999.7f, clock);
+        Assert.AreEqual(IndoorFloorTrend.Up, session.FloorTrend);
+        Call(runner, "Update");
+    }
+
+    static void BlipArTracking(IndoorArRunner runner)
+    {
+        SetArState.Invoke(null, new object[] { UnityEngine.XR.ARFoundation.ARSessionState.SessionInitializing });
+        Call(runner, "Update");
+        SetArState.Invoke(null, new object[] { UnityEngine.XR.ARFoundation.ARSessionState.SessionTracking });
+        Call(runner, "Update");
+    }
+
+    [TestCase(false, true, TestName = "ImOnFloorTapAfterTrackingLossShowsFindingYourWayUntilAFloor3Pose")]
+    [TestCase(false, false, TestName = "ImOnFloorTapWithTrackingHeldShowsTheRouteAtOnce")]
+    [TestCase(true, false, TestName = "ImOnFloorTapAfterAnApproachTrackingBlipShowsTheRouteAtOnce")]
+    public void ImOnFloorTapShowsFindingYourWayOnlyAfterInRideTrackingLoss(bool lostOnApproach, bool lostDuringRide)
     {
         var (runner, session, localizer, camera) = RideToVec330(1);
         localizer.DeferAnswer = true;
-        if (trackingLost)
-        {
-            SetArState.Invoke(null, new object[] { UnityEngine.XR.ARFoundation.ARSessionState.SessionInitializing });
-            Call(runner, "Update");
-            SetArState.Invoke(null, new object[] { UnityEngine.XR.ARFoundation.ARSessionState.SessionTracking });
-            Call(runner, "Update");
-        }
+        if (lostOnApproach) BlipArTracking(runner);
+        BeginElevatorPressureTravel(runner, session);
+        if (lostDuringRide) BlipArTracking(runner);
         Call(runner, "UpdateHud");
         TapConnector(runner, "I'm on Floor 3");
         var plan = Plan(runner);
@@ -2544,10 +2563,10 @@ public class IndoorArRunnerTests
 
         Assert.AreEqual(IndoorArState.Pinned, session.State);
         Assert.AreEqual(1, localizer.ElevatorExitCalls, "one background exit localization");
-        Assert.AreEqual(trackingLost, Labels(runner).Contains("Step out of the elevator"), "finding-your-way card");
-        Assert.AreEqual(trackingLost, Labels(runner).Contains("Finding your way…"));
-        AssertPath(runner, !trackingLost);
-        if (!trackingLost) return;
+        Assert.AreEqual(lostDuringRide, Labels(runner).Contains("Step out of the elevator"), "finding-your-way card");
+        Assert.AreEqual(lostDuringRide, Labels(runner).Contains("Finding your way…"));
+        AssertPath(runner, !lostDuringRide);
+        if (!lostDuringRide) return;
 
         var candidate = new GameObject("VPS candidate").transform;
         candidate.SetParent(_host.transform, false);
@@ -2567,10 +2586,8 @@ public class IndoorArRunnerTests
     {
         var (runner, session, localizer, _) = RideToVec330(1);
         localizer.DeferAnswer = true;
-        SetArState.Invoke(null, new object[] { UnityEngine.XR.ARFoundation.ARSessionState.SessionInitializing });
-        Call(runner, "Update");
-        SetArState.Invoke(null, new object[] { UnityEngine.XR.ARFoundation.ARSessionState.SessionTracking });
-        Call(runner, "Update");
+        BeginElevatorPressureTravel(runner, session);
+        BlipArTracking(runner);
         Call(runner, "UpdateHud");
         TapConnector(runner, "I'm on Floor 3");
         var attempts = localizer.AttemptCount;
