@@ -1736,15 +1736,15 @@ public class IndoorArRunnerTests
     }
 
     [TestCase(2, "VECstairsF2B", 3, "VEC301", "stairs")]
-    [TestCase(2, "VECelev2B", 3, "VEC301", "elevator")]
-    [TestCase(2, "VECelev2B", 1, "VEC119", "elevator")]
-    [TestCase(1, "VECelev1B", 2, "VEC217", "elevator")]
-    [TestCase(3, "VECelev3B", 2, "VEC217", "elevator")]
+    [TestCase(2, "VECelev2", 3, "VEC301", "elevator")]
+    [TestCase(2, "VECelev2", 1, "VEC119", "elevator")]
+    [TestCase(1, "VECelev1", 2, "VEC217", "elevator")]
+    [TestCase(3, "VECelev3", 2, "VEC217", "elevator")]
     [TestCase(3, "VECstairsF3A", 2, "VEC217", "stairs")]
     [TestCase(3, "VECstairsF3A", 5, "VEC523", "stairs")]
     [TestCase(5, "VECstairsF5A", 3, "VEC331", "stairs")]
     [TestCase(3, "VECstairsF3B", 5, "VEC523", "elevator", true)]
-    [TestCase(5, "VECelev5B", 3, "VEC331", "elevator", true)]
+    [TestCase(5, "VECelev5", 3, "VEC331", "elevator", true)]
     public void CrossFloorNavigationFollowsTheSelectedConnectorThroughItsLanding(
         int fromFloor, string startId, int toFloor, string room, string connectorType, bool stepFree = false)
     {
@@ -1772,7 +1772,7 @@ public class IndoorArRunnerTests
         var origin = connectors.Single(c => c.Id == startId).PositionInMap;
         var x = grids[fromFloor].ColumnOf(origin.x);
         var z = grids[fromFloor].RowOf(origin.z);
-        // Elevator markers sit in blocked cells: a person waits at the nearest walkable cell.
+        // Start on a walkable cell next to the connector marker.
         Assert.IsTrue(grids[fromFloor].TryApproach(origin, out var startCell));
         var start = startCell + Vector3.up * 1.5f;
         camera.transform.position = start;
@@ -2105,7 +2105,7 @@ public class IndoorArRunnerTests
         camera.SetParent(_host.transform, false);
         runner.Configure(localizer, _pinPrefab, camera.GetComponent<Camera>());
         var grid = IndoorWalkGrid.ForFloor(Resources.Load<TextAsset>("IndoorWalkGrid").text, floor);
-        var lobby = IndoorRoomIdentityMatcher.FloorConnectors(VecDirectory, floor).Single(c => c.Id == $"VECelev{floor}B");
+        var lobby = IndoorRoomIdentityMatcher.FloorConnectors(VecDirectory, floor).Single(c => c.Id == $"VECelev{floor}");
         Assert.IsTrue(grid.TryApproach(lobby.PositionInMap, out var start));
         camera.position = start + Vector3.up * 1.5f;
         ((IEnumerator)Call(runner, "Start")).MoveNext();
@@ -2199,7 +2199,7 @@ public class IndoorArRunnerTests
         localizer.MapSpace = new GameObject("Map origin").transform;
         localizer.MapSpace.SetParent(_host.transform, false);
         var grids = IndoorWalkGrid.LoadFloors(Resources.Load<TextAsset>("IndoorWalkGrid").text);
-        var lobby = IndoorRoomIdentityMatcher.FloorConnectors(VecDirectory, 1).Single(c => c.Id == "VECelev1A").PositionInMap;
+        var lobby = IndoorRoomIdentityMatcher.FloorConnectors(VecDirectory, 1).Single(c => c.Id == "VECelev1").PositionInMap;
         Assert.IsTrue(grids[1].TryApproach(lobby + new Vector3(3f, 0f, 0f), out var start));
         var camera = new GameObject("AR camera", typeof(Camera)).transform;
         camera.SetParent(_host.transform, false);
@@ -2364,10 +2364,14 @@ public class IndoorArRunnerTests
     {
         Assert.AreEqual(IndoorArState.Pinned, exit.Session.State);
         Call(exit.Runner, "Update");
-        var route = Plan(exit.Runner).Route;
+        var plan = Plan(exit.Runner);
+        var route = plan.Route;
         Assert.IsNotNull(route, "the saved exit path draws");
         Assert.AreEqual(exit.Landing, route[0]);
-        exit.Camera.transform.LookAt(exit.Inner.MapSpace.TransformPoint(route[1]));
+        var map = exit.Inner.MapSpace;
+        var cameraInMap = map.InverseTransformPoint(exit.Camera.transform.position);
+        Assert.IsTrue(plan.DestinationGrid.TryNextWaypoint(route, cameraInMap, LiveDoorHud.RouteLookAheadM, out var target));
+        exit.Camera.transform.LookAt(map.TransformPoint(target));
         Call(exit.Runner, "Update");
         AssertPath(exit.Runner, true);
         CollectionAssert.DoesNotContain(Labels(exit.Runner), LiveDoorHud.PointAtSignDetail);

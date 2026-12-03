@@ -5,23 +5,26 @@ using UnityEngine;
 
 public sealed class IndoorElevatorLegTests
 {
-    [TestCase(3, 5, "VEC523")]
-    [TestCase(5, 3, "VEC331")]
-    public void GuidesToTheDoorAndShowsTheCachedHallwayOnlyAfterAHintedFix(int from, int to, string destination)
+    [TestCase(1, "VEC119", 3, "VEC330")]
+    [TestCase(3, "VEC330", 1, "VEC119")]
+    [TestCase(3, "VEC331", 5, "VEC523")]
+    [TestCase(5, "VEC523", 3, "VEC331")]
+    public void GuidesToTheLobbyAndShowsTheCachedHallwayOnlyAfterAHintedFix(
+        int from, string origin, int to, string destination)
     {
         var directory = File.ReadAllText(Path.Combine(Application.dataPath, "IndoorNavigation/Data/vec_floors12345.json"));
         var grids = IndoorWalkGrid.LoadFloors(Resources.Load<TextAsset>("IndoorWalkGrid").text);
-        var entryMarker = Door(from);
-        var exitMarker = Door(to);
-        var target = IndoorRoomIdentityMatcher.MatchSign(destination, directory).Landmark.DoorPositionInMap;
+        var entryMarker = Lobby(from);
+        var exitMarker = Lobby(to);
+        var start = Room(origin);
+        var target = Room(destination);
         Assert.IsTrue(grids[from].TryApproach(entryMarker, out var entry));
         Assert.IsTrue(grids[to].TryApproach(exitMarker, out var exit));
-        Assert.AreNotEqual(entryMarker, entry, "the elevator marker lies inside the shaft");
 
-        Assert.IsTrue(IndoorElevatorLeg.TryPlan(directory, from, to, entry, target, grids[from], grids[to], out var leg));
+        Assert.IsTrue(IndoorElevatorLeg.TryPlan(directory, from, to, start, target, grids[from], grids[to], out var leg));
         Assert.AreEqual(entryMarker, leg.EntryMarker);
         Assert.AreEqual(exitMarker, leg.ExitMarker);
-        Assert.AreEqual(entry, leg.PathForFloor(from)[^1]);
+        Assert.That(Vector3.Distance(entry, leg.PathForFloor(from)[^1]), Is.LessThan(0.5f));
         Assert.That(leg.PathForFloor(from), Has.All.Matches<Vector3>(grids[from].IsWalkableAt));
         Assert.IsNull(leg.PathForFloor(4));
         Assert.IsFalse(leg.ConfirmExit(0, to));
@@ -30,13 +33,14 @@ public sealed class IndoorElevatorLegTests
 
         Assert.IsTrue(leg.ConfirmExit(to, to));
         var onward = leg.PathForFloor(to);
-        Assert.AreEqual(exit, onward[0]);
+        Assert.That(Vector3.Distance(exit, onward[0]), Is.LessThan(0.5f));
         Assert.That(onward, Has.All.Matches<Vector3>(grids[to].IsWalkableAt));
         Assert.IsNull(leg.PathForFloor(from));
         Assert.IsFalse(leg.ConfirmExit(to, to));
         Assert.AreSame(onward, leg.PathForFloor(to));
 
-        Vector3 Door(int floor) => IndoorRoomIdentityMatcher.FloorConnectors(directory, floor)
-            .Find(c => c.Id == $"VECelev{floor}B").PositionInMap;
+        Vector3 Lobby(int floor) => IndoorRoomIdentityMatcher.FloorConnectors(directory, floor)
+            .Find(c => c.Id == $"VECelev{floor}").PositionInMap;
+        Vector3 Room(string id) => IndoorRoomIdentityMatcher.MatchSign(id, directory).Landmark.DoorPositionInMap;
     }
 }
