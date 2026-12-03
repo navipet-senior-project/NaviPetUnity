@@ -56,6 +56,18 @@ public sealed class RunnerFakeLocalizer : MonoBehaviour, IIndoorArLocalizer
         Localized?.Invoke(confidence);
     }
 
+    public void CompleteCandidate(Transform candidate, float confidence)
+    {
+        CandidateLocalized?.Invoke(candidate, "unavailable", confidence);
+        if (CandidatePoseValidator?.Invoke(candidate) != true)
+        {
+            CompleteWithoutPose(LastAttemptId);
+            return;
+        }
+        MapSpace.SetPositionAndRotation(candidate.position, candidate.rotation);
+        Localized?.Invoke(confidence);
+    }
+
     public void LocalizeElevatorExit()
     {
         ElevatorExitCalls++;
@@ -2304,7 +2316,7 @@ public class IndoorArRunnerTests
 
     [TestCase(true)]
     [TestCase(false)]
-    public void ImOnFloorTapShowsTheExitRouteAtTheLobbyPinWithoutLocalizing(bool up)
+    public void ImOnFloorTapShowsTheExitRouteAtTheLobbyPinWhileLocalizingInBackground(bool up)
     {
         var (runner, session, localizer, to) = ElevatorLegStart(up);
         localizer.DeferAnswer = true; // no pose ever arrives
@@ -2316,6 +2328,9 @@ public class IndoorArRunnerTests
         var elevator = Plan(runner).ElevatorLeg;
         Assert.IsFalse(elevator.AwaitingExit, "the tap confirms the exit");
         Assert.AreEqual(IndoorArState.Pinned, session.State);
+        Assert.AreEqual(1, localizer.ElevatorExitCalls, "the tap starts one exit localization");
+        for (var i = 0; i < 3; i++) Call(runner, "Update");
+        Assert.AreEqual(1, localizer.ElevatorExitCalls, "updates do not request another fix");
         Assert.AreEqual(to, session.Fusion.Floor(session.PressureClock()), "the tap is a fresh floor fix");
         Assert.IsTrue(session.Fusion.UserFloor, "source user");
         var cameraInMap = (Vector3)Call(runner, "CameraInMap");
@@ -2328,6 +2343,73 @@ public class IndoorArRunnerTests
         CollectionAssert.DoesNotContain(labels, $"I'm on Floor {to}");
         CollectionAssert.DoesNotContain(labels, "Take the elevator");
         CollectionAssert.DoesNotContain(labels, $"Go {(up ? "up" : "down")} to Floor {to}");
+    }
+
+    [TestCase(3, TestName = "ImOnFloorTapRefinesTheAnchorWithATargetFloorPose")]
+    [TestCase(2, TestName = "ImOnFloorTapIgnoresAWrongFloorPoseAndKeepsTheRoute")]
+    public void ImOnFloorTapOnlyAppliesATargetFloorCandidate(int candidateFloor)
+    {
+        var (runner, session, localizer, camera) = RideToVec330(1);
+        localizer.DeferAnswer = true;
+        Call(runner, "UpdateHud");
+        TapConnector(runner, "I'm on Floor 3");
+        var plan = Plan(runner);
+        var route = plan.Route;
+        Assert.IsNotNull(route);
+        var map = localizer.MapSpace;
+        var lobbyAnchor = map.position;
+        var grids = IndoorWalkGrid.LoadFloors(Resources.Load<TextAsset>("IndoorWalkGrid").text);
+        var candidate = new GameObject("VPS candidate").transform;
+        candidate.SetParent(_host.transform, false);
+        candidate.SetPositionAndRotation(lobbyAnchor + Vector3.right * .5f
+            + Vector3.up * (grids[3].FloorY - grids[candidateFloor].FloorY), localizer.MapSpace.rotation);
+        if (candidateFloor == 2)
+            LogAssert.Expect(LogType.Log, "[IndoorAr] elevator exit refinement ignored target=3 pose=2");
+
+        localizer.CompleteCandidate(candidate, .8f);
+        var cameraInMap = map.InverseTransformPoint(camera.position);
+        Assert.IsTrue(plan.DestinationGrid.TryNextWaypoint(route, cameraInMap, LiveDoorHud.RouteLookAheadM, out var target));
+        camera.LookAt(map.TransformPoint(target));
+        Call(runner, "Update");
+
+        Assert.AreEqual(candidateFloor == 3 ? candidate.position : lobbyAnchor, map.position);
+        Assert.AreEqual(IndoorArState.Pinned, session.State);
+        Assert.AreSame(route, Plan(runner).Route, "the exit uses the saved route after the reply");
+        var ribbon = Field<IndoorRoutePath>(runner, "_path").Root.GetComponent<MeshRenderer>();
+        Assert.IsTrue(ribbon.enabled && ribbon.gameObject.activeInHierarchy, "the exit route is still drawn");
+        Assert.AreEqual(1, localizer.ElevatorExitCalls);
+    }
+
+    [Test]
+    public void ImOnFloorTapKeepsTheRouteOfflineAndStartsOneFixOnReconnect()
+    {
+        var (runner, session, localizer, camera) = RideToVec330(1);
+        var online = false;
+        runner.NetworkReachable = () => online;
+        localizer.DeferAnswer = true;
+        Call(runner, "UpdateHud");
+        TapConnector(runner, "I'm on Floor 3");
+
+        var plan = Plan(runner);
+        var route = plan.Route;
+        Assert.IsNotNull(route);
+        var map = localizer.MapSpace;
+        var cameraInMap = map.InverseTransformPoint(camera.position);
+        Assert.IsTrue(plan.DestinationGrid.TryNextWaypoint(route, cameraInMap, LiveDoorHud.RouteLookAheadM, out var target));
+        camera.LookAt(map.TransformPoint(target));
+        session.Tick(2f * IndoorArSession.LocalizeTimeoutS);
+        Call(runner, "Update");
+        AssertPath(runner, true);
+        Assert.AreEqual(0, localizer.ElevatorExitCalls, "no request while offline");
+
+        online = true;
+        Call(runner, "Update");
+        Assert.AreEqual(1, localizer.ElevatorExitCalls, "reconnection starts the deferred fix");
+        for (var i = 0; i < 3; i++) Call(runner, "Update");
+        Assert.AreEqual(1, localizer.ElevatorExitCalls);
+        Assert.AreEqual(IndoorArState.Pinned, session.State);
+        Assert.AreSame(route, Plan(runner).Route);
+        AssertPath(runner, true);
     }
 
     [Test]
@@ -2366,6 +2448,7 @@ public class IndoorArRunnerTests
         CollectionAssert.Contains(Labels(exit.Runner), "I'm on Floor 5");
         TapConnector(exit.Runner, "I'm on Floor 5");
         AssertExitPathDrawn(exit);
+        Assert.AreEqual(1, exit.Inner.ElevatorExitCalls, "the existing exit request already refines the tap");
     }
 
     sealed class ElevatorExit
