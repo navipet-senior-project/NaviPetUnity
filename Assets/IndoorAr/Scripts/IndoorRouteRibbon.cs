@@ -8,22 +8,25 @@ namespace IndoorAr
     {
         /// <summary>Widest turn radius the ribbon tries. A metre reads as a bend, not a cut corner.</summary>
         public const float RadiusM = 1f;
+        // Tighter than this and the bend reads as a break, so a sharp corner is drawn instead.
         const float MinRadiusM = .15f;
         // Each retry keeps most of the radius; the corner falls back to sharp once nothing fits.
         const float Shrink = .7f;
+        // Eight steps keep a one-metre bend smooth at arm's length without doubling the vertex count.
         const int ArcSteps = 8;
+        // A hairpin corner cannot widen the strip past about three times its width.
+        const float MinMiter = .35f;
 
         /// <summary>Radius that fits the corner on the walk grid, or 0 when the corner has to stay sharp.</summary>
         public static float FitRadius(Vector3 before, Vector3 corner, Vector3 after, IndoorWalkGrid grid, float width)
         {
             var shortest = Mathf.Min((corner - before).magnitude, (after - corner).magnitude);
             var radius = Mathf.Min(RadiusM, shortest * .5f);
-            // Without a scanned grid there is nothing to clip against, so keep the widest bend the legs allow.
-            if (grid == null) return radius;
+            // Shrink until the arc fits both legs; the grid, when present, only adds a clearance check.
             for (; radius >= MinRadiusM; radius *= Shrink)
             {
                 var arc = Fillet(before, corner, after, radius);
-                if (arc != null && Clear(arc, grid, width)) return radius;
+                if (arc != null && (grid == null || Clear(grid, arc, width))) return radius;
             }
             return 0f;
         }
@@ -103,10 +106,11 @@ namespace IndoorAr
             mesh.RecalculateBounds();
         }
 
-        static bool Clear(Vector3[] arc, IndoorWalkGrid grid, float width)
+        /// <summary>True when every segment of the line fits the walk grid at this width.</summary>
+        internal static bool Clear(IndoorWalkGrid grid, IReadOnlyList<Vector3> line, float width)
         {
-            for (var i = 1; i < arc.Length; i++)
-                if (!grid.IsRibbonClear(arc[i - 1], arc[i], width)) return false;
+            for (var i = 1; i < line.Count; i++)
+                if (!grid.IsRibbonClear(line[i - 1], line[i], width)) return false;
             return true;
         }
 
@@ -129,7 +133,7 @@ namespace IndoorAr
             before.y = after.y = 0f;
             if (before.sqrMagnitude < 1e-8f || after.sqrMagnitude < 1e-8f) return 1f;
             var cosine = Vector3.Dot(before.normalized, after.normalized);
-            return 1f / Mathf.Max(.35f, Mathf.Sqrt(Mathf.Max(0f, (1f + cosine) * .5f)));
+            return 1f / Mathf.Max(MinMiter, Mathf.Sqrt(Mathf.Max(0f, (1f + cosine) * .5f)));
         }
     }
 }

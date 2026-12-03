@@ -15,8 +15,6 @@ namespace IndoorAr
         bool _visible;
         float _heldS;
 
-        public bool Visible => _visible;
-
         /// <summary>Feeds one frame of raw visibility and returns the settled value. The first sample counts at once.</summary>
         public bool Update(bool visible, float deltaSeconds)
         {

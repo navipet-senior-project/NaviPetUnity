@@ -709,9 +709,11 @@ namespace IndoorAr
                 return;
             }
             _path ??= new IndoorRoutePath(_localizer.MapSpace);
+            // Store this frame's stairs first: the hallway's hand-off bend reads them, then the stair strip follows it.
+            _path.StoreStairs(view.FloorChange == IndoorRoutePlan.Stairs ? _plan.StairsRoute.Points : null);
             if (view.RouteProgress.OnStairs) _path.HideHallway();
             else _path.PlaceHallway(cameraInMap, view.RouteProgress, grid);
-            _path.SetStairs(view.FloorChange == IndoorRoutePlan.Stairs ? _plan.StairsRoute.Points : null);
+            _path.BuildStairs();
         }
 
         /// <summary>Stairs are a development landmark only; release users still see the elevator and the room pin.</summary>

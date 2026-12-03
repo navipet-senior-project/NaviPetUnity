@@ -283,7 +283,7 @@ namespace IndoorAr
     public static class GuidanceCue
     {
         public const float LookAheadDegrees = 20f;
-        // The ribbon is the guide. The arrow only returns as a reminder.
+        // Off route only changes the HUD wording; the arrow still follows the ribbon's visibility.
         public const float OffRouteM = .5f;
         // shortcut: not measured in the VEC hallway; raise only if a slow scan still times out.
         public const float SlowScanMetersPerSecond = 0.75f;

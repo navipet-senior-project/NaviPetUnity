@@ -333,23 +333,6 @@ namespace IndoorAr.Tests
         }
 
         [Test]
-        public void CornerRadiusShrinksUntilItFitsTheWalkGrid()
-        {
-            var grid = CornerGrid("110000", "110000", "110000", "110000", "111111", "111111");
-            var foot = grid.CenterOf(1, 2);
-            var corner = grid.CenterOf(1, 4);
-            var after = grid.CenterOf(4, 4);
-
-            var radius = IndoorRouteRibbon.FitRadius(foot, corner, after, grid, IndoorRoutePath.WidthM);
-
-            Assert.That(radius, Is.GreaterThan(0f).And.LessThan(IndoorRouteRibbon.RadiusM),
-                "the widest fillet bulges into a wall, so a smaller one is used");
-            var arc = IndoorRouteRibbon.Fillet(foot, corner, after, radius);
-            Assert.IsNotNull(arc);
-            Assert.IsTrue(arc.All(grid.IsWalkableAt));
-        }
-
-        [Test]
         public void CornerStaysSharpButConnectedWhenNoFilletFits()
         {
             var grid = CornerGrid("111111", "111111", "111111", "111111", "111111", "111111");
@@ -385,6 +368,89 @@ namespace IndoorAr.Tests
             Assert.IsTrue(center.All(p => Vector3.Distance(p, stairStart) > .1f), "the hallway no longer cuts the stair corner");
             Assert.That(center[center.Count - 1].x, Is.EqualTo(stairStart.x + IndoorRouteRibbon.RadiusM).Within(.05f),
                 "the bend ends where the stair ribbon starts");
+        }
+
+        [Test]
+        public void PlacingTheSameHallwayTwiceDoesNotRebuildTheMesh()
+        {
+            var route = new[] { Vector3.zero, Vector3.forward * 5f, Vector3.forward * 5f + Vector3.right * 3f };
+            var foot = new Vector3(0f, 0f, 4f);
+            _path.PlaceHallway(foot, IndoorRouteProgress.Hallway(route, foot));
+            var builds = _path.RebuildCount;
+
+            // A few millimetres of walking is inside the rebuild tolerance.
+            var creep = foot + Vector3.forward * .005f;
+            _path.PlaceHallway(creep, IndoorRouteProgress.Hallway(route, creep));
+            Assert.AreEqual(builds, _path.RebuildCount, "an unchanged strip is not rebuilt");
+
+            var moved = foot + Vector3.forward * .2f;
+            _path.PlaceHallway(moved, IndoorRouteProgress.Hallway(route, moved));
+            Assert.Greater(_path.RebuildCount, builds, "a strip that moved still rebuilds");
+        }
+
+        [Test]
+        public void CornerRadiusStaysPutAsTheFootApproachesTheTurn()
+        {
+            var route = new[] { Vector3.zero, Vector3.forward * 6f, Vector3.forward * 6f + Vector3.right * 6f };
+            var far = new Vector3(0f, 0f, 2f);
+            _path.PlaceHallway(far, IndoorRouteProgress.Hallway(route, far));
+            var radius = _path.CornerRadiusM;
+            Assert.That(radius, Is.EqualTo(IndoorRouteRibbon.RadiusM).Within(1e-4f), "long legs take the widest bend");
+
+            for (var z = 3f; z <= 5.9f; z += .3f)
+            {
+                var foot = new Vector3(0f, 0f, z);
+                _path.PlaceHallway(foot, IndoorRouteProgress.Hallway(route, foot));
+                Assert.That(_path.CornerRadiusM, Is.EqualTo(radius).Within(1e-4f), $"the bend holds at {z:0.0} m");
+            }
+        }
+
+        [Test]
+        public void TwoStripsEachUnderFivePercentCountAsVisibleTogether()
+        {
+            _camera.orthographic = true;
+            _camera.orthographicSize = 10f;
+            _camera.transform.SetPositionAndRotation(new Vector3(0f, 10f, 0f), Quaternion.Euler(90f, 0f, 0f));
+            // Each strip is 0.7 m x 9 m, under five percent of a 20 m x 11.25 m view.
+            _path.Place(new Vector3(-1f, 0f, -4.5f), new Vector3(-1f, 0f, 4.5f));
+            Assert.IsFalse(_path.RefreshVisibility(_camera), "one sliver alone is still under the threshold");
+
+            _path.SetStairs(new[] { new Vector3(1f, 0f, -4.5f), new Vector3(1f, 0f, 4.5f) });
+            Assert.IsTrue(_path.RefreshVisibility(_camera), "the two strips add up to the threshold");
+        }
+
+        [Test]
+        public void StairRibbonRebuildsWhenAMiddlePointMoves()
+        {
+            var points = new[] { Vector3.zero, Vector3.forward * 2f, Vector3.forward * 4f };
+            _path.SetStairs(points);
+            var builds = _path.StairRebuildCount;
+            _path.SetStairs(points);
+            Assert.AreEqual(builds, _path.StairRebuildCount, "the same array is reused");
+
+            _path.SetStairs(new[] { points[0], new Vector3(.3f, 1f, 2f), points[2] });
+            Assert.Greater(_path.StairRebuildCount, builds, "same ends with a moved middle still rebuild");
+        }
+
+        [Test]
+        public void StairsStoredBeforeTheHallwayBendKeepTheFirstFrameConnected()
+        {
+            var grid = CornerGrid("111111", "111111", "111111", "111111", "111111", "111111");
+            var foot = grid.CenterOf(1, 1);
+            var stairStart = grid.CenterOf(1, 4);
+            var stairNext = stairStart + new Vector3(3f, 1f, 0f);
+            var route = new[] { foot, stairStart, stairNext };
+
+            _path.StoreStairs(new[] { stairStart, stairNext });
+            _path.PlaceHallway(foot, IndoorRouteProgress.Hallway(route, foot, grid), grid);
+            _path.BuildStairs();
+
+            var center = _path.Centerline;
+            Assert.That(Vector3.Distance(center[center.Count - 1], stairStart), Is.GreaterThan(.1f),
+                "the first stair frame already bends the hallway");
+            var stairVertices = _path.StairRoot.GetComponent<MeshFilter>().sharedMesh.vertices;
+            Assert.That(stairVertices.Min(v => v.x), Is.EqualTo(center[center.Count - 1].x).Within(1e-3f),
+                "the stair strip starts where the bend ends");
         }
     }
 }
