@@ -11,7 +11,8 @@
         "Unity.XR.Management",
         "Unity.XR.Management.Editor",
         "IndoorAr.Editor",
-        "Unity.ugui"
+        "Unity.ugui",
+        "IndoorAr.FlowHarness"
     ],
     "includePlatforms": [
         "Editor"
