@@ -322,6 +322,7 @@ namespace IndoorAr
             _hud.ExitRequested += OnHudExit;
             _hud.HereRequested += OnHudHere;
             _hud.DoneRequested += OnHudDone;
+            _hud.RetryRequested += OnHudRetry;
             if (EventSystem.current == null)
             {
                 var events = new GameObject("HUD EventSystem", typeof(EventSystem), typeof(InputSystemUIInputModule));
@@ -600,6 +601,7 @@ namespace IndoorAr
             _session.ImHere(CameraInMap());
         }
         void OnHudDone() => _session?.ConfirmArrival();
+        void OnHudRetry() => _session?.RetryLocalization();
         // A failed attempt pair starts over in AR: release whatever the localizers still hold from it.
         void OnLocalizationRetry()
         {
@@ -957,6 +959,7 @@ namespace IndoorAr
                 _hud.ExitRequested -= OnHudExit;
                 _hud.HereRequested -= OnHudHere;
                 _hud.DoneRequested -= OnHudDone;
+                _hud.RetryRequested -= OnHudRetry;
             }
             if (_session == null || _localizer == null) return;
             _localizer.CandidateLocalized -= OnMultiSetCandidateLocalized;

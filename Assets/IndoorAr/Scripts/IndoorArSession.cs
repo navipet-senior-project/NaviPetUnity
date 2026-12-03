@@ -324,6 +324,16 @@ namespace IndoorAr
             LocalizeRequested?.Invoke();
         }
 
+        /// <summary>Manual retry from the failure card: clear it and start the next attempt pair at once.</summary>
+        public void RetryLocalization()
+        {
+            if (State != IndoorArState.Localizing || !LocalizationFailed) return;
+            LocalizationFailed = false;
+            Retrying?.Invoke();
+            ResetLocalizationRetry();
+            LocalizeRequested?.Invoke();
+        }
+
         /// <param name="cameraInMap">Camera position in the MapSet frame.</param>
         public void ImHere(Vector3 cameraInMap)
         {

@@ -285,7 +285,7 @@ public class IndoorArRunnerTests
         Assert.IsNull(session.ResultJson);
         var texts = Labels(runner);
         CollectionAssert.Contains(texts, "Couldn't find your position");
-        CollectionAssert.DoesNotContain(texts, "Try again");
+        CollectionAssert.Contains(texts, "Try again");
         LogAssert.NoUnexpectedReceived();
 
         Call(runner, "OnHudExit");
@@ -294,6 +294,40 @@ public class IndoorArRunnerTests
         Assert.AreEqual(2, stops);
         StringAssert.DoesNotContain("localizationFailed", session.ResultJson, "no result asks the host for a floor");
         LogAssert.NoUnexpectedReceived();
+    }
+
+    [Test]
+    public void RetryButtonStartsANewAttemptAndClearsTheFailureCard()
+    {
+        var (runner, session, localizer, _, _) = RunnerAtFailureCard();
+        Call(runner, "Update");
+        Assert.IsTrue(LiveDoorHud.LocalizationFailed(session));
+        CollectionAssert.Contains(Labels(runner), "Couldn't find your position");
+        var attempts = localizer.AttemptCount;
+        var retry = Field<IndoorHud>(runner, "_hud").transform
+            .Find("HUD Canvas/Safe area/Failure card/Retry").GetComponent<UnityEngine.UI.Button>();
+        retry.onClick.Invoke();
+        Assert.AreEqual(attempts + 1, localizer.AttemptCount, "Retry asks the localizer right away");
+        Assert.IsFalse(LiveDoorHud.LocalizationFailed(session), "the failure card leaves as the new attempt starts");
+        Call(runner, "Update");
+        Assert.AreEqual(IndoorArState.Localizing, session.State);
+        CollectionAssert.DoesNotContain(Labels(runner), "Couldn't find your position");
+        LogAssert.NoUnexpectedReceived();
+    }
+
+    [Test]
+    public void TeardownUnsubscribesTheRetryHandler()
+    {
+        var (runner, session, localizer, _, _) = RunnerAtFailureCard();
+        Call(runner, "Update");
+        var hud = Field<IndoorHud>(runner, "_hud");
+        var retryField = typeof(IndoorHud).GetField("RetryRequested", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.IsNotNull(retryField?.GetValue(hud), "the runner handles the retry event");
+        var attempts = localizer.AttemptCount;
+        Call(runner, "ReleaseSession");
+        Assert.IsNull(retryField.GetValue(hud), "teardown clears the retry subscription");
+        Assert.AreEqual(attempts, localizer.AttemptCount, "no attempt after teardown");
+        Assert.AreEqual(IndoorArState.Localizing, session.State);
     }
 
     [Test]

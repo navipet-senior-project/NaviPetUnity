@@ -154,6 +154,7 @@ namespace IndoorAr
                 RouteBlockedCause = routeBlocked ? cause : IndoorRouteBlockedCause.None,
                 FloorChange = following ? leg.FloorChange : null,
                 DistanceM = following ? progress.RemainingDistanceM : double.NaN,
+                ShowRetry = frame.LocalizationFailed,
             };
             view.PinLabel = view.FloorChange == null ? view.Destination
                 : (view.FloorChange == IndoorRoutePlan.Stairs ? "Stairs" : "Elevator") + " · to Floor " + view.Floor
