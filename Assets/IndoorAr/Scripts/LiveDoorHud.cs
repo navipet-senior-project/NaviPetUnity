@@ -103,6 +103,21 @@ namespace IndoorAr
         public const string FindingWayDetail = "Finding your way…";
         public const string NoConnectionDetail = "No connection — reconnect to continue the route";
 
+        internal static string ElevatorExitLabel(int floor) => $"I'm on Floor {floor}";
+
+        internal static string SwitchConnectorLabel(IndoorConnectorPreference? preference) =>
+            ConnectorName(preference) is { } name ? $"Use {name}" : null;
+
+        internal static string ConnectorUnavailableDetail(IndoorConnectorPreference preference) =>
+            $"No {ConnectorName(preference)} route from here";
+
+        static string ConnectorName(IndoorConnectorPreference? preference) => preference switch
+        {
+            IndoorConnectorPreference.Stairs => IndoorRoutePlan.Stairs,
+            IndoorConnectorPreference.Elevator => IndoorRoutePlan.Elevator,
+            _ => null,
+        };
+
         public static bool LocalizationFailed(IndoorArSession session) => session.LocalizationFailed;
 
         public static bool AuthFailed(IndoorArSession session) =>
