@@ -70,6 +70,9 @@ namespace IndoorAr
         float _nextSignRecoveryAt;
         SignFirstLocalizer _signFirst;
         readonly HashSet<int> _sessionAttempts = new HashSet<int>();
+        const float ConnectorFailureHoldS = 3f;
+        float _connectorFailureUntil;
+        IndoorStairsLeg _stairs;
         IndoorRoutePlan _plan;
         bool _elevatorExitPending;
         bool _elevatorSawPressureTravel;
@@ -221,9 +224,8 @@ namespace IndoorAr
             if (_session.PressureSamplingAllowed) StartPressureSampling();
             _grids = IndoorWalkGrid.LoadFloors(Resources.Load<TextAsset>("IndoorWalkGrid")?.text);
             _floorHeights = _grids.Select(entry => (entry.Key, entry.Value.FloorY)).ToArray();
-            _plan = new IndoorRoutePlan(new IndoorStairsLeg(Resources.Load<TextAsset>("IndoorStairs")?.text),
-                _grids, _floorHeights, request.floor, () => DirectoryJson);
-            ResetRoutePlan();
+            _stairs = new IndoorStairsLeg(Resources.Load<TextAsset>("IndoorStairs")?.text);
+            ResetRoutePlan(CreateRoutePlan(IndoorConnectorPreference.Automatic));
             _baseline = new IndoorArBaseline();
             _baselineLog = null;
             _baseline.NoteSessionOpened(NowMs());
@@ -321,6 +323,7 @@ namespace IndoorAr
             _hud.DiagnosticSink = Diag;
             _hud.ExitRequested += OnHudExit;
             _hud.HereRequested += OnHudHere;
+            _hud.SwitchConnectorRequested += OnSwitchConnector;
             _hud.DoneRequested += OnHudDone;
             if (EventSystem.current == null)
             {
@@ -639,6 +642,16 @@ namespace IndoorAr
             frame.ElevatorBarometerFloor = ElevatorBarometerFloor(frame.FloorTrend);
             frame.FloorBanner = _floorBanner.Update(frame.CurrentFloor, Time.unscaledDeltaTime);
             var view = LiveDoorHud.Compose(frame);
+            var otherConnector = OtherConnector;
+            view.SwitchConnectorLabel = otherConnector switch
+            {
+                IndoorConnectorPreference.Stairs => "Use stairs",
+                IndoorConnectorPreference.Elevator => "Use elevator",
+                _ => null,
+            };
+            if (otherConnector.HasValue && Time.unscaledTime < _connectorFailureUntil)
+                view.Detail = otherConnector == IndoorConnectorPreference.Stairs
+                    ? "No stairs route from here" : "No elevator route from here";
             NoteRoute(view);
             UpdatePath(view, grid, cameraInMap);
             UpdatePin(view, route == null ? currentFloor : _plan.Floor);
@@ -665,9 +678,37 @@ namespace IndoorAr
             return floor == elevator.From || _elevatorSawPressureTravel ? floor : 0;
         }
 
-        void ResetRoutePlan()
+        IndoorRoutePlan CreateRoutePlan(IndoorConnectorPreference preference) =>
+            new IndoorRoutePlan(_stairs, _grids, _floorHeights, _session.Request.floor, () => DirectoryJson, preference);
+
+        IndoorConnectorPreference? OtherConnector
         {
-            _plan.Reset();
+            get
+            {
+                if (_session.State != IndoorArState.Pinned || _session.Request.stepFree || _frozenCamera.Frozen
+                    || !_plan.WrongFloor || _plan.Floor <= 0) return null;
+                if (_plan.ElevatorLeg is { AwaitingExit: true }) return IndoorConnectorPreference.Stairs;
+                return _plan.StairsRoute.Points != null ? IndoorConnectorPreference.Elevator : null;
+            }
+        }
+
+        void OnSwitchConnector()
+        {
+            if (OtherConnector is not { } preference) return;
+            var candidate = CreateRoutePlan(preference);
+            if (candidate.Update(_session, CameraInMap()) == null || candidate.FloorChange == null)
+            {
+                _connectorFailureUntil = Time.unscaledTime + ConnectorFailureHoldS;
+                return;
+            }
+            ResetRoutePlan(candidate);
+        }
+
+        void ResetRoutePlan(IndoorRoutePlan replacement = null)
+        {
+            if (replacement == null) _plan.Reset();
+            else _plan = replacement;
+            _connectorFailureUntil = 0f;
             _elevatorExitPending = false;
             _elevatorSawPressureTravel = false;
         }
@@ -956,6 +997,7 @@ namespace IndoorAr
             {
                 _hud.ExitRequested -= OnHudExit;
                 _hud.HereRequested -= OnHudHere;
+                _hud.SwitchConnectorRequested -= OnSwitchConnector;
                 _hud.DoneRequested -= OnHudDone;
             }
             if (_session == null || _localizer == null) return;
