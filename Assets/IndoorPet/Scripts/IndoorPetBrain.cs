@@ -45,8 +45,8 @@ namespace IndoorPet
 
     public sealed class IndoorPetBrain
     {
-        const string Stairs = "stairs";
-        const string Elevator = "elevator";
+        const string Stairs = IndoorAr.IndoorRoutePlan.Stairs;
+        const string Elevator = IndoorAr.IndoorRoutePlan.Elevator;
 
         static readonly (string Title, Reaction Reaction)[] Quips =
         {
@@ -79,13 +79,13 @@ namespace IndoorPet
             var quip = isQuip ? Quips[_pokeCount - 1] : default;
             var hasStairs = float.IsFinite(input.StairsM);
             var hasElevator = float.IsFinite(input.ElevatorM);
-            if (!input.FloorChangeNeeded || input.Phase == Phase.Scanning || input.StepFree
+            if (!input.FloorChangeNeeded || input.StepFree
                 || (_choice == Stairs && !hasStairs) || (_choice == Elevator && !hasElevator))
             {
                 _choice = null;
             }
 
-            var canOfferBoth = input.FloorChangeNeeded && !input.StepFree && hasStairs && hasElevator;
+            var canOfferBoth = input.Phase == Phase.Guiding && input.FloorChangeNeeded && !input.StepFree && hasStairs && hasElevator;
             var showPick = canOfferBoth && _choice == null;
             var showSwitch = canOfferBoth && _choice != null;
             var closer = showPick ? (input.ElevatorM < input.StairsM ? Elevator : Stairs) : null;

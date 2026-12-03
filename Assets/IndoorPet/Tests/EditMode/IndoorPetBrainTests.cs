@@ -145,10 +145,9 @@ namespace IndoorPet.Tests
             Assert.That(brain.Step(input, 0f).ConnectorChoice, Is.EqualTo("elevator"));
         }
 
-        [TestCase(false, Phase.Guiding, false)]
-        [TestCase(true, Phase.Scanning, false)]
-        [TestCase(true, Phase.Guiding, true)]
-        public void FloorArrivalScanningOrStepFreeClearsAChoice(bool floorChange, Phase phase, bool stepFree)
+        [TestCase(false, false)]
+        [TestCase(true, true)]
+        public void FloorArrivalOrStepFreeClearsAChoice(bool floorChange, bool stepFree)
         {
             var brain = new IndoorPetBrain();
             var input = FloorChange();
@@ -156,10 +155,24 @@ namespace IndoorPet.Tests
             Assert.That(brain.Step(input, 0f).ConnectorChoice, Is.EqualTo("stairs"));
 
             input.FloorChangeNeeded = floorChange;
-            input.Phase = phase;
             input.StepFree = stepFree;
             Assert.That(brain.Step(input, 0f).ConnectorChoice, Is.Null);
             Assert.That(brain.Step(FloorChange(), 0f).ShowPick, Is.True);
+        }
+
+        [Test]
+        public void AScanningFrameKeepsAChoiceAndNeverAsks()
+        {
+            var brain = new IndoorPetBrain();
+            var scanning = FloorChange();
+            scanning.Phase = Phase.Scanning;
+            Assert.That(brain.Step(scanning, 0f).ShowPick, Is.False);
+
+            brain.Choose("elevator");
+            var lost = brain.Step(scanning, 0f);
+            Assert.That(lost.ConnectorChoice, Is.EqualTo("elevator"));
+            Assert.That(lost.ShowSwitch, Is.False);
+            Assert.That(brain.Step(FloorChange(), 0f).ShowPick, Is.False);
         }
 
         [TestCase(Phase.Guiding, false, false, false, Mood.Idle, true, 0)]

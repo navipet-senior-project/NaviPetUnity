@@ -1,4 +1,5 @@
 using System;
+using IndoorAr;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -70,8 +71,8 @@ namespace IndoorPet
             _pick = RectChild(_safe, "Connector choices");
             _pick.anchorMin = _pick.anchorMax = new Vector2(.5f, 0f);
             _pick.pivot = new Vector2(.5f, 0f);
-            (_elevator, _elevatorBadge, _elevatorFill) = PickButton("Elevator", 0f, .5f, () => choose("elevator"));
-            (_stairs, _stairsBadge, _stairsFill) = PickButton("Stairs", .5f, 1f, () => choose("stairs"));
+            (_elevator, _elevatorBadge, _elevatorFill) = PickButton("Elevator", 0f, .5f, () => choose(IndoorRoutePlan.Elevator));
+            (_stairs, _stairsBadge, _stairsFill) = PickButton("Stairs", .5f, 1f, () => choose(IndoorRoutePlan.Stairs));
             _pick.gameObject.SetActive(false);
         }
 
@@ -92,8 +93,8 @@ namespace IndoorPet
             _pick.gameObject.SetActive(output.ShowPick);
             if (output.ShowPick)
             {
-                UpdatePick(_elevator, _elevatorBadge, _elevatorFill, output.PickElevatorLabel, output.Closer == "elevator");
-                UpdatePick(_stairs, _stairsBadge, _stairsFill, output.PickStairsLabel, output.Closer == "stairs");
+                UpdatePick(_elevator, _elevatorBadge, _elevatorFill, output.PickElevatorLabel, output.Closer == IndoorRoutePlan.Elevator);
+                UpdatePick(_stairs, _stairsBadge, _stairsFill, output.PickStairsLabel, output.Closer == IndoorRoutePlan.Stairs);
             }
         }
 

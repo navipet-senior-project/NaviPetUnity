@@ -56,5 +56,18 @@ namespace IndoorPet
             Assert.That(input.StairsM, Is.NaN);
             Assert.That(input.ElevatorM, Is.NaN);
         }
+
+        [TestCase(2, 1, true)]
+        [TestCase(2, 2, false)]
+        [TestCase(2, 0, false)]
+        public void ANotFollowingFrameStillReportsTheFloorChange(int floor, int currentFloor, bool needed)
+        {
+            var input = IndoorPetBuddy.MapView(new IndoorHudView
+            {
+                State = IndoorHudState.Localized, Floor = floor, CurrentFloor = currentFloor
+            });
+
+            Assert.That(input.FloorChangeNeeded, Is.EqualTo(needed));
+        }
     }
 }

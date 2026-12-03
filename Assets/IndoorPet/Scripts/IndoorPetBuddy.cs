@@ -52,7 +52,7 @@ namespace IndoorPet
         {
             foreach (var hud in FindObjectsByType<IndoorHud>(FindObjectsSortMode.None))
             {
-                if (hud.gameObject.scene != gameObject.scene) continue;
+                if (hud.gameObject.scene != gameObject.scene || !hud.isActiveAndEnabled) continue;
                 _hud = hud;
                 _hud.Shown += OnShown;
                 var canvas = _hud.GetComponentInChildren<Canvas>();
@@ -90,7 +90,8 @@ namespace IndoorPet
                 if (_output.ConnectorChoice == null) _brain.Choose(connector);
                 else _brain.SwitchConnector();
             }
-            _awaitingSwitch = false;
+            // Frames without a shown connector say nothing about the switch; wait for one that does.
+            if (connector != null) _awaitingSwitch = false;
             _view = view;
             _path = path;
         }
@@ -113,8 +114,6 @@ namespace IndoorPet
             SetVisible(true);
             _hud.ArrowHidden = true;
             var input = MapView(_view);
-            if (input.Phase != Phase.Guiding || _view.FloorChange == null)
-                input.FloorChangeNeeded = false;
 
             var now = Time.unscaledTime;
             var dt = Time.unscaledDeltaTime;
@@ -262,7 +261,9 @@ namespace IndoorPet
                 _ => Phase.Scanning,
             };
             var yaw = Mathf.DeltaAngle(0f, view.ArrowYaw);
-            var floorChange = view.FloorChange != null || view.WrongFloor;
+            // Not-following frames drop FloorChange; the floors still tell whether a pick matters.
+            var floorChange = view.FloorChange != null || view.WrongFloor
+                || view.Floor > 0 && view.CurrentFloor > 0 && view.Floor != view.CurrentFloor;
             return new PetInput
             {
                 Phase = phase,
