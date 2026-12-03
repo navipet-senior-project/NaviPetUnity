@@ -19,7 +19,7 @@ namespace IndoorAr.Editor.FlowScenarios
         /// <summary>The steps in order. Each <see cref="Check"/> is one checkpoint (assert + capture).</summary>
         public abstract IEnumerable<FlowStep> Steps();
 
-        /// <summary>Fresh launch, pinned and past the "Location found" card, facing the route. A scenario may start several.</summary>
+        /// <summary>Fresh launch, facing the route after the first fix unless that fix is deferred.</summary>
         protected static FlowStep Start(FlowStart start) => Step($"start {start}", d => d.Begin(start));
         /// <summary>Walk this far along the route shown, following it into the next leg.</summary>
         protected static FlowStep Walk(float metres) => Step($"walk {metres} m", d => d.Walk(metres, untilLegEnds: false));
@@ -70,6 +70,7 @@ namespace IndoorAr.Editor.FlowScenarios
         /// <summary>Map-space offset from <see cref="Near"/> before snapping onto the walk grid.</summary>
         public Vector3 Offset;
         public bool StepFree;
+        public bool DeferFirstFix;
         /// <summary>Floor of <see cref="Near"/>; parsed from the marker id when 0.</summary>
         public int Floor;
 

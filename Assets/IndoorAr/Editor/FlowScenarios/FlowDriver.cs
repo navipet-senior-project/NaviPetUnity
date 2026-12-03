@@ -121,10 +121,11 @@ namespace IndoorAr.Editor.FlowScenarios
             ((IEnumerator)Call("Start")).MoveNext();
             Session.PressureClock = () => Clock;
             Session.OnArSupport(true);
-            Localizer.DeferAnswer = false; // the launch fix pins at once
+            Localizer.DeferAnswer = start.DeferFirstFix;
             Localizer.Authenticate();
             Session.Tick(IndoorFloorFusion.FirstFixWaitS);
             Update();
+            if (start.DeferFirstFix) return;
             if (Session.State != IndoorArState.Pinned)
                 throw new InvalidOperationException($"launch did not pin: state={Session.State}");
             Localizer.DeferAnswer = true; // later fixes answer only through LocalizeOn / LocalizeFails
