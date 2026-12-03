@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
-using PetConnectorPreference = IndoorAr.PetGuidance.IndoorConnectorPreference;
 
 namespace IndoorAr
 {
@@ -26,7 +25,6 @@ namespace IndoorAr
         readonly IndoorConnectorPreference _preference;
         Vector3 _routeFrom;
         bool _routeTried;
-        int _connectorPreferenceVersion;
         Vector3[] _lastStairPoints;
         Vector3 _lastStairCamera;
         IndoorRouteProgress _lastStairProgress;
@@ -41,7 +39,6 @@ namespace IndoorAr
             _destinationFloor = int.TryParse(destinationFloor, out var floor) ? floor : 0;
             _directory = directory;
             _preference = preference;
-            PetConnectorPreference.Clear();
         }
 
         /// <summary>Walk grid of the door's floor; null when that floor has none.</summary>
@@ -98,10 +95,6 @@ namespace IndoorAr
                 ? Mathf.Max(0, session.PoseFloor(cameraInMap.y, _floorHeights))
                 : session.CurrentFloor(cameraInMap.y, _floorHeights);
             var floorChanged = currentFloor != Floor;
-            if (_connectorPreferenceVersion != PetConnectorPreference.Version && currentFloor == StartFloor
-                && (StairsRoute.Points != null || ElevatorLeg is { AwaitingExit: true }
-                    && session.PoseFloor(cameraInMap.y, _floorHeights) == currentFloor))
-                Reset();
             Floor = currentFloor;
             WrongFloor = session.IsWrongFloor(currentFloor);
             FloorUnknown = currentFloor == 0;
@@ -159,7 +152,6 @@ namespace IndoorAr
         {
             _routeFrom = cameraInMap;
             _routeTried = true;
-            _connectorPreferenceVersion = PetConnectorPreference.Version;
             var door = session.Request.position;
             var destinationGrid = DestinationGrid;
             if (door != null && destinationGrid != null)
@@ -190,13 +182,7 @@ namespace IndoorAr
             StairsApproachM = hasStairs ? IndoorWalkGrid.LengthM(stairs.Approach) : float.NaN;
             ElevatorApproachM = elevator != null ? IndoorWalkGrid.LengthM(elevator.Approach) : float.NaN;
 
-            var preference = stepFree ? IndoorConnectorPreference.Elevator : PetConnectorPreference.Choice switch
-            {
-                Stairs when hasStairs => IndoorConnectorPreference.Stairs,
-                Elevator when elevator != null => IndoorConnectorPreference.Elevator,
-                null => _preference,
-                _ => IndoorConnectorPreference.Automatic,
-            };
+            var preference = stepFree ? IndoorConnectorPreference.Elevator : _preference;
             if (preference == IndoorConnectorPreference.Elevator
                 || preference != IndoorConnectorPreference.Stairs && elevator != null
                     && (!hasStairs || ElevatorApproachM < StairsApproachM))
@@ -225,23 +211,3 @@ namespace IndoorAr
     }
 }
 
-namespace IndoorAr.PetGuidance
-{
-    // shortcut: process-wide, one AR session at a time; move onto the session if two can run.
-    public static class IndoorConnectorPreference
-    {
-        public static string Choice;
-        public static int Version;
-
-        public static void Set(string choice)
-        {
-            Choice = choice;
-            Version++;
-        }
-
-        public static void Clear()
-        {
-            if (Choice != null) Set(null);
-        }
-    }
-}

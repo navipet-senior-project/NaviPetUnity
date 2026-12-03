@@ -2,7 +2,6 @@ using System.Linq;
 using IndoorAr;
 using NUnit.Framework;
 using UnityEngine;
-using PetConnectorPreference = IndoorAr.PetGuidance.IndoorConnectorPreference;
 
 public class IndoorRoutePlanTests
 {
@@ -91,9 +90,6 @@ public class IndoorRoutePlanTests
             grids, heights, "1", () => elevatorAvailable ? directory : null, preference);
     }
 
-    [TearDown]
-    public void ClearPetConnectorChoice() => PetConnectorPreference.Clear();
-
     [TestCase(IndoorConnectorPreference.Automatic, false, IndoorRoutePlan.Elevator)]
     [TestCase(IndoorConnectorPreference.Stairs, false, IndoorRoutePlan.Stairs)]
     [TestCase(IndoorConnectorPreference.Stairs, true, IndoorRoutePlan.Elevator)]
@@ -107,14 +103,13 @@ public class IndoorRoutePlanTests
         Assert.AreEqual(expected, plan.FloorChange);
     }
 
-    [TestCase(null, false, IndoorRoutePlan.Elevator)]
-    [TestCase(IndoorRoutePlan.Stairs, false, IndoorRoutePlan.Stairs)]
-    [TestCase(IndoorRoutePlan.Stairs, true, IndoorRoutePlan.Elevator)]
-    public void PetChoiceAndApproachLengthsReachTheHud(string choice, bool stepFree, string expected)
+    [TestCase(IndoorConnectorPreference.Automatic, false, IndoorRoutePlan.Elevator)]
+    [TestCase(IndoorConnectorPreference.Stairs, false, IndoorRoutePlan.Stairs)]
+    [TestCase(IndoorConnectorPreference.Stairs, true, IndoorRoutePlan.Elevator)]
+    public void ApproachLengthsAndRouteReachTheHud(IndoorConnectorPreference preference, bool stepFree, string expected)
     {
-        var plan = FloorChangePlan(out var grid, out var start);
+        var plan = FloorChangePlan(out var grid, out var start, preference);
         var session = Pinned(Vec119(stepFree));
-        PetConnectorPreference.Set(choice);
 
         var route = plan.Update(session, start);
         var frame = new IndoorGuidanceFrame(session, start, Vector3.forward, LiveDoorHud.LocationFoundHoldS, 3)
@@ -135,51 +130,9 @@ public class IndoorRoutePlanTests
     }
 
     [Test]
-    public void ChangingPetChoiceReplansImmediatelyOnTheStartFloor()
-    {
-        var plan = FloorChangePlan(out _, out var start);
-        var session = Pinned(Vec119());
-        var elevatorRoute = plan.Update(session, start);
-        Assert.AreEqual(IndoorRoutePlan.Elevator, plan.FloorChange);
-
-        PetConnectorPreference.Set(IndoorRoutePlan.Stairs);
-        var stairsRoute = plan.Update(session, start);
-
-        Assert.AreEqual(3, plan.StartFloor);
-        Assert.AreEqual(IndoorRoutePlan.Stairs, plan.FloorChange);
-        Assert.IsNull(plan.ElevatorLeg);
-        Assert.IsNotNull(stairsRoute);
-        Assert.AreNotSame(elevatorRoute, stairsRoute);
-
-        PetConnectorPreference.Clear();
-        plan.Update(session, start);
-        Assert.AreEqual(IndoorRoutePlan.Elevator, plan.FloorChange);
-        Assert.IsNull(plan.StairsRoute.Points);
-    }
-
-    [Test]
-    public void ChangingPetChoiceOnAnotherFloorPreservesTheElevatorLeg()
-    {
-        var plan = FloorChangePlan(out _, out var start);
-        var session = Pinned(Vec119());
-        plan.Update(session, start);
-        var elevator = plan.ElevatorLeg;
-        Assert.IsNotNull(elevator);
-
-        PetConnectorPreference.Set(IndoorRoutePlan.Stairs);
-        start.y = plan.DestinationGrid.FloorY + 1.5f;
-        plan.Update(session, start);
-
-        Assert.AreEqual(1, plan.Floor);
-        Assert.AreEqual(3, plan.StartFloor);
-        Assert.AreSame(elevator, plan.ElevatorLeg);
-    }
-
-    [Test]
     public void MissingElevatorLeavesTheStairsRouteAndNoElevatorLength()
     {
         var plan = FloorChangePlan(out _, out var start, elevatorAvailable: false);
-        PetConnectorPreference.Set(IndoorRoutePlan.Elevator);
 
         Assert.IsNotNull(plan.Update(Pinned(Vec119()), start));
 
@@ -189,18 +142,6 @@ public class IndoorRoutePlanTests
         plan.Reset();
         Assert.IsTrue(float.IsNaN(plan.StairsApproachM));
         Assert.IsTrue(float.IsNaN(plan.ElevatorApproachM));
-    }
-
-    [Test]
-    public void ANewRoutePlanClearsThePreviousPetChoice()
-    {
-        PetConnectorPreference.Set(IndoorRoutePlan.Stairs);
-        var plan = FloorChangePlan(out _, out var start);
-
-        plan.Update(Pinned(Vec119()), start);
-
-        Assert.IsNull(PetConnectorPreference.Choice);
-        Assert.AreEqual(IndoorRoutePlan.Elevator, plan.FloorChange);
     }
 
     [Test]

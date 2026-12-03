@@ -145,6 +145,9 @@ namespace IndoorAr
         public event Action ElevatorExitRequested;
         public event Action<IndoorHudView, IndoorRoutePath> Shown;
 
+        /// <summary>Same as tapping the switch-connector pill; the pet's stairs/elevator pick uses it.</summary>
+        public void RequestSwitchConnector() => SwitchConnectorRequested?.Invoke();
+
         public void Initialize(Camera camera)
         {
             _camera = camera;
