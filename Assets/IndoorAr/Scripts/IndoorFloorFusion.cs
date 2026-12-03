@@ -30,6 +30,8 @@ namespace IndoorAr
         public int SignFloor => _signFloor;
         /// <summary>True while the floor comes from an unhinted pose fix that no sign has confirmed yet.</summary>
         public bool Provisional { get; private set; }
+        /// <summary>True while the sign-ranked floor comes from an "I'm on Floor X" tap, not a read sign.</summary>
+        public bool UserFloor { get; private set; }
 
         /// <summary>
         /// A confirmed sign. Confirms or corrects a provisional floor and anchors the barometer here (keeping a good
@@ -45,6 +47,14 @@ namespace IndoorAr
             _signExpired = false;
             _anchorFloor = floor;
             Provisional = false;
+            UserFloor = false;
+        }
+
+        /// <summary>An "I'm on Floor X" tap: a fresh fix ranked like a sign, with no position.</summary>
+        public void OnUserFloor(int floor, double nowS)
+        {
+            OnSign(floor, null, nowS);
+            UserFloor = floor is >= MinFloor and <= MaxFloor;
         }
 
         public void OnPressure(float hpa, double capturedAtS, double nowS)

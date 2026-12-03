@@ -71,6 +71,8 @@ namespace IndoorAr
         SignFirstLocalizer _signFirst;
         readonly HashSet<int> _sessionAttempts = new HashSet<int>();
         const float ConnectorFailureHoldS = 3f;
+        // Eye height used when the camera is outside every floor band (matches IndoorRouteProgress).
+        const float NominalEyeHeightM = 1.6f;
         float _connectorFailureUntil;
         IndoorStairsLeg _stairs;
         IndoorRoutePlan _plan;
@@ -324,6 +326,7 @@ namespace IndoorAr
             _hud.ExitRequested += OnHudExit;
             _hud.HereRequested += OnHudHere;
             _hud.SwitchConnectorRequested += OnSwitchConnector;
+            _hud.ElevatorExitRequested += OnHudElevatorExit;
             _hud.DoneRequested += OnHudDone;
             _hud.RetryRequested += OnHudRetry;
             if (EventSystem.current == null)
@@ -651,6 +654,8 @@ namespace IndoorAr
                 IndoorConnectorPreference.Elevator => "Use elevator",
                 _ => null,
             };
+            view.ElevatorExitLabel = _plan.ElevatorLeg is { AwaitingExit: true } leg
+                && _session.State is IndoorArState.Pinned or IndoorArState.Localizing ? $"I'm on Floor {leg.To}" : null;
             if (otherConnector.HasValue && Time.unscaledTime < _connectorFailureUntil)
                 view.Detail = otherConnector == IndoorConnectorPreference.Stairs
                     ? "No stairs route from here" : "No elevator route from here";
@@ -885,6 +890,28 @@ namespace IndoorAr
             _mapWatched = true;
         }
 
+        // "I'm on Floor X": confirms the exit with no new fix and draws the exit route from the lobby pin.
+        void OnHudElevatorExit()
+        {
+            if (_plan?.ElevatorLeg is not { AwaitingExit: true } elevator
+                || _session.State is not (IndoorArState.Pinned or IndoorArState.Localizing)) return;
+            var barometer = _session.Fusion.SettledBarometerFloor(_session.PressureClock());
+            if (barometer > 0 && barometer != elevator.To)
+                Debug.Log($"[IndoorAr] elevator exit tap floor={elevator.To} barometer={barometer}");
+            elevator.ConfirmExit();
+            _elevatorExitPending = false;
+            _session.OnUserElevatorExit(elevator.To);
+            _pinnedFor = Mathf.Max(_pinnedFor, LiveDoorHud.LocationFoundHoldS); // the user knows where they are
+            // Keep the eye height and heading; move the map so the camera stands at the lobby pin on floor X.
+            var cameraInMap = CameraInMap();
+            var poseFloor = _session.PoseFloor(cameraInMap.y, _floorHeights);
+            var eye = poseFloor > 0 && Grid(poseFloor) is { } from ? cameraInMap.y - from.FloorY : NominalEyeHeightM;
+            var map = _localizer.MapSpace;
+            map.position += arCamera.transform.position - map.TransformPoint(
+                new Vector3(elevator.ExitMarker.x, Grid(elevator.To).FloorY + eye, elevator.ExitMarker.z));
+            UpdateHud();
+        }
+
         Vector3 CameraInMap() => _localizer.MapSpace.InverseTransformPoint(arCamera.transform.position);
 
         Vector3 CameraForwardInMap() => _localizer.MapSpace.InverseTransformDirection(arCamera.transform.forward);
@@ -1000,6 +1027,7 @@ namespace IndoorAr
                 _hud.ExitRequested -= OnHudExit;
                 _hud.HereRequested -= OnHudHere;
                 _hud.SwitchConnectorRequested -= OnSwitchConnector;
+                _hud.ElevatorExitRequested -= OnHudElevatorExit;
                 _hud.DoneRequested -= OnHudDone;
                 _hud.RetryRequested -= OnHudRetry;
             }

@@ -263,6 +263,16 @@ namespace IndoorAr
             if (State == IndoorArState.Pinned) StartLocalizing();
         }
 
+        /// <summary>"I'm on Floor X" after an elevator ride: the floor is the user's, and the pose needs no new fix.</summary>
+        internal void OnUserElevatorExit(int floor)
+        {
+            if (State is not (IndoorArState.Pinned or IndoorArState.Localizing)) return;
+            Fusion.OnUserFloor(floor, PressureClock());
+            State = IndoorArState.Pinned;
+            ElevatorExitOffline = false;
+            LocalizationFailed = false;
+        }
+
         internal void SetElevatorExitOffline(bool offline)
         {
             if (ElevatorExitOffline == offline) return;

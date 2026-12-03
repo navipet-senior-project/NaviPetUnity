@@ -26,6 +26,8 @@ namespace IndoorAr
         public string Title;
         public string Detail;
         public string SwitchConnectorLabel;
+        // "I'm on Floor X" during an elevator leg; null hides it.
+        public string ElevatorExitLabel;
         public string RoomText;
         public string CurrentFloorText;
         public string FloorTrendText;
@@ -105,7 +107,8 @@ namespace IndoorAr
         Text _title;
         Text _detail;
         (IndoorHudState State, string Room, string Floor, string Trend, string Banner,
-            bool LocalizeOnly, bool Outdoor, bool Blocked, bool Retry, string SwitchConnector)? _chrome;
+            bool LocalizeOnly, bool Outdoor, bool Blocked, bool Retry, string SwitchConnector,
+            string ElevatorExit)? _chrome;
         RectTransform _arrow;
         RectTransform _lookLeft;
         RectTransform _lookRight;
@@ -122,6 +125,7 @@ namespace IndoorAr
         public event Action RetryRequested;
         public event Action DoneRequested;
         public event Action SwitchConnectorRequested;
+        public event Action ElevatorExitRequested;
 
         public void Initialize(Camera camera)
         {
@@ -151,7 +155,8 @@ namespace IndoorAr
             if (_root == null) throw new InvalidOperationException("Initialize HUD first");
             FitSafeArea();
             var chrome = (view.State, view.RoomText, view.CurrentFloorText, view.FloorTrendText, view.FloorBannerText,
-                view.LocalizeOnly, view.Outdoor, view.RouteBlocked, view.ShowRetry, view.SwitchConnectorLabel);
+                view.LocalizeOnly, view.Outdoor, view.RouteBlocked, view.ShowRetry, view.SwitchConnectorLabel,
+                view.ElevatorExitLabel);
             if (_chrome != chrome)
             {
                 Build(view);
@@ -255,6 +260,12 @@ namespace IndoorAr
                 var button = Pill("Switch connector", view.SwitchConnectorLabel, 34, Vector2.zero,
                     new Vector2(56f, card ? 316f : 206f), 88f);
                 OnTap(button, () => SwitchConnectorRequested?.Invoke());
+            }
+            if (view.ElevatorExitLabel != null)
+            {
+                var button = Pill("Elevator exit", view.ElevatorExitLabel, 34, new Vector2(1f, 0f),
+                    new Vector2(-48f, card ? 316f : 206f), 88f);
+                OnTap(button, () => ElevatorExitRequested?.Invoke());
             }
         }
 

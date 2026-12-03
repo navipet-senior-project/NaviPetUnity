@@ -2101,6 +2101,8 @@ public class IndoorArRunnerTests
         _host.AddComponent<IndoorRoomMlKitOcr>().Configure(null, new TextAsset(VecDirectory));
         var runner = Runner();
         var localizer = _host.GetComponent<RunnerFakeLocalizer>();
+        localizer.MapSpace = new GameObject("Map origin").transform;
+        localizer.MapSpace.SetParent(_host.transform, false);
         var camera = new GameObject("AR camera", typeof(Camera)).transform;
         camera.SetParent(_host.transform, false);
         runner.Configure(localizer, _pinPrefab, camera.GetComponent<Camera>());
@@ -2275,6 +2277,95 @@ public class IndoorArRunnerTests
         Call(runner, "Update");
         Assert.AreNotEqual(2, Plan(runner).ElevatorLeg?.From,
             "IMG_5546: route planned from=2 destination=3 connector=elevator");
+    }
+
+    // Pinned on the departure floor with the elevator leg just planned: 1 to 3 going up, 3 to 1 going down.
+    (IndoorArRunner Runner, IndoorArSession Session, RunnerFakeLocalizer Localizer, int To) ElevatorLegStart(bool up)
+    {
+        if (up)
+        {
+            var (runner, session, localizer, _) = RideToVec330(1);
+            return (runner, session, localizer, 3);
+        }
+        var (down, _, _) = StartConnectorRoute(3);
+        Assert.AreEqual(1, Plan(down).ElevatorLeg?.To);
+        return (down, Field<IndoorArSession>(down, "_session"), _host.GetComponent<RunnerFakeLocalizer>(), 1);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ElevatorCardShowsImOnTheDestinationFloorFromLegStart(bool up)
+    {
+        var (runner, _, _, to) = ElevatorLegStart(up);
+        Call(runner, "UpdateHud");
+        Assert.IsTrue(Plan(runner).ElevatorLeg.AwaitingExit);
+        CollectionAssert.Contains(Labels(runner), $"I'm on Floor {to}");
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ImOnFloorTapShowsTheExitRouteAtTheLobbyPinWithoutLocalizing(bool up)
+    {
+        var (runner, session, localizer, to) = ElevatorLegStart(up);
+        localizer.DeferAnswer = true; // no pose ever arrives
+        Call(runner, "UpdateHud");
+
+        TapConnector(runner, $"I'm on Floor {to}");
+        Call(runner, "Update");
+
+        var elevator = Plan(runner).ElevatorLeg;
+        Assert.IsFalse(elevator.AwaitingExit, "the tap confirms the exit");
+        Assert.AreEqual(IndoorArState.Pinned, session.State);
+        Assert.AreEqual(to, session.Fusion.Floor(session.PressureClock()), "the tap is a fresh floor fix");
+        Assert.IsTrue(session.Fusion.UserFloor, "source user");
+        var cameraInMap = (Vector3)Call(runner, "CameraInMap");
+        var floors = Field<(int Floor, float Y)[]>(runner, "_floorHeights");
+        Assert.AreEqual(to, session.PoseFloor(cameraInMap.y, floors));
+        Assert.Less(Vector2.Distance(new Vector2(cameraInMap.x, cameraInMap.z),
+            new Vector2(elevator.ExitMarker.x, elevator.ExitMarker.z)), .01f, "placed at the lobby pin");
+        Assert.AreSame(elevator.PathForFloor(to), Plan(runner).Route, "the exit route computed at plan time");
+        var labels = Labels(runner);
+        CollectionAssert.DoesNotContain(labels, $"I'm on Floor {to}");
+        CollectionAssert.DoesNotContain(labels, "Take the elevator");
+        CollectionAssert.DoesNotContain(labels, $"Go {(up ? "up" : "down")} to Floor {to}");
+    }
+
+    [Test]
+    public void ImOnFloorTapBeatsADisagreeingBarometerAndLogsTheMismatch()
+    {
+        var (runner, session, _, _) = ElevatorLegStart(up: true);
+        double clock = 0;
+        session.PressureClock = () => clock;
+        void SettleAt(float pressure)
+        {
+            var until = clock + 12;
+            for (; clock < until; clock++)
+            {
+                session.OnPressure(pressure, clock);
+                Call(runner, "Update");
+            }
+        }
+        SettleAt(1000f);
+        SettleAt(999.53f);
+        Assert.AreEqual(2, session.Fusion.SettledBarometerFloor(clock), "the barometer reads floor 2");
+
+        LogAssert.Expect(LogType.Log, "[IndoorAr] elevator exit tap floor=3 barometer=2");
+        TapConnector(runner, "I'm on Floor 3");
+        Call(runner, "Update");
+
+        Assert.IsFalse(Plan(runner).ElevatorLeg.AwaitingExit);
+        Assert.AreEqual(3, session.Fusion.Floor(clock));
+        Assert.IsNotNull(Plan(runner).Route);
+        CollectionAssert.DoesNotContain(Labels(runner), IndoorHudText.WrongElevatorFloorLine(2, 3));
+    }
+
+    [Test]
+    public void ImOnFloorTapDuringAPendingExitFixPinsWithoutWaitingForAPose()
+    {
+        var exit = AtElevatorExit(signsCanPose: false, online: true);
+        CollectionAssert.Contains(Labels(exit.Runner), "I'm on Floor 5");
+        TapConnector(exit.Runner, "I'm on Floor 5");
+        AssertExitPathDrawn(exit);
     }
 
     sealed class ElevatorExit
