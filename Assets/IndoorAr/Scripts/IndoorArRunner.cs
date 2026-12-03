@@ -623,6 +623,7 @@ namespace IndoorAr
             }
             var cameraInMap = CameraInMap();
             var route = Route(cameraInMap);
+            var pathVisible = _hud.AdvancePathVisibility(Time.unscaledDeltaTime);
             var currentFloor = _session.State == IndoorArState.Pinned || _session.State == IndoorArState.Arrived
                 ? _session.CurrentFloor(cameraInMap.y, _floorHeights) : 0;
             var grid = Grid(_plan.Floor);
@@ -630,6 +631,7 @@ namespace IndoorAr
             {
                 Leg = new IndoorGuidanceLeg(_plan, grid),
                 CameraFrozen = _frozenCamera.Frozen,
+                PathVisible = pathVisible,
                 HasSignLocalizer = localizationMode == IndoorLocalizationMode.SignFirst,
                 ElevatorExitPending = _elevatorExitPending && _session.State == IndoorArState.Localizing,
                 ElevatorExitOffline = _session.ElevatorExitOffline,
@@ -712,6 +714,10 @@ namespace IndoorAr
             _path.SetStairs(view.FloorChange == IndoorRoutePlan.Stairs ? _plan.StairsRoute.Points : null);
         }
 
+        /// <summary>Stairs are a development landmark only; release users still see the elevator and the room pin.</summary>
+        public static bool ConnectorPinVisible(string floorChange, bool debugBuild) =>
+            floorChange != IndoorRoutePlan.Stairs || debugBuild;
+
         void UpdatePin(IndoorHudView view, int currentFloor)
         {
             var request = _session.Request;
@@ -720,6 +726,7 @@ namespace IndoorAr
                 && !request.LocalizeOnly && door != null && (currentFloor > 0 || _plan.StairProgress.OnStairs) && _plan.DestinationGrid != null
                 && !_frozenCamera.Frozen; // a camera that no longer follows the phone would draw the pin in the wrong place
             var connector = showing && (_plan.FloorChange != null || _session.IsWrongFloor(currentFloor));
+            if (connector && !ConnectorPinVisible(_plan.FloorChange, Debug.isDebugBuild)) showing = false;
             if ((connector || _plan.ElevatorLeg is { AwaitingExit: true }) && view.FloorChange == null) showing = false;
             WatchMapSpace(showing);
             if (!showing)

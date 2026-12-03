@@ -721,35 +721,61 @@ namespace IndoorAr.Tests
         }
 
         [Test]
-        public void OffPathArrowWaitsForHalfAMeter()
+        public void PathVisibilityHoldsHalfASecondInBothDirections()
+        {
+            var visibility = new IndoorPathVisibility();
+            Assert.IsFalse(visibility.Update(false, 1f), "the first sample counts at once");
+            Assert.IsFalse(visibility.Update(true, .3f));
+            Assert.IsTrue(visibility.Update(true, .21f), "visible after the hold");
+            Assert.IsTrue(visibility.Update(false, .49f));
+            Assert.IsFalse(visibility.Update(false, .02f), "hidden after the hold");
+            // A short reversal restarts the hold instead of accumulating across it.
+            Assert.IsFalse(visibility.Update(true, .3f));
+            Assert.IsFalse(visibility.Update(false, .1f));
+            Assert.IsFalse(visibility.Update(true, .2f));
+            Assert.IsFalse(visibility.Visible);
+            visibility.Reset();
+            Assert.IsTrue(visibility.Update(true, 0f), "a reset seeds the next sample at once");
+        }
+
+        [Test]
+        public void ArrowShowsOnlyWhenThePathIsOffScreen()
         {
             var grid = new IndoorWalkGrid(new IndoorWalkFloor
             {
                 cell = 1f, width = 2, height = 3, rows = new[] { "11", "11", "11" },
             });
             var route = new[] { grid.CenterOf(0, 0), grid.CenterOf(0, 2) };
-            var frame = new IndoorGuidanceFrame
+            IndoorHudView Compose(bool pathVisible, Vector3 camera, Vector3 forward) => LiveDoorHud.Compose(new IndoorGuidanceFrame
             {
                 State = IndoorArState.Pinned, HasDoor = true, Floor = 1, CurrentFloor = 1,
-                Camera = grid.CenterOf(0, 1), Forward = Vector3.forward,
+                Camera = camera, Forward = forward, PathVisible = pathVisible,
+                PinnedForS = LiveDoorHud.LocationFoundHoldS,
                 Leg = new IndoorGuidanceLeg { Points = route, Grid = grid, Floor = 1 },
-            };
-            Assert.IsFalse(LiveDoorHud.Compose(frame).ShowArrow, "on the centerline");
-            frame.Camera.x += GuidanceCue.OffRouteM;
-            Assert.IsFalse(LiveDoorHud.Compose(frame).ShowArrow, "half a meter is still on track");
-            frame.Camera.x += .01f;
-            var off = LiveDoorHud.Compose(frame);
-            Assert.IsTrue(off.ShowArrow);
-            Assert.AreEqual(GuidanceCue.OffRouteM + .01f, off.RouteProgress.OffRouteDistanceM, .001f);
-        }
+            });
 
-        [Test]
-        public void FacingAwayArrowWaitsForSixtyDegrees()
-        {
-            foreach (var yaw in new[] { 0f, 60f, -60f })
-                Assert.IsTrue(GuidanceCue.FacingAlongRoute(Quaternion.Euler(0f, yaw, 0f) * Vector3.forward, Vector3.zero, Vector3.forward), yaw + "°");
-            foreach (var yaw in new[] { 61f, -61f, 180f })
-                Assert.IsFalse(GuidanceCue.FacingAlongRoute(Quaternion.Euler(0f, yaw, 0f) * Vector3.forward, Vector3.zero, Vector3.forward), yaw + "°");
+            var on = grid.CenterOf(0, 1);
+            Assert.IsFalse(Compose(true, on, Vector3.forward).ShowArrow, "a visible path needs no arrow");
+            Assert.IsTrue(Compose(false, on, Vector3.forward).ShowArrow, "the arrow returns when the path is off screen");
+
+            var off = on + Vector3.right * (GuidanceCue.OffRouteM + .01f);
+            var offView = Compose(true, off, Vector3.forward);
+            IndoorHudText.Apply(offView);
+            Assert.IsTrue(offView.OffRoute);
+            Assert.IsFalse(offView.ShowArrow, "off route alone does not bring the arrow back");
+            Assert.AreEqual("You're off the route", offView.Title);
+            Assert.AreEqual("Walk back to the path", offView.Detail);
+            Assert.IsTrue(Compose(false, off, Vector3.forward).ShowArrow);
+
+            var away = Compose(true, on, Vector3.back);
+            IndoorHudText.Apply(away);
+            Assert.IsFalse(away.OffRoute);
+            Assert.IsFalse(away.ShowArrow, "facing away alone does not bring the arrow back");
+            Assert.IsFalse(away.Detail.Contains("Look this way"));
+            var awayOffScreen = Compose(false, on, Vector3.back);
+            IndoorHudText.Apply(awayOffScreen);
+            Assert.IsTrue(awayOffScreen.ShowArrow);
+            Assert.AreEqual("Look this way to pick up the path", awayOffScreen.Detail);
         }
 
         [Test]
@@ -766,26 +792,30 @@ namespace IndoorAr.Tests
             Assert.IsTrue(TryStraightRoute(grid, from, out var route, out var forward, out var side),
                 "need a clear straight leg with room beside it");
 
-            IndoorHudView Compose(Vector3 camera, Vector3 facing) => LiveDoorHud.Compose(
+            IndoorHudView Compose(Vector3 camera, Vector3 facing, bool pathVisible) => LiveDoorHud.Compose(
                 new IndoorGuidanceFrame(session, camera, facing, LiveDoorHud.LocationFoundHoldS, currentFloor: 1)
                 {
+                    PathVisible = pathVisible,
                     Leg = new IndoorGuidanceLeg { Points = route, Grid = grid, Floor = 1 },
                 });
 
-            var on = Compose(route[0], forward);
+            var on = Compose(route[0], forward, true);
             Assert.IsTrue(on.FollowingRoute);
             Assert.IsFalse(on.OffRoute);
-            Assert.IsFalse(on.ShowArrow);
+            Assert.IsFalse(on.ShowArrow, "the ribbon is on screen");
+            Assert.IsTrue(Compose(route[0], forward, false).ShowArrow, "the ribbon is out of view");
 
-            var off = Compose(route[0] + side * .6f, forward);
+            var off = Compose(route[0] + side * .6f, forward, true);
             Assert.IsTrue(off.FollowingRoute);
             Assert.IsTrue(off.OffRoute);
-            Assert.IsTrue(off.ShowArrow);
+            Assert.IsFalse(off.ShowArrow, "off route alone does not bring the arrow back");
+            Assert.IsTrue(Compose(route[0] + side * .6f, forward, false).ShowArrow);
 
-            var away = Compose(route[0], -forward);
+            var away = Compose(route[0], -forward, true);
             Assert.IsTrue(away.FollowingRoute);
             Assert.IsFalse(away.OffRoute);
-            Assert.IsTrue(away.ShowArrow);
+            Assert.IsFalse(away.ShowArrow, "facing away alone does not bring the arrow back");
+            Assert.IsTrue(Compose(route[0], -forward, false).ShowArrow);
         }
 
         static bool TryStraightRoute(IndoorWalkGrid grid, Vector3 from, out Vector3[] route,

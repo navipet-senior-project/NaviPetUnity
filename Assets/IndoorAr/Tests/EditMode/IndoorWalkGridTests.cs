@@ -363,7 +363,7 @@ public class IndoorWalkGridTests
             Assert.IsTrue(view.ShowArrow);
             Assert.AreEqual(2, view.RouteWaypointIndex);
             Assert.IsTrue(ribbon.Root.activeSelf);
-            var ribbonEnd = ribbon.Root.transform.TransformPoint(Vector3.forward);
+            var ribbonEnd = ribbon.Centerline[ribbon.Centerline.Count - 1];
             var ribbonYaw = GuidanceCue.ArrowYawDegrees(frame.Forward, frame.Camera, ribbonEnd);
             Assert.AreEqual(view.ArrowYaw, ribbonYaw, .001f);
         }
