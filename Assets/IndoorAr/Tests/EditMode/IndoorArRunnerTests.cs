@@ -2451,6 +2451,76 @@ public class IndoorArRunnerTests
         Assert.AreEqual(1, exit.Inner.ElevatorExitCalls, "the existing exit request already refines the tap");
     }
 
+    [TestCase(true, TestName = "ImOnFloorTapAfterTrackingLossShowsFindingYourWayUntilAFloor3Pose")]
+    [TestCase(false, TestName = "ImOnFloorTapWithTrackingHeldShowsTheRouteAtOnce")]
+    public void ImOnFloorTapShowsFindingYourWayOnlyAfterTrackingLoss(bool trackingLost)
+    {
+        var (runner, session, localizer, camera) = RideToVec330(1);
+        localizer.DeferAnswer = true;
+        if (trackingLost)
+        {
+            SetArState.Invoke(null, new object[] { UnityEngine.XR.ARFoundation.ARSessionState.SessionInitializing });
+            Call(runner, "Update");
+            SetArState.Invoke(null, new object[] { UnityEngine.XR.ARFoundation.ARSessionState.SessionTracking });
+            Call(runner, "Update");
+        }
+        Call(runner, "UpdateHud");
+        TapConnector(runner, "I'm on Floor 3");
+        var plan = Plan(runner);
+        var route = plan.Route;
+        Assert.IsNotNull(route);
+        var map = localizer.MapSpace;
+        void LookAlongRoute()
+        {
+            var cameraInMap = map.InverseTransformPoint(camera.position);
+            Assert.IsTrue(plan.DestinationGrid.TryNextWaypoint(route, cameraInMap, LiveDoorHud.RouteLookAheadM, out var target));
+            camera.LookAt(map.TransformPoint(target));
+        }
+        LookAlongRoute();
+        Call(runner, "Update");
+
+        Assert.AreEqual(IndoorArState.Pinned, session.State);
+        Assert.AreEqual(1, localizer.ElevatorExitCalls, "one background exit localization");
+        Assert.AreEqual(trackingLost, Labels(runner).Contains("Step out of the elevator"), "finding-your-way card");
+        Assert.AreEqual(trackingLost, Labels(runner).Contains("Finding your way…"));
+        AssertPath(runner, !trackingLost);
+        if (!trackingLost) return;
+
+        var candidate = new GameObject("VPS candidate").transform;
+        candidate.SetParent(_host.transform, false);
+        candidate.SetPositionAndRotation(map.position + Vector3.right * .2f, map.rotation);
+        localizer.CompleteCandidate(candidate, .8f);
+        LookAlongRoute();
+        Call(runner, "Update");
+
+        Assert.AreEqual(candidate.position, map.position, "the floor-3 pose is applied");
+        CollectionAssert.DoesNotContain(Labels(runner), "Step out of the elevator");
+        AssertPath(runner, true);
+        Assert.AreEqual(1, localizer.ElevatorExitCalls, "no second tap or request");
+    }
+
+    [Test]
+    public void ImOnFloorTapAfterTrackingLossRelocalizesWhenTheBackgroundFixFails()
+    {
+        var (runner, session, localizer, _) = RideToVec330(1);
+        localizer.DeferAnswer = true;
+        SetArState.Invoke(null, new object[] { UnityEngine.XR.ARFoundation.ARSessionState.SessionInitializing });
+        Call(runner, "Update");
+        SetArState.Invoke(null, new object[] { UnityEngine.XR.ARFoundation.ARSessionState.SessionTracking });
+        Call(runner, "Update");
+        Call(runner, "UpdateHud");
+        TapConnector(runner, "I'm on Floor 3");
+        var attempts = localizer.AttemptCount;
+
+        localizer.CompleteWithoutPose(localizer.LastAttemptId);
+        Call(runner, "Update");
+
+        Assert.AreEqual(IndoorArState.Localizing, session.State, "no heading: relocalize");
+        Assert.Greater(localizer.AttemptCount, attempts, "a new localization starts");
+        CollectionAssert.Contains(Labels(runner), LiveDoorHud.FindingWayTitle);
+        AssertPath(runner, false);
+    }
+
     sealed class ElevatorExit
     {
         public IndoorArRunner Runner;
