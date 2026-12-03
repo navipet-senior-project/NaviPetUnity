@@ -11,6 +11,68 @@ namespace IndoorAr.Tests
         static string[] Texts(GameObject root) => root.GetComponentsInChildren<Text>().Select(t => t.text).ToArray();
 
         [Test]
+        public void ShowPublishesTheRenderedViewAndPathOncePerCall()
+        {
+            var root = new GameObject("HUD");
+            try
+            {
+                var hud = root.AddComponent<IndoorHud>();
+                hud.Initialize(null);
+                using var path = new IndoorRoutePath(root.transform);
+                var view = MockIndoorRoute.Snapshot(IndoorHudPreview.DirectionToRoom, 1);
+                var calls = 0;
+                hud.Shown += (shown, shownPath) =>
+                {
+                    calls++;
+                    Assert.AreSame(view, shown);
+                    Assert.AreSame(path, shownPath);
+                    CollectionAssert.Contains(Texts(root), view.Title);
+                };
+
+                hud.Show(view, path);
+                Assert.AreEqual(1, calls);
+                hud.Show(view, path);
+                Assert.AreEqual(2, calls);
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [TestCase(-70f, false)]
+        [TestCase(70f, true)]
+        public void ArrowHiddenSuppressesTheGuideAndLookHints(float yaw, bool followingRoute)
+        {
+            var root = new GameObject("HUD");
+            try
+            {
+                var hud = root.AddComponent<IndoorHud>();
+                hud.Initialize(null);
+                var view = MockIndoorRoute.Snapshot(IndoorHudPreview.OffScreenDirection, 1);
+                view.ArrowYaw = yaw;
+                view.FollowingRoute = followingRoute;
+                hud.Show(view);
+                var area = root.transform.Find("HUD Canvas/Safe area");
+                var arrow = area.Find("Guide arrow").gameObject;
+                var left = area.Find("Look left").gameObject;
+                var right = area.Find("Look right").gameObject;
+                Assert.IsTrue(arrow.activeSelf);
+                Assert.AreEqual(yaw < 0f, left.activeSelf);
+                Assert.AreEqual(yaw > 0f, right.activeSelf);
+
+                hud.ArrowHidden = true;
+                hud.Show(view);
+                Assert.IsFalse(arrow.activeSelf);
+                Assert.IsFalse(left.activeSelf);
+                Assert.IsFalse(right.activeSelf);
+                CollectionAssert.Contains(Texts(root), "I'm here");
+
+                hud.ArrowHidden = false;
+                hud.Show(view);
+                Assert.IsTrue(arrow.activeSelf);
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
         public void FloorBannerAppearsOnlyForTwoSecondsAfterAKnownFloorChange()
         {
             var banner = new IndoorFloorBanner();
