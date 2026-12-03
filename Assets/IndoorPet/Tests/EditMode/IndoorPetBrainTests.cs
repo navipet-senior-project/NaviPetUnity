@@ -64,6 +64,17 @@ namespace IndoorPet.Tests
             Assert.That(expired.BubbleLine, Is.EqualTo(detail));
         }
 
+        [Test]
+        public void QuipUsesDistanceWhenGuidanceDetailIsAnInstruction()
+        {
+            var brain = new IndoorPetBrain();
+            var input = new PetInput { Title = "Turn left", Detail = "Keep to the hallway", Distance = "28 ft" };
+
+            brain.Poke();
+
+            Assert.That(brain.Step(input, 0f).BubbleLine, Is.EqualTo("Still: turn left · 28 ft"));
+        }
+
         [TestCase(true, 8.5f, 24f, "upstairs", "stairs", "The stairs are closer.", "Stairs · 28 ft", "Elevator · 79 ft")]
         [TestCase(false, 24f, 8.5f, "downstairs", "elevator", "The elevator is closer.", "Stairs · 79 ft", "Elevator · 28 ft")]
         public void FloorQuestionShowsBothDistancesAndTheCloserConnector(bool above, float stairs, float elevator,

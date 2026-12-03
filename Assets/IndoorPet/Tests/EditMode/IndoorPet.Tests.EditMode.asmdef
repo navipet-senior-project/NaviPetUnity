@@ -2,6 +2,8 @@
     "name": "IndoorPet.Tests.EditMode",
     "references": [
         "IndoorPet.Runtime",
+        "IndoorAr.Runtime",
+        "Unity.ugui",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],

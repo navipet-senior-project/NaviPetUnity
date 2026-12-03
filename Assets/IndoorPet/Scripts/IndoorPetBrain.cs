@@ -12,6 +12,7 @@ namespace IndoorPet
         public Phase Phase;
         public string Title;
         public string Detail;
+        public string Distance;
         public int TurnSide;
         public bool OffRoute;
         public bool TurnAround;
@@ -101,7 +102,7 @@ namespace IndoorPet
             return new PetOutput
             {
                 BubbleTitle = isQuip ? quip.Title : title,
-                BubbleLine = isQuip ? StillGuidance(title, detail) : detail,
+                BubbleLine = isQuip ? StillGuidance(title, showPick ? detail : input.Distance ?? detail) : detail,
                 IsQuip = isQuip,
                 Mood = input.Phase switch
                 {
