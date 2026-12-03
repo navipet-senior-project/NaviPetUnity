@@ -6,6 +6,8 @@ namespace IndoorAr
     internal struct IndoorGuidanceLeg
     {
         public Vector3[] Points;
+        public float? StairsApproachM;
+        public float? ElevatorApproachM;
         public IndoorWalkGrid Grid;
         public int Floor;
         public int StartFloor;
@@ -19,6 +21,8 @@ namespace IndoorAr
         public IndoorGuidanceLeg(IndoorRoutePlan plan, IndoorWalkGrid grid)
         {
             Points = plan.Route;
+            StairsApproachM = plan.StairsApproachM;
+            ElevatorApproachM = plan.ElevatorApproachM;
             Grid = grid;
             Floor = plan.Floor;
             StartFloor = plan.StartFloor;
@@ -41,6 +45,7 @@ namespace IndoorAr
         public int CurrentFloor;
         public IndoorFloorTrend FloorTrend;
         public bool LocalizeOnly;
+        public bool StepFree;
         public bool HasDoor;
         public bool AwaitingSign;
         public bool LocalizationFailed;
@@ -72,6 +77,7 @@ namespace IndoorAr
             CurrentFloor = evidenceFloor > 0 ? evidenceFloor : currentFloor;
             FloorTrend = session.FloorTrend;
             LocalizeOnly = session.Request.LocalizeOnly;
+            StepFree = session.Request.stepFree;
             HasDoor = session.Request.position != null;
             AwaitingSign = session.AwaitingSign;
             LocalizationFailed = session.LocalizationFailed;
@@ -163,6 +169,10 @@ namespace IndoorAr
                 Floor = frame.Floor.GetValueOrDefault(),
                 ArrowYaw = arrowYaw,
                 LocalizeOnly = frame.LocalizeOnly,
+                StepFree = frame.StepFree,
+                RoutePoints = route,
+                StairsApproachM = leg.StairsApproachM ?? float.NaN,
+                ElevatorApproachM = leg.ElevatorApproachM ?? float.NaN,
                 WrongFloor = !frame.LocalizeOnly && frame.HasDoor && wrongFloor,
                 FollowingRoute = following,
                 ShowArrow = showArrow,

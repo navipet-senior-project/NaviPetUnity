@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using PetConnectorPreference = IndoorAr.PetGuidance.IndoorConnectorPreference;
 
 namespace IndoorAr
 {
@@ -25,6 +26,7 @@ namespace IndoorAr
         readonly IndoorConnectorPreference _preference;
         Vector3 _routeFrom;
         bool _routeTried;
+        int _connectorPreferenceVersion;
         Vector3[] _lastStairPoints;
         Vector3 _lastStairCamera;
         IndoorRouteProgress _lastStairProgress;
@@ -39,6 +41,7 @@ namespace IndoorAr
             _destinationFloor = int.TryParse(destinationFloor, out var floor) ? floor : 0;
             _directory = directory;
             _preference = preference;
+            PetConnectorPreference.Clear();
         }
 
         /// <summary>Walk grid of the door's floor; null when that floor has none.</summary>
@@ -53,6 +56,8 @@ namespace IndoorAr
         public bool FloorUnknown { get; private set; }
         /// <summary><see cref="Stairs"/>, <see cref="Elevator"/>, or null for a same-floor walk.</summary>
         public string FloorChange { get; private set; }
+        public float StairsApproachM { get; private set; } = float.NaN;
+        public float ElevatorApproachM { get; private set; } = float.NaN;
         internal IndoorRouteProgress StairProgress { get; private set; }
         public IndoorStairsLeg.Route StairsRoute { get; private set; }
         public IndoorElevatorLeg ElevatorLeg { get; private set; }
@@ -76,6 +81,7 @@ namespace IndoorAr
             WrongFloor = false;
             FloorUnknown = false;
             ElevatorLeg = null;
+            StairsApproachM = ElevatorApproachM = float.NaN;
         }
 
         /// <summary>Plans if still needed, then returns the leg to show for this pose (also kept in <see cref="Route"/>).</summary>
@@ -92,6 +98,10 @@ namespace IndoorAr
                 ? Mathf.Max(0, session.PoseFloor(cameraInMap.y, _floorHeights))
                 : session.CurrentFloor(cameraInMap.y, _floorHeights);
             var floorChanged = currentFloor != Floor;
+            if (_connectorPreferenceVersion != PetConnectorPreference.Version && currentFloor == StartFloor
+                && (StairsRoute.Points != null || ElevatorLeg is { AwaitingExit: true }
+                    && session.PoseFloor(cameraInMap.y, _floorHeights) == currentFloor))
+                Reset();
             Floor = currentFloor;
             WrongFloor = session.IsWrongFloor(currentFloor);
             FloorUnknown = currentFloor == 0;
@@ -149,6 +159,7 @@ namespace IndoorAr
         {
             _routeFrom = cameraInMap;
             _routeTried = true;
+            _connectorPreferenceVersion = PetConnectorPreference.Version;
             var door = session.Request.position;
             var destinationGrid = DestinationGrid;
             if (door != null && destinationGrid != null)
@@ -170,14 +181,25 @@ namespace IndoorAr
             if (hereGrid == null) return;
             var directory = _directory();
             var destination = new Vector3(door.x, door.y, door.z);
-            var preference = session.Request.stepFree ? IndoorConnectorPreference.Elevator : _preference;
-            IndoorElevatorLeg elevator = null;
-            if (preference != IndoorConnectorPreference.Stairs)
-                IndoorElevatorLeg.TryPlan(directory, here, _destinationFloor, cameraInMap, destination,
-                    hereGrid, DestinationGrid, out elevator);
+            IndoorElevatorLeg.TryPlan(directory, here, _destinationFloor, cameraInMap, destination,
+                hereGrid, DestinationGrid, out var elevator);
+            IndoorStairsLeg.Route stairs = default;
+            var stepFree = session.Request.stepFree;
+            var hasStairs = !stepFree && _stairs != null && _stairs.TryPlan(here, _destinationFloor, cameraInMap,
+                destination, hereGrid, DestinationGrid, out stairs);
+            StairsApproachM = hasStairs ? IndoorWalkGrid.LengthM(stairs.Approach) : float.NaN;
+            ElevatorApproachM = elevator != null ? IndoorWalkGrid.LengthM(elevator.Approach) : float.NaN;
+
+            var preference = stepFree ? IndoorConnectorPreference.Elevator : PetConnectorPreference.Choice switch
+            {
+                Stairs when hasStairs => IndoorConnectorPreference.Stairs,
+                Elevator when elevator != null => IndoorConnectorPreference.Elevator,
+                null => _preference,
+                _ => IndoorConnectorPreference.Automatic,
+            };
             if (preference == IndoorConnectorPreference.Elevator
-                || !_stairs.TryPlan(here, _destinationFloor, cameraInMap, destination, hereGrid, DestinationGrid, out var stairs)
-                || elevator != null && IndoorWalkGrid.LengthM(elevator.Approach) < IndoorWalkGrid.LengthM(stairs.Approach))
+                || preference != IndoorConnectorPreference.Stairs && elevator != null
+                    && (!hasStairs || ElevatorApproachM < StairsApproachM))
             {
                 if (elevator == null) return;
                 ElevatorLeg = elevator;
@@ -186,6 +208,7 @@ namespace IndoorAr
                 return;
             }
 
+            if (!hasStairs) return;
             StairsRoute = stairs;
             FloorChange = Stairs;
             ConnectorPosition = TryStairsMarker(directory, here, stairs.Stairwell, out var marker) ? marker : stairs.Points[0];
@@ -198,6 +221,27 @@ namespace IndoorAr
             var marker = IndoorRoomIdentityMatcher.FloorConnectors(directory, floor).Find(c => c.Id == id);
             position = marker.PositionInMap;
             return marker.Id != null;
+        }
+    }
+}
+
+namespace IndoorAr.PetGuidance
+{
+    // shortcut: process-wide, one AR session at a time; move onto the session if two can run.
+    public static class IndoorConnectorPreference
+    {
+        public static string Choice;
+        public static int Version;
+
+        public static void Set(string choice)
+        {
+            Choice = choice;
+            Version++;
+        }
+
+        public static void Clear()
+        {
+            if (Choice != null) Set(null);
         }
     }
 }

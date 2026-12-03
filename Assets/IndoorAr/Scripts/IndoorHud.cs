@@ -50,6 +50,10 @@ namespace IndoorAr
         public IndoorRouteBlockedCause RouteBlockedCause;
         // "stairs" or "elevator": the route on a wrong floor ends there, not at the door.
         public string FloorChange;
+        public Vector3[] RoutePoints;
+        public float StairsApproachM = float.NaN;
+        public float ElevatorApproachM = float.NaN;
+        public bool StepFree;
         public bool OffRoute;
         public double DistanceM = double.NaN;
     }
@@ -119,6 +123,19 @@ namespace IndoorAr
         IndoorRoutePath _path;
         bool _pathShown;
         IndoorPinMode? _pinMode;
+        bool _arrowHidden;
+
+        public bool ArrowHidden
+        {
+            get => _arrowHidden;
+            set
+            {
+                if (_arrowHidden == value) return;
+                _arrowHidden = value;
+                if (_view != null) Refresh(_view);
+            }
+        }
+
         public Action<string> DiagnosticSink { get; set; }
         public event Action ExitRequested;
         public event Action HereRequested;
@@ -126,6 +143,7 @@ namespace IndoorAr
         public event Action DoneRequested;
         public event Action SwitchConnectorRequested;
         public event Action ElevatorExitRequested;
+        public event Action<IndoorHudView, IndoorRoutePath> Shown;
 
         public void Initialize(Camera camera)
         {
@@ -167,6 +185,7 @@ namespace IndoorAr
             _pathShown = _path?.RefreshVisibility(_camera) == true;
             Refresh(view);
             if (!Application.isPlaying || !view.LabelAnchor.HasValue) PlacePin(view);
+            Shown?.Invoke(view, path);
         }
 
         void OnEnable() => RenderPipelineManager.beginCameraRendering += RefreshForRender;
@@ -317,7 +336,7 @@ namespace IndoorAr
                 _detail.text = view.Detail;
             }
             var routeMode = view.FollowingRoute && !view.Outdoor;
-            var arrowShown = routeMode ? view.ShowArrow : !_pathShown;
+            var arrowShown = !ArrowHidden && (routeMode ? view.ShowArrow : !_pathShown);
             if (_arrow != null)
             {
                 _arrow.gameObject.SetActive(arrowShown);
@@ -327,7 +346,7 @@ namespace IndoorAr
             {
                 bool facing = GuidanceCue.FacingWaypoint(view.ArrowYaw);
                 bool right = Mathf.DeltaAngle(0f, view.ArrowYaw) > 0f;
-                bool hint = !routeMode || arrowShown;
+                bool hint = !ArrowHidden && (!routeMode || arrowShown);
                 _lookLeft.gameObject.SetActive(hint && !facing && !right);
                 _lookRight.gameObject.SetActive(hint && !facing && right);
             }
