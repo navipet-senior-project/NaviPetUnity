@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using IndoorAr;
 using NUnit.Framework;
@@ -164,6 +165,97 @@ public class IndoorRoutePlanTests
         plan.Reset();
         Assert.IsTrue(float.IsNaN(plan.StairsApproachM));
         Assert.IsTrue(float.IsNaN(plan.ElevatorApproachM));
+    }
+
+    [Test]
+    public void StairLandingsAnnounceFloorsAndGuideTowardTheDestination()
+    {
+        var grids = IndoorWalkGrid.LoadFloors(Resources.Load<TextAsset>("IndoorWalkGrid").text);
+        var heights = grids.Select(entry => (entry.Key, entry.Value.FloorY)).ToArray();
+        var stairs = new IndoorStairsLeg(Resources.Load<TextAsset>("IndoorStairs").text);
+        Assert.IsTrue(stairs.TryGetPoints("A", 1, 2, out var firstFlight));
+        Assert.IsTrue(stairs.TryGetPoints("A", 2, 3, out var secondFlight));
+        Assert.IsTrue(stairs.TryGetPoints("A", 3, 4, out var overshootFlight));
+        var directory = System.IO.File.ReadAllText("Assets/IndoorNavigation/Data/vec_floors12345.json");
+        var door = IndoorRoomIdentityMatcher.MatchSign("VEC331", directory).Landmark.DoorPositionInMap;
+        var request = Vec119();
+        request.room = "331";
+        request.doorKey = "VEC331";
+        request.floor = "3";
+        request.position = new IndoorArVector3 { x = door.x, y = door.y, z = door.z };
+        var session = Pinned(request);
+        var plan = new IndoorRoutePlan(stairs, grids, heights, request.floor, () => directory,
+            IndoorConnectorPreference.Stairs);
+        var banner = new IndoorFloorBanner();
+        double now = 0;
+        session.PressureClock = () => now;
+        session.OnSignFloor(1);
+        session.OnPressure(1000f, now);
+
+        IndoorHudView Walk(Vector3 feet, float dt = 0f)
+        {
+            var camera = feet + Vector3.up * 1.6f;
+            session.OnTrackedPose(camera.y, heights);
+            plan.Update(session, camera);
+            var currentFloor = session.State == IndoorArState.Pinned ? session.CurrentFloor(camera.y, heights) : 0;
+            var frame = new IndoorGuidanceFrame(session, camera, Vector3.forward, LiveDoorHud.LocationFoundHoldS, currentFloor)
+            {
+                Leg = new IndoorGuidanceLeg(plan, grids.GetValueOrDefault(plan.Floor)),
+            };
+            frame.FloorBanner = banner.Update(frame.CurrentFloor, dt);
+            return LiveDoorHud.Compose(frame);
+        }
+
+        Assert.IsNull(Walk(firstFlight[0]).FloorBannerText);
+        Assert.AreEqual("A", plan.StairsRoute.Stairwell);
+        now = 1;
+        session.OnPressure(999.7f, now);
+        var landing2 = firstFlight[^1];
+        var belowLanding = Walk(landing2 - Vector3.up * .55f);
+        Assert.IsNull(belowLanding.FloorBannerText, "still below the landing");
+        Assert.IsNull(Walk(landing2 + Vector3.right * 1.15f).FloorBannerText, "too far across the floor");
+        var floor2 = Walk(landing2);
+        Assert.AreEqual(IndoorFloorTrend.Up, floor2.FloorTrend);
+        Assert.AreEqual("You're on the 2nd floor", floor2.FloorBannerText);
+        Assert.AreEqual("Keep going up to the 3rd floor", floor2.FloorTrendText);
+        Assert.IsNull(belowLanding.FloorTrendText, "the pressure trend is suppressed before the first landing fix");
+        var shuffling = Walk(landing2 + Vector3.right * .1f, 2f);
+        Assert.IsNull(shuffling.FloorBannerText, "the banner expires while shuffling");
+        Assert.AreEqual("You're on the 2nd floor", shuffling.CurrentFloorText);
+        Assert.IsNull(Walk(landing2, .1f).FloorBannerText, "the same landing does not announce again");
+
+        now = 2;
+        session.OnPressure(999.2f, now);
+        var destination = Walk(secondFlight[^1]);
+        Assert.AreEqual("You're on the 3rd floor", destination.FloorBannerText);
+        Assert.IsNull(destination.FloorTrendText);
+        Assert.AreSame(plan.StairsRoute.Exit, destination.RoutePoints);
+        var overshoot = Walk(overshootFlight[^1]);
+        Assert.AreEqual("You're on the 4th floor", overshoot.FloorBannerText);
+        Assert.AreEqual("Go back down to the 3rd floor", overshoot.FloorTrendText);
+        Assert.IsNull(Walk(secondFlight[^1]).FloorTrendText);
+        now = 12;
+        session.OnPressure(999.6f, now);
+        now = 13;
+        session.OnPressure(999.9f, now);
+        var descent = Walk(landing2);
+        Assert.AreEqual(IndoorFloorTrend.Down, descent.FloorTrend);
+        Assert.AreEqual("You're on the 2nd floor", descent.FloorBannerText);
+        Assert.AreEqual("Keep going up to the 3rd floor", descent.FloorTrendText);
+
+        var hallway = IndoorRoomIdentityMatcher.MatchSign("VEC215", directory).Landmark.DoorPositionInMap;
+        Assert.AreEqual("Keep going up to the 3rd floor", Walk(hallway).FloorTrendText);
+        Assert.AreSame(plan, plan.ReplanAfterDrift(session, hallway + Vector3.up * 1.6f, true, now));
+        Assert.AreSame(plan, plan.ReplanAfterDrift(session, hallway + Vector3.up * 1.6f, true, now + 3d));
+
+        session.OnTrackingLost();
+        Assert.AreEqual(2, Walk(secondFlight[^1]).CurrentFloor, "a lost pose cannot trigger a landing fix");
+        Assert.AreEqual(2, session.HintFloor(out var hint));
+        Assert.AreEqual(landing2, hint);
+
+        for (now = 14; now <= 24; now++) session.OnPressure(999.9f, now);
+        for (; now <= 36; now++) session.OnPressure(1000.36f, now);
+        Assert.AreEqual(1, Walk(secondFlight[^1]).CurrentFloor, "settled pressure can detect a change after tracking loss");
     }
 
     [Test]

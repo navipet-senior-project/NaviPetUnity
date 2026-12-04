@@ -1873,7 +1873,7 @@ public class IndoorArRunnerTests
         var landing = IndoorRoomIdentityMatcher.FloorConnectors(directory, toFloor)
             .Single(c => c.Id == connectorId).PositionInMap;
         Assert.IsTrue(grids[toFloor].TryApproach(landing, out var landingCell));
-        if (selected.Type == "stairs") landingCell = stairs.Exit[0];
+        if (selected.Type == "stairs") landingCell = stairs.Points[^1];
         camera.transform.position = landingCell + Vector3.up * 1.5f;
         camera.transform.LookAt(door);
         Call(runner, "UpdateHud");
@@ -1943,10 +1943,7 @@ public class IndoorArRunnerTests
         AssertGuiding(runner);
         if (scanOnStairs)
         {
-            CollectionAssert.Contains(Labels(runner), "You're on the 4th floor");
-            session.OnSignFloor(toFloor);
-            Call(runner, "UpdateHud");
-            Assert.AreSame(stairs.Exit, Plan(runner).Route);
+            Assert.AreEqual(toFloor, session.EvidenceFloor, "the landing supersedes the earlier OCR floor");
         }
         Assert.AreEqual(1, Labels(runner).Count(t => t == IndoorHudText.CurrentFloorLine(toFloor)));
         Assert.AreEqual(Time.unscaledDeltaTime < IndoorFloorBanner.ShowS, hudArea.Find("Floor banner") != null,

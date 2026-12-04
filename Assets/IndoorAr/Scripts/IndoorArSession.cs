@@ -83,7 +83,7 @@ namespace IndoorAr
         /// <summary>Up or Down while pressure is moving between floors.</summary>
         internal IndoorFloorTrend FloorTrend => Fusion.Trend(PressureClock());
         /// <summary>
-        /// Floor (and directory sign position) to hint the next MultiSet request with, or 0 for no hint.
+        /// Floor (and sign or landing position) to hint the next MultiSet request with, or 0 for no hint.
         /// </summary>
         internal int HintFloor(out Vector3? positionInMap)
         {
@@ -186,6 +186,9 @@ namespace IndoorAr
             if (floor <= 0) return;
             Fusion.OnPoseFix(floor, PressureClock());
         }
+
+        internal void OnStairLanding(int floor, Vector3 positionInMap) =>
+            Fusion.OnStairLanding(floor, positionInMap, PressureClock());
 
         /// <summary>
         /// One reading from the device barometer (hPa). Compare using current time so a late reading

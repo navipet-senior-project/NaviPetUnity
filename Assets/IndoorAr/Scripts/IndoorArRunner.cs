@@ -774,7 +774,7 @@ namespace IndoorAr
                 view.Detail = LiveDoorHud.ConnectorUnavailableDetail(connector);
             NoteRoute(view);
             UpdatePath(view, grid, cameraInMap);
-            UpdatePin(view, route == null ? currentFloor : _plan.Floor);
+            UpdatePin(view, route == null ? frame.CurrentFloor : _plan.Floor);
             if (view.State != IndoorHudState.Scanning)
             {
                 _scanPoseReady = false;
@@ -835,8 +835,9 @@ namespace IndoorAr
         Vector3[] Route(Vector3 cameraInMap)
         {
             var planned = _plan.StartFloor > 0;
-            _plan.Update(_session, cameraInMap);
-            var trackedFloor = _session.State == IndoorArState.Pinned && ARSession.state == ARSessionState.SessionTracking
+            var tracking = ARSession.state == ARSessionState.SessionTracking;
+            _plan.Update(_session, cameraInMap, tracking);
+            var trackedFloor = _session.State == IndoorArState.Pinned && tracking
                 ? _session.PoseFloor(cameraInMap.y, _floorHeights) : 0;
             _floorArrival.Observe(_plan.StartFloor, trackedFloor, _plan.IsArrivalHallway(trackedFloor),
                 arCamera.transform.position, RouteClock());

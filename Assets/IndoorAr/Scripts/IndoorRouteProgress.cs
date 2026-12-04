@@ -6,7 +6,7 @@ namespace IndoorAr
     internal readonly struct IndoorRouteProgress
     {
         internal const float EyeHeightM = 1.6f;
-        const float StairReachM = 1.1f;
+        internal const float StairReachM = 1.1f;
         const float LandingReachM = .35f;
 
         public readonly Vector3[] Points;
