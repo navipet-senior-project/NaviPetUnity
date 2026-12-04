@@ -110,11 +110,13 @@ namespace IndoorPet
 
         [TestCase(150f)]
         [TestCase(-170f)]
-        public void TurnAroundLooksBehindTheVisitor(float routeYaw)
+        public void TurnAroundShowsTheVisitorItsTailThenFacesThemAgain(float routeYaw)
         {
             var shark = Show(Guiding(routeYaw));
+            Assert.That(Vector3.Dot(Flat(shark.forward), Flat(_camera.transform.forward)), Is.GreaterThan(.9f), "tail to visitor");
 
-            Assert.That(Vector3.Angle(Flat(shark.forward), Flat(_camera.transform.forward)), Is.EqualTo(180f).Within(3f));
+            for (var i = 0; i < 120; i++) Show(Guiding(0f));
+            AssertFacesVisitor(shark, 0f, 0f);
         }
 
         [Test]

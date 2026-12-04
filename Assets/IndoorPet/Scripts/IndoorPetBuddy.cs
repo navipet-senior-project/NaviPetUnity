@@ -174,8 +174,10 @@ namespace IndoorPet
             var holdScreen = new Vector3(safe.center.x,
                 safe.yMin + Mathf.Min(safe.height * .4f, lower * _bubble.PixelsPerUnit + safe.height * .08f), HoldDepth);
             var holdWorld = _camera.ScreenToWorldPoint(holdScreen);
-            // Turn around: no swing toward the route; the nose looks straight back past the visitor.
-            var holdRotation = FaceVisitor(holdWorld, cameraPose.position, input.TurnAround ? 0f : yaw);
+            // Turn around: the shark spins to show the visitor its tail, nose away from the camera.
+            var holdRotation = input.TurnAround
+                ? FaceVisitor(holdWorld, cameraPose.position, 0f) * Quaternion.Euler(0f, 180f, 0f)
+                : FaceVisitor(holdWorld, cameraPose.position, yaw);
 
             _dock = _placed ? Mathf.Lerp(_dock, dock ? 1f : 0f, 1f - Mathf.Exp(-4f * dt)) : (dock ? 1f : 0f);
             var pose = _shark.transform;

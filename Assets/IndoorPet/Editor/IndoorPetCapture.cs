@@ -98,6 +98,7 @@ namespace IndoorPet.Editor
             var image = new Texture2D(width * shots.Length, height, TextureFormat.RGB24, false);
             var target = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32);
             var frame = typeof(IndoorPetBuddy).GetMethod("LateUpdate", BindingFlags.Instance | BindingFlags.NonPublic);
+            var hide = typeof(IndoorPetBuddy).GetMethod("SetVisible", BindingFlags.Instance | BindingFlags.NonPublic);
             for (var i = 0; i < shots.Length; i++)
             {
                 var camera = new GameObject("AR camera").AddComponent<Camera>();
@@ -115,6 +116,7 @@ namespace IndoorPet.Editor
                     {
                         State = IndoorAr.IndoorHudState.Straight, Title = shots[i].Title, ArrowYaw = shots[i].RouteYaw, DistanceM = 9,
                     });
+                    hide.Invoke(pet, new object[] { false }); // snap to the settled pose, e.g. the finished turn around
                     frame.Invoke(pet, null); // guidance starts: the shark waves
                     pet.GetComponentInChildren<SharkModel>().Tick(shots[i].Seconds);
                     var bubble = pet.GetComponentInChildren<Canvas>(true);
