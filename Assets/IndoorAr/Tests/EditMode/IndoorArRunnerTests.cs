@@ -2186,6 +2186,46 @@ public class IndoorArRunnerTests
         CollectionAssert.DoesNotContain(Labels(runner), "Use elevator");
     }
 
+    [Test]
+    public void SustainedDriftReplansOnceFromTheCurrentPoseAndKeepsTheTripStepFree()
+    {
+        var (runner, camera, grid) = StartConnectorRoute(stepFree: true);
+        double clock = 0;
+        runner.RouteClock = () => clock;
+        var original = Plan(runner).Route;
+        var onRoute = camera.position;
+        Assert.IsTrue(grid.TryApproach(DoorOf("VEC331"), out var drift));
+        Assert.Greater(Vector3.Distance(original[0], drift), 4f);
+
+        void Frame(double elapsed)
+        {
+            clock += elapsed;
+            Call(runner, "Update");
+        }
+
+        camera.position = drift + Vector3.up * 1.5f;
+        Frame(0d);
+        Frame(1.9d);
+        Assert.AreSame(original, Plan(runner).Route);
+
+        camera.position = onRoute;
+        Frame(.05d);
+        camera.position = drift + Vector3.up * 1.5f;
+        Frame(.05d);
+        Frame(1.9d);
+        Assert.AreSame(original, Plan(runner).Route, "returning to the route resets the hold");
+        Frame(.2d);
+
+        var replacement = Plan(runner).Route;
+        Assert.IsNotNull(replacement);
+        Assert.AreNotSame(original, replacement);
+        Assert.Less(Vector3.Distance(drift, replacement[0]), .5f);
+        Assert.AreEqual(1, Plan(runner).ElevatorLeg?.To);
+        Assert.IsNull(Plan(runner).StairsRoute.Points);
+        Frame(2.1d);
+        Assert.AreSame(replacement, Plan(runner).Route);
+    }
+
     [TestCase("stairs")]
     [TestCase("elevator")]
     public void UnavailableConnectorKeepsCurrentRouteAndExplainsWhy(string unavailable)
@@ -2712,6 +2752,84 @@ public class IndoorArRunnerTests
         Call(exit.Runner, "Update");
         AssertPath(exit.Runner, true);
         CollectionAssert.DoesNotContain(Labels(exit.Runner), LiveDoorHud.PointAtSignDetail);
+    }
+
+    [Test]
+    public void UncalibratedArrivalSignStillRecoversADriftedPose()
+    {
+        var exit = AtElevatorExit(signsCanPose: false, online: true);
+        TapConnector(exit.Runner, "I'm on Floor 5");
+        AssertExitPathDrawn(exit);
+        exit.Camera.transform.position += Vector3.right * 25f;
+        var attempts = exit.Inner.AttemptCount;
+
+        ReadTwice(exit.Runner, "VEC519");
+
+        Assert.AreEqual(IndoorArState.Localizing, exit.Session.State);
+        Assert.AreEqual(attempts + 1, exit.Inner.AttemptCount);
+    }
+
+    [TestCase(.8f, 0f, true)]
+    [TestCase(.3f, 0f, false)]
+    [TestCase(.499f, 0f, false)]
+    [TestCase(4f, 0f, false)]
+    [TestCase(.8f, 10.5f, false)]
+    public void FirstRoomSignAfterElevatorExitCorrectsTheMapWithinTheWalkWindow(
+        float shift, float walked, bool redraw)
+    {
+        var exit = AtElevatorExit(signsCanPose: true, online: true, multiSet: true);
+        TapConnector(exit.Runner, "I'm on Floor 5");
+        var plan = Plan(exit.Runner);
+        var route = plan.Route;
+        Assert.IsNotNull(route);
+        var map = exit.Inner.MapSpace;
+        var start = exit.Camera.transform.position;
+        var direction = (route[1] - route[0]).normalized;
+        if (walked > 0f)
+        {
+            for (var distance = 0f; distance < walked; distance += .5f)
+            {
+                exit.Camera.transform.position += direction * (distance % 1f == 0f ? .5f : -.5f);
+                Call(exit.Runner, "Update");
+            }
+            exit.Camera.transform.position = start;
+            Call(exit.Runner, "Update");
+            Assert.AreSame(route, plan.Route, "guidance continues without a sign");
+        }
+
+        var mapBefore = map.position;
+        ReadPose(shift);
+        Assert.That(Vector3.Distance(mapBefore, map.position), Is.EqualTo(redraw ? shift : 0f).Within(.01f));
+        Assert.AreEqual(redraw, !ReferenceEquals(route, plan.Route), "route redraw threshold");
+        Assert.IsNotNull(plan.Route);
+        Assert.AreEqual(IndoorArState.Pinned, exit.Session.State);
+
+        var mapAfter = map.position;
+        ReadPose(.8f);
+        var retryShift = shift > 3f && walked < 10f ? .8f : 0f;
+        Assert.That(Vector3.Distance(mapAfter, map.position), Is.EqualTo(retryShift).Within(.01f),
+            "an oversized shift leaves the floor eligible for a correction");
+
+        void ReadPose(float offset)
+        {
+            const string room = "VEC519";
+            var match = IndoorRoomIdentityMatcher.MatchSign(room, VecDirectory);
+            Assert.AreEqual(IndoorRoomMatchStatus.Matched, match.Status);
+            var solved = map.InverseTransformPoint(exit.Camera.transform.position) + direction * offset;
+            var sign = IndoorSignPoseTests.Sign(device: SystemInfo.deviceModel);
+            sign.doorKey = room;
+            sign.centerInMap = solved + new Vector3(1.2f, 0f, -.2f);
+            exit.Calibration.signs = new[] { sign };
+            var heading = Quaternion.Euler(0f, 100f, 0f);
+            var observation = IndoorSignPoseTests.Observe(sign, solved, heading, SystemInfo.deviceModel);
+            observation.RoomId = room;
+            observation.CameraWorldPosition = exit.Camera.transform.position;
+            observation.CameraWorldRotation = map.rotation * heading;
+            var started = Time.realtimeSinceStartup;
+            Call(exit.Runner, "OnSignRead", room, match, started, observation);
+            Call(exit.Runner, "OnSignRead", room, match, started, observation);
+            Call(exit.Runner, "Update");
+        }
     }
 
     [TestCase(false)]

@@ -813,11 +813,34 @@ namespace IndoorAr.Tests
         }
 
         [Test]
+        public void SmallDriftKeepsGuidanceAndAimsTheFallbackArrowAtTheRoute()
+        {
+            var grid = new IndoorWalkGrid(new IndoorWalkFloor
+            {
+                cell = 1f, width = 4, height = 3, rows = new[] { "1111", "1111", "1111" },
+            });
+            var route = new[] { grid.CenterOf(0, 0), grid.CenterOf(0, 2) };
+            var view = LiveDoorHud.Compose(new IndoorGuidanceFrame
+            {
+                State = IndoorArState.Pinned, HasDoor = true, Floor = 1, CurrentFloor = 1,
+                Camera = grid.CenterOf(2, 1), Forward = Vector3.forward,
+                PinnedForS = LiveDoorHud.LocationFoundHoldS + 1f,
+                Destination = "VEC119",
+                Leg = new IndoorGuidanceLeg { Points = route, Grid = grid, Floor = 1 },
+            });
+
+            Assert.IsTrue(view.FollowingRoute);
+            Assert.IsFalse(view.OffRoute);
+            Assert.IsTrue(view.ShowArrow);
+            Assert.That(view.ArrowYaw, Is.EqualTo(-90f).Within(.01f));
+        }
+
+        [Test]
         public void ArrowShowsOnlyWhenThePathIsOffScreen()
         {
             var grid = new IndoorWalkGrid(new IndoorWalkFloor
             {
-                cell = 1f, width = 2, height = 3, rows = new[] { "11", "11", "11" },
+                cell = 1f, width = 4, height = 3, rows = new[] { "1111", "1111", "1111" },
             });
             var route = new[] { grid.CenterOf(0, 0), grid.CenterOf(0, 2) };
             IndoorHudView Compose(bool pathVisible, Vector3 camera, Vector3 forward) => LiveDoorHud.Compose(new IndoorGuidanceFrame
@@ -832,7 +855,7 @@ namespace IndoorAr.Tests
             Assert.IsFalse(Compose(true, on, Vector3.forward).ShowArrow, "a visible path needs no arrow");
             Assert.IsTrue(Compose(false, on, Vector3.forward).ShowArrow, "the arrow returns when the path is off screen");
 
-            var off = on + Vector3.right * (GuidanceCue.OffRouteM + .01f);
+            var off = grid.CenterOf(3, 1);
             var offView = Compose(true, off, Vector3.forward);
             IndoorHudText.Apply(offView);
             Assert.IsTrue(offView.OffRoute);
@@ -881,7 +904,7 @@ namespace IndoorAr.Tests
 
             var off = Compose(route[0] + side * .6f, forward, true);
             Assert.IsTrue(off.FollowingRoute);
-            Assert.IsTrue(off.OffRoute);
+            Assert.IsFalse(off.OffRoute, "a small drift uses the connector without a warning");
             Assert.IsFalse(off.ShowArrow, "off route alone does not bring the arrow back");
             Assert.IsTrue(Compose(route[0] + side * .6f, forward, false).ShowArrow);
 
