@@ -65,7 +65,7 @@ namespace IndoorPet
             if (_hud != null)
             {
                 _hud.Shown -= OnShown;
-                _hud.ArrowHidden = false;
+                _hud.ArrowHidden = _hud.DetailHidden = false;
             }
             _hud = null;
             _view = null;
@@ -104,14 +104,14 @@ namespace IndoorPet
             }
             if (_view == null || _view.Outdoor || _camera == null)
             {
-                if (_hud != null) _hud.ArrowHidden = false;
+                if (_hud != null) _hud.ArrowHidden = _hud.DetailHidden = false;
                 SetVisible(false);
                 return;
             }
 
             EnsurePresentation();
             SetVisible(true);
-            _hud.ArrowHidden = true;
+            _hud.ArrowHidden = _hud.DetailHidden = true;
             var input = MapView(_view);
 
             var dt = Time.unscaledDeltaTime;
@@ -134,19 +134,14 @@ namespace IndoorPet
                 _hud.RequestSwitchConnector();
             }
 
-            if (!_output.IsQuip && !_output.ShowPick && !string.IsNullOrEmpty(input.Distance))
-                _output.BubbleLine = string.IsNullOrEmpty(_output.BubbleLine) ? input.Distance
-                    : _output.BubbleLine + " · " + input.Distance;
-
             _shark.SetMood(_output.IsQuip ? Mood.Idle : _output.Mood);
             if (_output.Reaction != Reaction.None) _shark.React(_output.Reaction);
             if (wave) _shark.Wave();
             _shark.Tick(dt);
-            _bubble.Bind(_output);
+            // A quip already says the distance; a pick has none.
+            _bubble.Bind(_output, _output.IsQuip || _output.ShowPick ? null : input.Distance);
             var head = _camera.WorldToScreenPoint(_shark.transform.position + Vector3.up * (_shark.transform.localScale.x * 1.65f));
-            var docked = _dock > .5f || head.z <= 0f;
-            _bubble.Place(head.z > 0f ? (Vector2)head : new Vector2(Screen.width * .5f, 0f),
-                docked, BottomClearance(), dt);
+            _bubble.Place(head.z > 0f ? (Vector2)head : null, BottomClearance(), dt);
         }
 
         void PlaceShark(PetInput input, float dt)
