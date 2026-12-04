@@ -473,8 +473,9 @@ namespace IndoorAr
         public bool TryNextWaypoint(Vector3[] route, Vector3 camera, float lookAhead, out Vector3 waypoint)
         {
             var progress = IndoorRouteProgress.Hallway(route, camera, this, lookAhead);
-            waypoint = progress.HasTarget ? progress.NextTarget : default;
-            return progress.HasTarget;
+            var clear = progress.HasTarget && (!progress.HasDriftConnector || LineIsClear(progress.ArrowOrigin, progress.NextTarget));
+            waypoint = clear ? progress.NextTarget : default;
+            return clear;
         }
 
         /// <summary>The camera's cell is walkable. When it is not, no waypoint has a clear segment from the camera.</summary>

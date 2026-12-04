@@ -163,11 +163,14 @@ namespace IndoorAr.Editor.FlowScenarios
                 overlay.Add(line.gameObject);
             }
 
-            if (route != null)
+            IReadOnlyList<Vector3> shown = Scenario.CaptureTrimmedRibbon
+                ? Field<IndoorRoutePath>(Runner, "_path")?.Centerline
+                : route;
+            if (shown is { Count: >= 2 })
             {
-                Line(route, .22f, _routeMaterial);
-                Mark(PrimitiveType.Sphere, route[0], .45f, _startMaterial);
-                Mark(PrimitiveType.Sphere, route[route.Length - 1], .7f, _endMaterial);
+                Line(shown, .22f, _routeMaterial);
+                Mark(PrimitiveType.Sphere, shown[0], .45f, _startMaterial);
+                Mark(PrimitiveType.Sphere, shown[^1], .7f, _endMaterial);
             }
             else if (FloorOf(Launch.Door) == floor) Mark(PrimitiveType.Sphere, Door, .7f, _endMaterial);
             Mark(PrimitiveType.Sphere, user, .8f, _userMaterial);

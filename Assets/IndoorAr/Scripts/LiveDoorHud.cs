@@ -158,10 +158,10 @@ namespace IndoorAr
             var routeBlocked = frame.State == IndoorArState.Pinned && !frame.LocalizeOnly && !following && !frame.CameraFrozen
                 && !frame.FindingWayAfterElevator;
             // The ribbon carries the route; the arrow only steps in when the ribbon is out of view.
-            var offRoute = following && progress.OffRouteDistanceM > GuidanceCue.OffRouteM;
+            var offRoute = following && !progress.HasDriftConnector && progress.OffRouteDistanceM > GuidanceCue.OffRouteM;
             var showArrow = following && !frame.PathVisible;
             var arrowYaw = following
-                ? GuidanceCue.ArrowYawDegrees(frame.Forward, frame.Camera, offRoute ? progress.Foot : progress.NextTarget) : 0f;
+                ? GuidanceCue.ArrowYawDegrees(frame.Forward, frame.Camera, offRoute || progress.HasDriftConnector ? progress.Foot : progress.NextTarget) : 0f;
             var view = new IndoorHudView
             {
                 State = StateFor(frame),
