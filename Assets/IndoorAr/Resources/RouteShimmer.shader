@@ -1,5 +1,6 @@
 // Aqua Splash shimmer current for the indoor route ribbon (#135).
 // The strip builder lays u across the strip (0 to 1) and v along it in route metres; bands flow toward +v.
+// Dashed (stairs, side step, #137) cuts the same shimmer into dashes that stay put along the route.
 Shader "NaviPet/RouteShimmer"
 {
     Properties
@@ -11,6 +12,9 @@ Shader "NaviPet/RouteShimmer"
         _FlowSpeed ("Flow speed (m/s)", Float) = 1.33
         _BandSpacing ("Band spacing (m)", Float) = 2.09
         _Alpha ("Alpha", Range(0, 1)) = 0.95
+        [ToggleUI] _Dashed ("Dashed", Float) = 0
+        _DashLength ("Dash length (m)", Float) = 0.3
+        _DashGap ("Dash gap (m)", Float) = 0.2
     }
 
     SubShader
@@ -39,6 +43,9 @@ Shader "NaviPet/RouteShimmer"
                 float _FlowSpeed;
                 float _BandSpacing;
                 half _Alpha;
+                half _Dashed;
+                float _DashLength;
+                float _DashGap;
             CBUFFER_END
 
             struct Attributes
@@ -75,7 +82,10 @@ Shader "NaviPet/RouteShimmer"
                 half3 col = lerp(_WaterColor.rgb, _BandColor.rgb, band * 0.75);
                 col = lerp(col, half3(1, 1, 1), glint * 0.8);
                 col = lerp(_EdgeColor.rgb, col, edge);
-                return half4(col, _Alpha);
+                float period = max(_DashLength + _DashGap, 0.01);
+                float along = frac(input.uv.y / period) * period;
+                half dash = smoothstep(0.0, 0.03, along) * (1.0 - smoothstep(_DashLength - 0.03, _DashLength, along));
+                return half4(col, _Alpha * lerp(1.0, dash, _Dashed));
             }
             ENDHLSL
         }

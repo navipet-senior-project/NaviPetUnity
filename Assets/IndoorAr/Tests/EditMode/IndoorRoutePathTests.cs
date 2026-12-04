@@ -180,6 +180,26 @@ namespace IndoorAr.Tests
         }
 
         [Test]
+        public void StairsAndSideStepAreDashedShimmerWhileFlatFloorStaysSolid()
+        {
+            var route = new[] { Vector3.zero, Vector3.forward * 10f };
+            var pose = new Vector3(2f, 1.6f, 5f);
+            _path.SetStairs(new[] { route[1], route[1] + new Vector3(0f, 2f, 3f) });
+            _path.PlaceHallway(pose, IndoorRouteProgress.Hallway(route, pose));
+
+            var flat = _path.Root.GetComponent<MeshRenderer>().sharedMaterial;
+            var stairs = _path.StairRoot.GetComponent<MeshRenderer>().sharedMaterial;
+            var sideStep = _map.GetComponentsInChildren<MeshRenderer>(true)
+                .Single(r => r.sharedMaterial.name == "Side step dashes").sharedMaterial;
+            Assert.AreNotSame(flat, stairs, "stairs no longer share the flat-floor material");
+            foreach (var material in new[] { flat, stairs, sideStep })
+                Assert.AreEqual("NaviPet/RouteShimmer", material.shader.name, material.name);
+            Assert.AreEqual(0f, flat.GetFloat("_Dashed"), "flat floor stays solid");
+            Assert.AreEqual(1f, stairs.GetFloat("_Dashed"), "stairs are dashed");
+            Assert.AreEqual(1f, sideStep.GetFloat("_Dashed"), "side step is dashed");
+        }
+
+        [Test]
         public void DisposeReleasesEverythingThePathCreated()
         {
             var map = new GameObject("Dispose map");
