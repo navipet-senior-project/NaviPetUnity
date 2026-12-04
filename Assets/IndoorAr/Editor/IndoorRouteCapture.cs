@@ -15,7 +15,10 @@ namespace IndoorAr.Editor
 
         public static void CaptureFloorThreeArrivals() => Capture(arrivalsOnly: true);
 
-        static void Capture(bool arrivalsOnly)
+        /// <summary>The live hallway ribbon bending onto a stair flight while the walker drifts off it (#137).</summary>
+        public static void CaptureStairsAndSideStep() => Capture(arrivalsOnly: false, stairsAndSideStep: true);
+
+        static void Capture(bool arrivalsOnly, bool stairsAndSideStep = false)
         {
             try
             {
@@ -35,7 +38,9 @@ namespace IndoorAr.Editor
                 camera.targetTexture = new RenderTexture(1280, 640, 24, RenderTextureFormat.ARGB32);
                 var gridMaterial = new Material(Shader.Find("Sprites/Default")) { color = new Color(.38f, .45f, .53f) };
                 var markerMaterial = new Material(Shader.Find("Sprites/Default")) { color = new Color(1f, .72f, .3f) };
-                if (arrivalsOnly)
+                if (stairsAndSideStep)
+                    CaptureStairsAndSideStep(folder, camera, gridMaterial, markerMaterial, floors, grids, directory, stairs);
+                else if (arrivalsOnly)
                 {
                     var target = IndoorRoomIdentityMatcher.MatchSign("VEC330", directory).Landmark.DoorPositionInMap;
                     var stairStart = IndoorRoomIdentityMatcher.FloorConnectors(directory, 1)
@@ -145,6 +150,41 @@ namespace IndoorAr.Editor
             detail.Save(prefix + "-side.png", side, angle.normalized, Vector3.up);
         }
 
+        static void CaptureStairsAndSideStep(string folder, Camera camera, Material gridMaterial, Material markerMaterial,
+            Dictionary<int, IndoorWalkFloor> floors, Dictionary<int, IndoorWalkGrid> grids, string directory, IndoorStairsLeg stairs)
+        {
+            const int from = 3, to = 5;
+            var start = IndoorRoomIdentityMatcher.MatchSign("VEC331", directory).Landmark.DoorPositionInMap;
+            var target = IndoorRoomIdentityMatcher.MatchSign("VEC523", directory).Landmark.DoorPositionInMap;
+            if (!stairs.TryPlan(from, to, start, target, grids[from], grids[to], out var route))
+                throw new InvalidOperationException($"No stairs route from floor {from} to {to}.");
+            var approach = route.Approach;
+            var flight = route.Points;
+            // Stand a metre to the side of the longest hallway leg, so the side-step strip joins the ribbon.
+            var leg = Enumerable.Range(1, approach.Length - 1)
+                .OrderByDescending(i => Vector3.Distance(approach[i - 1], approach[i])).First();
+            var legStart = approach[leg - 1];
+            var legEnd = approach[leg];
+            var across = Vector3.Cross(Vector3.up, (legEnd - legStart).normalized);
+            var pose = Vector3.Lerp(legStart, legEnd, .5f) + across + Vector3.up * 1.6f;
+
+            using var shot = new Shot(camera, gridMaterial, markerMaterial);
+            var path = new IndoorRoutePath(null);
+            path.StoreStairs(flight);
+            path.PlaceHallway(pose, IndoorRouteProgress.Hallway(approach, pose), grids[from]);
+            path.BuildStairs();
+            shot.Route(path);
+
+            var bounds = new Bounds(pose - Vector3.up * 1.6f, Vector3.zero);
+            bounds.Encapsulate(approach[^1]);
+            bounds.Encapsulate(flight[1]);
+            bounds.Expand(new Vector3(1f, .5f, 1f));
+            // The floor draws under the ribbon whatever the transparent sort says.
+            gridMaterial.renderQueue = 2999;
+            shot.Grid(floors[from], grids[from], bounds);
+            shot.Save(Path.Combine(folder, "stairs-side-step.png"), bounds, new Vector3(.3f, 1f, -.6f).normalized, Vector3.up);
+        }
+
         static Vector3 StairMarker(string directory, int floor, string well)
         {
             IndoorRoutePlan.TryStairsMarker(directory, floor, well, out var position);
@@ -225,6 +265,8 @@ namespace IndoorAr.Editor
                 }
             }
 
+            public void Route(IndoorRoutePath path) => _paths.Add(path);
+
             public void Save(string file, Bounds bounds, Vector3 offset, Vector3 up)
             {
                 _camera.transform.position = bounds.center + offset * 80f;
@@ -235,6 +277,8 @@ namespace IndoorAr.Editor
                 float Extent(Vector3 axis) => Mathf.Abs(axis.x) * size.x + Mathf.Abs(axis.y) * size.y + Mathf.Abs(axis.z) * size.z;
                 _camera.aspect = 2f;
                 _camera.orthographicSize = Mathf.Max(Extent(vertical), Extent(right) / _camera.aspect) + 1f;
+                // Live routes draw only the strips the camera sees.
+                foreach (var path in _paths) path.RefreshVisibility(_camera);
                 _camera.Render();
                 var previous = RenderTexture.active;
                 RenderTexture.active = _camera.targetTexture;
