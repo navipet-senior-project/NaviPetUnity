@@ -11,6 +11,7 @@ namespace IndoorPet
         static readonly Color Cream = new Color32(238, 236, 219, 255);
         static readonly Color Ink = new Color32(38, 38, 38, 255);
         static readonly int BaseColor = Shader.PropertyToID("_BaseColor");
+        const float WaveSeconds = 1.2f;
         static readonly Vector2[] BodyProfile =
         {
             new Vector2(0, -1.52f), new Vector2(.12f, -1.424f), new Vector2(.25f, -1.216f),
@@ -36,6 +37,7 @@ namespace IndoorPet
         float _blinkAt = 1.5f;
         float _blinkTime = .16f;
         float _celebrateTime;
+        float _waveTime = WaveSeconds;
         int _point;
 
         public Collider HitCollider { get; private set; }
@@ -53,7 +55,7 @@ namespace IndoorPet
                 var radius = Radius(z);
                 return new Vector3(radius * Mathf.Cos(angle), .92f * radius * Mathf.Sin(angle), z);
             }, true);
-            RenderPart(_torso, body, Blue, .05f, Cream);
+            RenderPart(_torso, body, Blue, .06f, Cream);
 
             var dorsal = Part(_torso, "Dorsal");
             dorsal.localPosition = new Vector3(0, .61f, -.05f);
@@ -68,12 +70,12 @@ namespace IndoorPet
             _tail.localPosition = new Vector3(0, 0, -1.25f);
             var tail = Fin(_tail, "Tail fin", .09f, new[]
             {
-                new Vector2(0, .26f), new Vector2(.24f, -.02f), new Vector2(.75f, -.35f),
-                new Vector2(.2f, -.16f), new Vector2(0, -.22f),
-                new Vector2(-.14f, -.18f), new Vector2(-.5f, -.29f),
-                new Vector2(-.15f, .01f), new Vector2(0, .26f),
+                new Vector2(0, .06f), new Vector2(.24f, -.24f), new Vector2(.768f, -.624f),
+                new Vector2(.192f, -.408f), new Vector2(0, -.48f),
+                new Vector2(-.144f, -.396f), new Vector2(-.528f, -.528f),
+                new Vector2(-.168f, -.216f), new Vector2(0, .06f),
             });
-            tail.localPosition = new Vector3(0, 0, -.16f);
+            tail.localPosition = new Vector3(0, 0, -.22f);
 
             BuildFace();
             for (var i = 0; i < 2; i++)
@@ -82,8 +84,8 @@ namespace IndoorPet
                 var pivot = _pectoral[i] = Part(_torso, side < 0 ? "Left paddle" : "Right paddle");
                 pivot.localPosition = Skin(new Vector3(side * .8f, -.5f, .25f), 0f);
                 var fin = Oval(pivot, side < 0 ? "Left pectoral fin" : "Right pectoral fin",
-                    new Vector3(.35f, .075f, .19f), Blue, .035f);
-                fin.localPosition = new Vector3(side * .26f, 0, 0);
+                    new Vector3(.54f, .07f, .19f), Blue, .045f); // 1.6× the artifact's length
+                fin.localPosition = new Vector3(side * .42f, 0, 0);
             }
 
             var capsule = _torso.gameObject.AddComponent<CapsuleCollider>();
@@ -106,16 +108,16 @@ namespace IndoorPet
 
             for (var i = 0; i < 6; i++)
             {
-                var ray = Grin((i - 2.5f) * .28f);
-                var tooth = OnSkin("Tooth anchor", ray, .019f);
-                var wedge = Fin(tooth, $"Tooth {i + 1}", .044f, new[]
+                var t = (i - 2.5f) * .28f;
+                var anchor = OnSkin("Tooth anchor", Grin(t) + Vector3.down * .1f, -.04f);
+                // Tip, rim, base centre: a capped three-sided cone, one edge facing out of the face.
+                var cone = Surface($"Tooth {i + 1}", 2, 3, (k, angle) =>
                 {
-                    new Vector2(.04f, -.068f), new Vector2(.043f, .011f), new Vector2(.043f, .091f),
-                    new Vector2(-.035f, .051f), new Vector2(-.123f, .011f),
-                    new Vector2(-.035f, -.029f), new Vector2(.04f, -.068f),
-                }, color: Cream, inkWidth: .014f);
-                // The fin's thin axis points out of the face.
-                wedge.localRotation = Quaternion.Euler(0, 90, 0);
+                    var radius = .11f * (k <= .5f ? k * 2f : 2f - k * 2f);
+                    angle -= Mathf.PI * .5f;
+                    return new Vector3(radius * Mathf.Cos(angle), radius * Mathf.Sin(angle), Mathf.Min(k * 2f, 1f) * .25f - .125f);
+                });
+                RenderPart(anchor, cone, Cream, .022f).localRotation = Quaternion.Euler(-90, 0, 0);
             }
 
             for (var i = 0; i < 2; i++)
@@ -123,10 +125,8 @@ namespace IndoorPet
                 var side = i == 0 ? -1 : 1;
                 var label = side < 0 ? "Left" : "Right";
                 var ray = new Vector3(.5f * side, .3f, .86f);
-                var eye = _eyes[i] = OnSkin(label + " eye anchor", ray, .018f);
-                Oval(eye, label + " eye", new Vector3(.151f, .113f, .06f), Ink);
-                var glint = Oval(eye, label + " eye glint", new Vector3(.033f, .026f, .012f), Color.white);
-                glint.localPosition = new Vector3(-.04f, .036f, .051f);
+                var eye = _eyes[i] = OnSkin(label + " eye anchor", ray, .01f);
+                Oval(eye, label + " eye", new Vector3(.1425f, .108f, .0675f), Ink);
 
                 _squints[i] = Stroke(_torso, label + " squint", new[]
                 {
@@ -165,20 +165,27 @@ namespace IndoorPet
 
         public void SetSwim(float swim) => _swim = Mathf.Clamp01(swim);
         public void SetPoint(int side) => _point = Math.Sign(side);
+        public void Wave() => _waveTime = 0f;
 
         public void Tick(float dt)
         {
             _time += dt;
             _tailPhase += dt * (7f + _swim * 5f);
             _tail.localRotation = Quaternion.Euler(0, Mathf.Sin(_tailPhase) * (19f + _swim * 12f), 0);
+            _waveTime += dt;
+            // The free fin waves, so a pointed turn stays readable.
+            var waving = _waveTime < WaveSeconds ? (_point == 1 ? -1 : 1) : 0;
             for (var i = 0; i < 2; i++)
             {
                 var side = i == 0 ? -1 : 1;
                 var raised = _point == side;
-                var flap = raised ? side * 57f + Mathf.Sin(_time * 11f) * 10f
+                var flap = side == waving ? side * (50f + Mathf.Sin(_waveTime * 14f) * 20f)
+                    : raised ? side * 40f + Mathf.Sin(_time * 11f) * 8f
                     : -side * 26f + Mathf.Sin(_time * 4f + side) * 7f;
+                // Raised fins stay in the face plane; swept back they hide behind the body.
+                var sweep = raised || side == waving ? 0f : side * 20f;
                 var pivot = _pectoral[i];
-                pivot.localRotation = Quaternion.Slerp(pivot.localRotation, Quaternion.Euler(0, side * 20f, flap), dt * 8f);
+                pivot.localRotation = Quaternion.Slerp(pivot.localRotation, Quaternion.Euler(0, sweep, flap), dt * 8f);
             }
 
             if (_time >= _blinkAt)

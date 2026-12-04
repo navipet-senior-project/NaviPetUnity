@@ -217,6 +217,68 @@ namespace IndoorPet.Tests
             Assert.That(output.Point, Is.Zero);
         }
 
+        [Test]
+        public void WavesWhenGuidanceStartsAndOnArrival()
+        {
+            var brain = new IndoorPetBrain();
+
+            Assert.That(brain.Step(new PetInput { Phase = Phase.Scanning }, .1f).Wave, Is.False);
+            Assert.That(brain.Step(new PetInput { Phase = Phase.Guiding }, .1f).Wave, Is.True, "guidance start");
+            Assert.That(brain.Step(new PetInput { Phase = Phase.Guiding }, .1f).Wave, Is.False);
+            Assert.That(brain.Step(new PetInput { Phase = Phase.Arrived }, .1f).Wave, Is.True, "arrival");
+            Assert.That(brain.Step(new PetInput { Phase = Phase.Arrived }, .1f).Wave, Is.False);
+        }
+
+        [Test]
+        public void RelocalizingMidRouteDoesNotWaveAgain()
+        {
+            var brain = new IndoorPetBrain();
+
+            Assert.That(brain.Step(new PetInput { Phase = Phase.Guiding }, .1f).Wave, Is.True, "guidance start");
+            Assert.That(brain.Step(new PetInput { Phase = Phase.Scanning }, .1f).Wave, Is.False);
+            Assert.That(brain.Step(new PetInput { Phase = Phase.Guiding }, .1f).Wave, Is.False, "relocalized");
+        }
+
+        [Test]
+        public void WavesOnTheFirstPokeOnly()
+        {
+            var brain = new IndoorPetBrain();
+            brain.Step(default, 1f);
+
+            brain.Poke();
+            Assert.That(brain.Step(default, 0f).Wave, Is.True, "first poke");
+            brain.Poke();
+            Assert.That(brain.Step(default, .5f).Wave, Is.False, "second poke");
+        }
+
+        [Test]
+        public void WalkingStraightWavesEveryTwentyToThirtySeconds()
+        {
+            var brain = new IndoorPetBrain();
+            var straight = new PetInput { Phase = Phase.Guiding, Title = "Go straight", Distance = "200 ft" };
+            var waves = new System.Collections.Generic.List<float>();
+
+            for (var t = 0f; t <= 120f; t += .25f)
+                if (brain.Step(straight, .25f).Wave) waves.Add(t);
+
+            Assert.That(waves[0], Is.Zero, "guidance start");
+            Assert.That(waves.Count, Is.GreaterThanOrEqualTo(4));
+            for (var i = 1; i < waves.Count; i++)
+                Assert.That(waves[i] - waves[i - 1], Is.InRange(20f, 30f), $"gap before wave {i}");
+            Assert.That(120f - waves[^1], Is.LessThan(30f));
+        }
+
+        [Test]
+        public void TurningDoesNotWave()
+        {
+            var brain = new IndoorPetBrain();
+            var turning = new PetInput { Phase = Phase.Guiding, TurnSide = 1 };
+            brain.Step(turning, .25f);
+
+            for (var t = 0f; t <= 60f; t += .25f)
+                Assert.That(brain.Step(turning, .25f).Wave, Is.False, $"t={t}");
+        }
+
         static PetInput FloorChange() => new PetInput
         {
             Phase = Phase.Guiding,
