@@ -19,7 +19,7 @@ namespace IndoorPet
         SharkModel _shark;
         PetBubble _bubble;
         PetOutput _output;
-        float _dock;
+        float _hold;
         bool _awaitingSwitch;
         bool _placed;
 
@@ -164,7 +164,7 @@ namespace IndoorPet
             var routeYaw = Mathf.DeltaAngle(0f, _view.ArrowYaw);
             var leadYaw = GuidanceCue.ArrowYawDegrees(cameraPose.forward, cameraPose.position, world);
             var yaw = Mathf.Abs(routeYaw) > 40f ? routeYaw : leadYaw;
-            var dock = screen.z < _camera.nearClipPlane || !safe.Contains(screen)
+            var hold = screen.z < _camera.nearClipPlane || !safe.Contains(screen)
                 || input.Phase == Phase.Guiding && Mathf.Abs(yaw) > 40f;
             // On screen the nose turns toward where the route goes from here; held, toward the route itself.
             var swimYaw = walking && heading.sqrMagnitude > .001f
@@ -179,10 +179,10 @@ namespace IndoorPet
                 ? FaceVisitor(holdWorld, cameraPose.position, 0f) * Quaternion.Euler(0f, 180f, 0f)
                 : FaceVisitor(holdWorld, cameraPose.position, yaw);
 
-            _dock = _placed ? Mathf.Lerp(_dock, dock ? 1f : 0f, 1f - Mathf.Exp(-4f * dt)) : (dock ? 1f : 0f);
+            _hold = _placed ? Mathf.Lerp(_hold, hold ? 1f : 0f, 1f - Mathf.Exp(-4f * dt)) : (hold ? 1f : 0f);
             var pose = _shark.transform;
-            var rotation = Quaternion.Slerp(worldRotation, holdRotation, _dock);
-            pose.SetPositionAndRotation(Vector3.Lerp(world, holdWorld, _dock),
+            var rotation = Quaternion.Slerp(worldRotation, holdRotation, _hold);
+            pose.SetPositionAndRotation(Vector3.Lerp(world, holdWorld, _hold),
                 _placed ? Quaternion.Slerp(pose.rotation, rotation, 1f - Mathf.Exp(-6f * dt)) : rotation);
             pose.localScale = Vector3.one * WorldScale;
             _placed = true;
@@ -269,7 +269,7 @@ namespace IndoorPet
                 Distance = phase == Phase.Guiding && double.IsFinite(view.DistanceM)
                     ? IndoorHudText.DistanceLabel(view.DistanceM) : null,
                 TurnSide = Mathf.Abs(yaw) > 20f ? (yaw > 0f ? 1 : -1) : 0,
-                TurnAround = Mathf.Abs(yaw) > 120f,
+                TurnAround = Mathf.Abs(yaw) > IndoorHudText.TurnAroundDegrees,
                 OffRoute = view.OffRoute,
                 NearDestination = view.DistanceM <= (floorChange ? .3 : 5),
                 FloorChangeNeeded = floorChange,

@@ -120,6 +120,14 @@ namespace IndoorPet
         }
 
         [Test]
+        public void TurnAroundStartsWhereTheHudSaysTurnAround()
+        {
+            var shark = Show(Guiding(125f)); // the HUD still says "Turn right" here
+
+            AssertFacesVisitor(shark, 125f, 25f);
+        }
+
+        [Test]
         public void GuidanceStartWaves()
         {
             Show(new IndoorHudView { State = IndoorHudState.Scanning });

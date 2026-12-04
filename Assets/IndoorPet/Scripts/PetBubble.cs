@@ -17,7 +17,8 @@ namespace IndoorPet
         const float Padding = 26f;
         const float TitleHeight = 52f;
         const float LineHeight = 40f;
-        const float Height = Padding * 2f + TitleHeight + 6f + LineHeight;
+        const float Gap = 6f;
+        const float Height = Padding * 2f + TitleHeight + Gap + LineHeight;
         // Fits "999 ft" / "0.6 mi" at the chip font, so the distance never wraps or shifts the title.
         const float DistanceWidth = 150f;
 
@@ -101,12 +102,15 @@ namespace IndoorPet
             _detail.text = output.BubbleLine ?? string.Empty;
             _distance.text = distance ?? string.Empty;
             _chip.gameObject.SetActive(!string.IsNullOrEmpty(distance));
-            // Only a new instruction pops; distance ticks and detail swaps update in place.
-            if (_instruction != title || _quip != output.IsQuip)
+            if (_quip != output.IsQuip)
             {
-                _instruction = title;
                 _quip = output.IsQuip;
                 _fill.color = _tailFill.color = _quip ? new Color32(255, 237, 195, 255) : Cream;
+            }
+            // Only a new instruction pops; quips, distance ticks and detail swaps update in place.
+            if (!output.IsQuip && _instruction != title)
+            {
+                _instruction = title;
                 _pop = 0f;
             }
 
@@ -158,7 +162,7 @@ namespace IndoorPet
         {
             _width = width;
             SetLine(_title, Padding, TitleHeight, Padding + DistanceWidth + 12f);
-            SetLine(_detail, Padding + TitleHeight + 6f, LineHeight);
+            SetLine(_detail, Padding + TitleHeight + Gap, LineHeight);
             _card.sizeDelta = new Vector2(width, Height);
         }
 
@@ -173,12 +177,12 @@ namespace IndoorPet
             return text;
         }
 
-        static void SetLine(Text text, float top, float height, float right = 26f)
+        static void SetLine(Text text, float top, float height, float right = Padding)
         {
             var rect = text.rectTransform;
             rect.anchorMin = new Vector2(0f, 1f);
             rect.anchorMax = Vector2.one;
-            rect.offsetMin = new Vector2(26f, -top - height);
+            rect.offsetMin = new Vector2(Padding, -top - height);
             rect.offsetMax = new Vector2(-right, -top);
         }
 

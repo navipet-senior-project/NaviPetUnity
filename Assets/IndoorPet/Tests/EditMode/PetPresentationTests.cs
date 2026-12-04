@@ -153,6 +153,25 @@ namespace IndoorPet
         }
 
         [Test]
+        public void QuipStartAndEndDoNotPopTheBubble()
+        {
+            var bubble = _root.AddComponent<PetBubble>();
+            bubble.Build(_ => { });
+            var card = System.Array.Find(_root.GetComponentsInChildren<RectTransform>(), rect => rect.name == "Speech bubble");
+            var turn = new PetOutput { BubbleTitle = "Turn left", BubbleLine = "Look this way to pick up the path" };
+            bubble.Bind(turn, "60 ft");
+            bubble.Place(new Vector2(100f, 900f), 196f, 1f);
+
+            bubble.Bind(new PetOutput { BubbleTitle = "Hehe, that tickles!", BubbleLine = "Still: turn left · 60 ft", IsQuip = true });
+            bubble.Place(new Vector2(100f, 900f), 196f, 0f);
+            Assert.That(card.localScale, Is.EqualTo(Vector3.one), "quip start popped the box");
+
+            bubble.Bind(turn, "60 ft");
+            bubble.Place(new Vector2(100f, 900f), 196f, 0f);
+            Assert.That(card.localScale, Is.EqualTo(Vector3.one), "quip end popped the box");
+        }
+
+        [Test]
         public void BubbleDistanceSlotNeverWrapsFromZeroTo999()
         {
             var bubble = _root.AddComponent<PetBubble>();

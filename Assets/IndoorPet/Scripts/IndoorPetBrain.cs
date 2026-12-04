@@ -66,6 +66,7 @@ namespace IndoorPet
         string _choice;
         Phase _phase;
         float _straightSeconds;
+        bool _guided;
 
         public void Poke()
         {
@@ -81,7 +82,9 @@ namespace IndoorPet
             if (!poked) _secondsSincePoke += dt;
             var isQuip = _secondsSincePoke < 2.4f;
             var quip = isQuip ? Quips[_pokeCount - 1] : default;
-            var entered = input.Phase != _phase && input.Phase is Phase.Guiding or Phase.Arrived;
+            // Guidance waves once per session; a relocalize blip back into Guiding stays quiet.
+            var entered = input.Phase != _phase && (input.Phase == Phase.Arrived || input.Phase == Phase.Guiding && !_guided);
+            _guided |= input.Phase == Phase.Guiding;
             _phase = input.Phase;
             _straightSeconds = input.Phase == Phase.Guiding && input.TurnSide == 0 ? _straightSeconds + dt : 0f;
             var wave = entered || poked && _pokeCount == 1 || _straightSeconds >= StraightWaveSeconds;

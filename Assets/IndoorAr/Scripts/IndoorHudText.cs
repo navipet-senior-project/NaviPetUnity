@@ -4,6 +4,8 @@ namespace IndoorAr
 {
     public static class IndoorHudText
     {
+        public const float TurnAroundDegrees = 135f;
+
         public static void Apply(IndoorHudView view, string title = null, string detail = null,
             bool floorBanner = false, bool slowScan = false)
         {
@@ -49,7 +51,7 @@ namespace IndoorAr
                     if (view.WrongFloor) return view.Destination + " is on Floor " + view.Floor;
                     if (GuidanceCue.FacingWaypoint(view.ArrowYaw)) return view.Destination + " is ahead";
                     float yaw = Mathf.DeltaAngle(0f, view.ArrowYaw);
-                    if (Mathf.Abs(yaw) > 135f) return view.Destination + " is behind you";
+                    if (Mathf.Abs(yaw) > TurnAroundDegrees) return view.Destination + " is behind you";
                     return view.Destination + (yaw > 0f ? " is to your right" : " is to your left");
                 default: return "You've arrived";
             }
@@ -61,7 +63,7 @@ namespace IndoorAr
             if (view.OffRoute) return "You're off the route";
             if (!view.ShowArrow || GuidanceCue.FacingWaypoint(view.ArrowYaw)) return "Follow the path";
             float yaw = Mathf.DeltaAngle(0f, view.ArrowYaw);
-            if (Mathf.Abs(yaw) > 135f) return "Turn around";
+            if (Mathf.Abs(yaw) > TurnAroundDegrees) return "Turn around";
             return yaw > 0f ? "Turn right" : "Turn left";
         }
 

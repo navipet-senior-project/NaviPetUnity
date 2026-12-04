@@ -230,6 +230,16 @@ namespace IndoorPet.Tests
         }
 
         [Test]
+        public void RelocalizingMidRouteDoesNotWaveAgain()
+        {
+            var brain = new IndoorPetBrain();
+
+            Assert.That(brain.Step(new PetInput { Phase = Phase.Guiding }, .1f).Wave, Is.True, "guidance start");
+            Assert.That(brain.Step(new PetInput { Phase = Phase.Scanning }, .1f).Wave, Is.False);
+            Assert.That(brain.Step(new PetInput { Phase = Phase.Guiding }, .1f).Wave, Is.False, "relocalized");
+        }
+
+        [Test]
         public void WavesOnTheFirstPokeOnly()
         {
             var brain = new IndoorPetBrain();

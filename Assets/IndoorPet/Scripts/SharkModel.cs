@@ -109,7 +109,7 @@ namespace IndoorPet
             for (var i = 0; i < 6; i++)
             {
                 var t = (i - 2.5f) * .28f;
-                var anchor = OnSkin("Tooth anchor", new Vector3(.72f * t, -.12f - .16f * (1f - t * t), .85f), -.04f);
+                var anchor = OnSkin("Tooth anchor", Grin(t) + Vector3.down * .1f, -.04f);
                 // Tip, rim, base centre: a capped three-sided cone, one edge facing out of the face.
                 var cone = Surface($"Tooth {i + 1}", 2, 3, (k, angle) =>
                 {
