@@ -93,6 +93,55 @@ namespace IndoorPet
             AssertFacesVisitor(shark, routeYaw, 25f);
         }
 
+        [TestCase(-30f, -1)] // swimming ahead
+        [TestCase(30f, 1)]
+        [TestCase(-70f, -1)] // held lower-middle
+        [TestCase(70f, 1)]
+        public void TurnRaisesTheFinOnTheTurnSideOfTheScreen(float routeYaw, int screenSide)
+        {
+            var shark = Show(Guiding(routeYaw)).GetComponent<SharkModel>();
+            shark.Tick(1.5f); // past the guidance-start wave
+
+            var (pointed, resting) = FinAxes(shark);
+            Assert.That(Vector3.Dot(pointed, Vector3.up), Is.GreaterThan(.3f), "raised");
+            Assert.That(Vector3.Dot(pointed, _camera.transform.right * screenSide), Is.GreaterThan(.35f), "points to the turn");
+            Assert.That(Vector3.Dot(resting, Vector3.up), Is.LessThan(0f), "other fin rests");
+        }
+
+        [TestCase(150f)]
+        [TestCase(-170f)]
+        public void TurnAroundLooksBehindTheVisitor(float routeYaw)
+        {
+            var shark = Show(Guiding(routeYaw));
+
+            Assert.That(Vector3.Angle(Flat(shark.forward), Flat(_camera.transform.forward)), Is.EqualTo(180f).Within(3f));
+        }
+
+        [Test]
+        public void GuidanceStartWaves()
+        {
+            Show(new IndoorHudView { State = IndoorHudState.Scanning });
+            var shark = Show(Guiding(0f)).GetComponent<SharkModel>();
+            var high = -1f;
+            for (var i = 0; i < 25; i++)
+            {
+                shark.Tick(.02f);
+                high = Mathf.Max(high, FinAxes(shark).raised.y);
+            }
+
+            Assert.That(high, Is.GreaterThan(.8f));
+        }
+
+        // World long axes of both pectoral fins, the higher one first.
+        static (Vector3 raised, Vector3 other) FinAxes(SharkModel shark)
+        {
+            Vector3 Axis(string name, int side) => System.Array.Find(shark.GetComponentsInChildren<Transform>(),
+                part => part.name == name).TransformDirection(Vector3.right * side);
+            var left = Axis("Left paddle", -1);
+            var right = Axis("Right paddle", 1);
+            return left.y > right.y ? (left, right) : (right, left);
+        }
+
         bool OnScreen(Transform shark)
         {
             var at = _camera.WorldToViewportPoint(shark.position);

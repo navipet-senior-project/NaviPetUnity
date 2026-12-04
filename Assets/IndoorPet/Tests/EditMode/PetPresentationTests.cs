@@ -38,6 +38,66 @@ namespace IndoorPet
         }
 
         [Test]
+        public void PectoralFinsAreOnePointSixTimesTheArtifactLength()
+        {
+            var shark = _root.AddComponent<SharkModel>();
+            shark.Build();
+
+            foreach (var name in new[] { "Left pectoral fin", "Right pectoral fin" })
+            {
+                var fin = System.Array.Find(shark.GetComponentsInChildren<MeshFilter>(), part => part.name == name);
+                Assert.That(fin.sharedMesh.bounds.size.x, Is.EqualTo(2f * .34f * 1.6f).Within(.03f), name);
+            }
+        }
+
+        [TestCase(-1)]
+        [TestCase(1)]
+        public void PointedFinStandsOutOnItsSide(int side)
+        {
+            var shark = _root.AddComponent<SharkModel>();
+            shark.Build();
+
+            shark.SetPoint(side);
+            shark.Tick(.5f);
+
+            var pointed = FinAxis(shark, side);
+            Assert.That(Vector3.Dot(pointed, Vector3.up), Is.GreaterThan(.3f), "raised");
+            Assert.That(Vector3.Dot(pointed, shark.transform.right * side), Is.GreaterThan(.6f), "out to its side");
+            Assert.That(Vector3.Dot(FinAxis(shark, -side), Vector3.up), Is.LessThan(0f), "other fin rests");
+        }
+
+        [Test]
+        public void WaveRaisesAFinThenSettles()
+        {
+            var shark = _root.AddComponent<SharkModel>();
+            shark.Build();
+            shark.Tick(.5f);
+
+            shark.Wave();
+            var (low, high) = (1f, -1f);
+            for (var i = 0; i < 50; i++)
+            {
+                shark.Tick(.02f);
+                var up = Mathf.Max(Vector3.Dot(FinAxis(shark, -1), Vector3.up), Vector3.Dot(FinAxis(shark, 1), Vector3.up));
+                (low, high) = (Mathf.Min(low, up), Mathf.Max(high, up));
+            }
+            Assert.That(high, Is.GreaterThan(.8f), "a fin goes up");
+            Assert.That(high - low, Is.GreaterThan(.3f), "and swings");
+
+            shark.Tick(1.5f);
+            Assert.That(Vector3.Dot(FinAxis(shark, -1), Vector3.up), Is.LessThan(0f), "left rests");
+            Assert.That(Vector3.Dot(FinAxis(shark, 1), Vector3.up), Is.LessThan(0f), "right rests");
+        }
+
+        // The fin's long axis in world space, from its root out to its tip.
+        static Vector3 FinAxis(SharkModel shark, int side)
+        {
+            var pivot = System.Array.Find(shark.GetComponentsInChildren<Transform>(),
+                part => part.name == (side < 0 ? "Left paddle" : "Right paddle"));
+            return pivot.TransformDirection(Vector3.right * side);
+        }
+
+        [Test]
         public void BubbleBindsGuidanceAndOnlyShowsCloserBadgeOnShorterApproach()
         {
             var bubble = _root.AddComponent<PetBubble>();

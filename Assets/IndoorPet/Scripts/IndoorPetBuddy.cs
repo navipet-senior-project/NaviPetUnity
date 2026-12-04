@@ -118,11 +118,13 @@ namespace IndoorPet
 
             var oldChoice = _output.ConnectorChoice;
             _output = _brain.Step(input, dt);
+            var wave = _output.Wave;
             PlaceShark(input, dt);
             if (PokeHit())
             {
                 _brain.Poke();
                 _output = _brain.Step(input, 0f);
+                wave |= _output.Wave;
             }
 
             if (_output.ConnectorChoice is { } choice && choice != oldChoice && _view.FloorChange != null
@@ -138,6 +140,7 @@ namespace IndoorPet
 
             _shark.SetMood(_output.IsQuip ? Mood.Idle : _output.Mood);
             if (_output.Reaction != Reaction.None) _shark.React(_output.Reaction);
+            if (wave) _shark.Wave();
             _shark.Tick(dt);
             _bubble.Bind(_output);
             var head = _camera.WorldToScreenPoint(_shark.transform.position + Vector3.up * (_shark.transform.localScale.x * 1.65f));
@@ -176,7 +179,8 @@ namespace IndoorPet
             var holdScreen = new Vector3(safe.center.x,
                 safe.yMin + Mathf.Min(safe.height * .4f, lower * _bubble.PixelsPerUnit + safe.height * .08f), HoldDepth);
             var holdWorld = _camera.ScreenToWorldPoint(holdScreen);
-            var holdRotation = FaceVisitor(holdWorld, cameraPose.position, yaw);
+            // Turn around: no swing toward the route; the nose looks straight back past the visitor.
+            var holdRotation = FaceVisitor(holdWorld, cameraPose.position, input.TurnAround ? 0f : yaw);
 
             _dock = _placed ? Mathf.Lerp(_dock, dock ? 1f : 0f, 1f - Mathf.Exp(-4f * dt)) : (dock ? 1f : 0f);
             var pose = _shark.transform;

@@ -41,12 +41,14 @@ namespace IndoorPet
         public string SwitchLabel;
         public string ConnectorChoice;
         public Reaction Reaction;
+        public bool Wave;
     }
 
     public sealed class IndoorPetBrain
     {
         const string Stairs = IndoorAr.IndoorRoutePlan.Stairs;
         const string Elevator = IndoorAr.IndoorRoutePlan.Elevator;
+        const float StraightWaveSeconds = 25f; // inside the 20–30 s the design asks for
 
         static readonly (string Title, Reaction Reaction)[] Quips =
         {
@@ -62,6 +64,8 @@ namespace IndoorPet
         int _pokeCount;
         bool _pokePending;
         string _choice;
+        Phase _phase;
+        float _straightSeconds;
 
         public void Poke()
         {
@@ -77,6 +81,11 @@ namespace IndoorPet
             if (!poked) _secondsSincePoke += dt;
             var isQuip = _secondsSincePoke < 2.4f;
             var quip = isQuip ? Quips[_pokeCount - 1] : default;
+            var entered = input.Phase != _phase && input.Phase is Phase.Guiding or Phase.Arrived;
+            _phase = input.Phase;
+            _straightSeconds = input.Phase == Phase.Guiding && input.TurnSide == 0 ? _straightSeconds + dt : 0f;
+            var wave = entered || poked && _pokeCount == 1 || _straightSeconds >= StraightWaveSeconds;
+            if (wave) _straightSeconds = 0f;
             var hasStairs = float.IsFinite(input.StairsM);
             var hasElevator = float.IsFinite(input.ElevatorM);
             if (!input.FloorChangeNeeded || input.StepFree
@@ -122,6 +131,7 @@ namespace IndoorPet
                 SwitchLabel = showSwitch ? (_choice == Stairs ? "Switch to elevator" : "Switch to stairs") : null,
                 ConnectorChoice = _choice,
                 Reaction = poked ? quip.Reaction : Reaction.None,
+                Wave = wave,
             };
         }
 

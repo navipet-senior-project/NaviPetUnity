@@ -11,6 +11,7 @@ namespace IndoorPet
         static readonly Color Cream = new Color32(238, 236, 219, 255);
         static readonly Color Ink = new Color32(38, 38, 38, 255);
         static readonly int BaseColor = Shader.PropertyToID("_BaseColor");
+        const float WaveSeconds = 1.2f;
         static readonly Vector2[] BodyProfile =
         {
             new Vector2(0, -1.52f), new Vector2(.12f, -1.424f), new Vector2(.25f, -1.216f),
@@ -36,6 +37,7 @@ namespace IndoorPet
         float _blinkAt = 1.5f;
         float _blinkTime = .16f;
         float _celebrateTime;
+        float _waveTime = WaveSeconds;
         int _point;
 
         public Collider HitCollider { get; private set; }
@@ -82,8 +84,8 @@ namespace IndoorPet
                 var pivot = _pectoral[i] = Part(_torso, side < 0 ? "Left paddle" : "Right paddle");
                 pivot.localPosition = Skin(new Vector3(side * .8f, -.5f, .25f), 0f);
                 var fin = Oval(pivot, side < 0 ? "Left pectoral fin" : "Right pectoral fin",
-                    new Vector3(.34f, .07f, .19f), Blue, .045f);
-                fin.localPosition = new Vector3(side * .26f, 0, 0);
+                    new Vector3(.54f, .07f, .19f), Blue, .045f); // 1.6× the artifact's length
+                fin.localPosition = new Vector3(side * .42f, 0, 0);
             }
 
             var capsule = _torso.gameObject.AddComponent<CapsuleCollider>();
@@ -163,20 +165,27 @@ namespace IndoorPet
 
         public void SetSwim(float swim) => _swim = Mathf.Clamp01(swim);
         public void SetPoint(int side) => _point = Math.Sign(side);
+        public void Wave() => _waveTime = 0f;
 
         public void Tick(float dt)
         {
             _time += dt;
             _tailPhase += dt * (7f + _swim * 5f);
             _tail.localRotation = Quaternion.Euler(0, Mathf.Sin(_tailPhase) * (19f + _swim * 12f), 0);
+            _waveTime += dt;
+            // The free fin waves, so a pointed turn stays readable.
+            var waving = _waveTime < WaveSeconds ? (_point == 1 ? -1 : 1) : 0;
             for (var i = 0; i < 2; i++)
             {
                 var side = i == 0 ? -1 : 1;
                 var raised = _point == side;
-                var flap = raised ? side * 57f + Mathf.Sin(_time * 11f) * 10f
+                var flap = side == waving ? side * (50f + Mathf.Sin(_waveTime * 14f) * 20f)
+                    : raised ? side * 40f + Mathf.Sin(_time * 11f) * 8f
                     : -side * 26f + Mathf.Sin(_time * 4f + side) * 7f;
+                // Raised fins stay in the face plane; swept back they hide behind the body.
+                var sweep = raised || side == waving ? 0f : side * 20f;
                 var pivot = _pectoral[i];
-                pivot.localRotation = Quaternion.Slerp(pivot.localRotation, Quaternion.Euler(0, side * 20f, flap), dt * 8f);
+                pivot.localRotation = Quaternion.Slerp(pivot.localRotation, Quaternion.Euler(0, sweep, flap), dt * 8f);
             }
 
             if (_time >= _blinkAt)
