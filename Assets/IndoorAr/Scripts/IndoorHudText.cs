@@ -7,12 +7,12 @@ namespace IndoorAr
         public const float TurnAroundDegrees = 135f;
 
         public static void Apply(IndoorHudView view, string title = null, string detail = null,
-            bool floorBanner = false, bool slowScan = false)
+            bool floorBanner = false, bool slowScan = false, bool preferFloorBanner = false)
         {
             view.Title = string.IsNullOrEmpty(title) ? TitleText(view, slowScan) : title;
             view.Detail = string.IsNullOrEmpty(detail) ? DetailText(view, slowScan) : detail;
             view.RoomText = view.LocalizeOnly ? "Location check" : RoomLine(view);
-            view.FloorTrendText = view.FloorTrend switch
+            view.FloorTrendText = preferFloorBanner && floorBanner && view.CurrentFloor > 0 ? null : view.FloorTrend switch
             {
                 IndoorFloorTrend.Up => "Moving up",
                 IndoorFloorTrend.Down => "Moving down",

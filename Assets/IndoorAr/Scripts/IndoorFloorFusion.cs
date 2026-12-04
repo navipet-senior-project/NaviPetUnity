@@ -24,6 +24,7 @@ namespace IndoorAr
         Vector3? _signPosition;
         double _signAtS;
         bool _signExpired;
+        bool _landingNeedsAnchor;
 
         public IndoorFloorBarometer Barometer { get; } = new IndoorFloorBarometer();
         /// <summary>Floor of the last confirmed sign, valid or not.</summary>
@@ -45,6 +46,7 @@ namespace IndoorAr
             _signPosition = positionInMap;
             _signAtS = nowS;
             _signExpired = false;
+            _landingNeedsAnchor = false;
             _anchorFloor = floor;
             Provisional = false;
             UserFloor = false;
@@ -57,10 +59,19 @@ namespace IndoorAr
             UserFloor = floor is >= MinFloor and <= MaxFloor;
         }
 
+        internal void OnStairLanding(int floor, Vector3 positionInMap, double nowS)
+        {
+            OnSign(floor, positionInMap, nowS);
+            _landingNeedsAnchor = !Barometer.HasAnchor;
+        }
+
         public void OnPressure(float hpa, double capturedAtS, double nowS)
         {
             Barometer.Sample(hpa, capturedAtS);
-            SignValid(nowS); // latch expiry now, so a later return to the old level cannot revive the sign
+            var valid = SignValid(nowS); // latch expiry now, so a later return to the old level cannot revive the sign
+            if (!_landingNeedsAnchor || !valid) return;
+            Barometer.Anchor(nowS);
+            _landingNeedsAnchor = !Barometer.HasAnchor;
         }
 
         /// <summary>

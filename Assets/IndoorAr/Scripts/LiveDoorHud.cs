@@ -42,7 +42,12 @@ namespace IndoorAr
         public IndoorArState State;
         public string Destination;
         public int? Floor;
-        public int CurrentFloor;
+        int _currentFloor;
+        public int CurrentFloor
+        {
+            get => State == IndoorArState.Pinned && Leg.Connector == IndoorRoutePlan.Stairs ? Leg.Floor : _currentFloor;
+            set => _currentFloor = value;
+        }
         public IndoorFloorTrend FloorTrend;
         public bool LocalizeOnly;
         public bool StepFree;
@@ -249,7 +254,8 @@ namespace IndoorAr
                     : continuing ? "Point at a room sign to recover your position"
                     : leg.Connector == IndoorRoutePlan.Stairs ? "Follow stairs" : "Take the elevator";
             }
-            IndoorHudText.Apply(view, title, detail, frame.FloorBanner, slowScan);
+            IndoorHudText.Apply(view, title, detail, frame.FloorBanner, slowScan,
+                preferFloorBanner: frame.State == IndoorArState.Pinned && frame.Leg.Connector == IndoorRoutePlan.Stairs);
         }
 
         static bool NeedsRouteInstruction(IndoorGuidanceFrame frame) => frame.Leg.StartFloor > 0 && !frame.CameraFrozen

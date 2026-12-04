@@ -7,6 +7,8 @@ namespace IndoorAr
     /// <summary>Loads surveyed stair geometry in the same MapSet frame as the walk grid.</summary>
     public sealed class IndoorStairsLeg
     {
+        const float LandingHeightToleranceM = .5f;
+
         [Serializable]
         public sealed class Span
         {
@@ -37,7 +39,7 @@ namespace IndoorAr
             }
         }
 
-        readonly Dictionary<(string, int), Vector3[]> _spans = new();
+        readonly Dictionary<(string Stairwell, int LowerFloor), Vector3[]> _spans = new();
 
         public IndoorStairsLeg(string json)
         {
@@ -51,6 +53,36 @@ namespace IndoorAr
         }
 
         static bool IsFinite(Vector3 p) => float.IsFinite(p.x) && float.IsFinite(p.y) && float.IsFinite(p.z);
+
+        internal bool TryMatchLanding(string stairwell, Vector3 camera, out int floor, out Vector3 landing)
+        {
+            var feet = camera - Vector3.up * IndoorRouteProgress.EyeHeightM;
+            // Check the whole selected stairwell so missed turns and overshoots still produce floor fixes.
+            foreach (var (key, points) in _spans)
+            {
+                if (key.Stairwell != stairwell) continue;
+                if (AtLanding(feet, points[0]))
+                {
+                    floor = key.LowerFloor;
+                    landing = points[0];
+                    return true;
+                }
+                if (AtLanding(feet, points[^1]))
+                {
+                    floor = key.LowerFloor + 1;
+                    landing = points[^1];
+                    return true;
+                }
+            }
+            floor = 0;
+            landing = default;
+            return false;
+        }
+
+        static bool AtLanding(Vector3 feet, Vector3 landing) =>
+            Mathf.Abs(feet.y - landing.y) <= LandingHeightToleranceM
+            && new Vector2(feet.x - landing.x, feet.z - landing.z).sqrMagnitude
+                <= IndoorRouteProgress.StairReachM * IndoorRouteProgress.StairReachM;
 
         public bool TryGetPoints(string stairwell, int from, int to, out Vector3[] points)
         {
