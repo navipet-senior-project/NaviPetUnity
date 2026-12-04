@@ -1,0 +1,20 @@
+[
+  {
+    "scenario": "S19",
+    "spec": "#130: the first calibrated sign after an elevator exit corrects the map and redraws the route",
+    "checkpoint": "01-exit-pose",
+    "expected": "routeFloor=3; state=Pinned",
+    "actual": "routeFloor=3; state=Pinned",
+    "pass": true,
+    "png": "docs/pr-captures/115-flow/S19/01-exit-pose.png"
+  },
+  {
+    "scenario": "S19",
+    "spec": "#130: the first calibrated sign after an elevator exit corrects the map and redraws the route",
+    "checkpoint": "02-sign-correction",
+    "expected": "routeFloor=3; state=Pinned; map shift in metres=0.80; route redrawn=True",
+    "actual": "routeFloor=3; state=Pinned; map shift in metres=0.80; route redrawn=True",
+    "pass": true,
+    "png": "docs/pr-captures/115-flow/S19/02-sign-correction.png"
+  }
+]

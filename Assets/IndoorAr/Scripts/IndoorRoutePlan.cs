@@ -120,7 +120,8 @@ namespace IndoorAr
             if (ElevatorLeg != null)
             {
                 if (session.PoseFloor(cameraInMap.y, _floorHeights) != currentFloor) return null;
-                Route = ElevatorLeg.PathForFloor(currentFloor);
+                Route = currentFloor == ElevatorLeg.To && !ElevatorLeg.AwaitingExit && Hallway != null
+                    ? Hallway : ElevatorLeg.PathForFloor(currentFloor);
                 if (Route != null && ElevatorLeg.AwaitingExit) FloorChange = Elevator;
                 return Route;
             }
@@ -130,8 +131,16 @@ namespace IndoorAr
                 if (StairsRoute.Points != null) FloorChange = Stairs;
                 return Route = StairsRoute.Approach ?? Hallway;
             }
-            if (!WrongFloor) return Route = StairsRoute.Exit;
+            if (!WrongFloor) return Route = Hallway ?? StairsRoute.Exit;
             return null;
+        }
+
+        internal void RebuildArrivalRoute(IndoorArSession session, Vector3 cameraInMap)
+        {
+            var door = session.Request.position;
+            if (door != null && DestinationGrid is { } grid
+                && grid.TryCentredRoute(cameraInMap, new Vector3(door.x, door.y, door.z), out var hallway))
+                Hallway = hallway;
         }
 
         internal IndoorRouteProgress StairProgressAt(Vector3 camera)

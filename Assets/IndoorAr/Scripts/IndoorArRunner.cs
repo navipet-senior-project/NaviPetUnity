@@ -71,6 +71,7 @@ namespace IndoorAr
         int _acceptedPoseFloor;
         float _nextSignRecoveryAt;
         SignFirstLocalizer _signFirst;
+        IndoorFloorArrivalAlignment _floorArrival;
         readonly HashSet<int> _sessionAttempts = new HashSet<int>();
         const float ConnectorFailureHoldS = 3f;
         float _connectorFailureUntil;
@@ -197,6 +198,7 @@ namespace IndoorAr
             _signPoseStatus = null;
             _frozenCamera.Reset();
             _floorTransitions.Reset();
+            _floorArrival = new IndoorFloorArrivalAlignment();
             _limited.Reset();
             _churn.Reset();
             _routeBlock.Reset();
@@ -455,7 +457,10 @@ namespace IndoorAr
                 // Target-floor evidence was confirmed when the exit became pending.
                 if (_elevatorExitPending && _plan.ElevatorLeg is { } elevator
                     && elevator.ConfirmExit(elevator.To, _session.PoseFloor(cameraInMap.y, _floorHeights)))
+                {
                     _elevatorExitPending = _elevatorExitRequestOutstanding = false;
+                    if (fromSigns) _floorArrival.MarkUsed(elevator.To);
+                }
                 if (_plan.StartFloor > 0) _pinnedFor = LiveDoorHud.LocationFoundHoldS;
                 NoteRepin();
             }
@@ -530,6 +535,24 @@ namespace IndoorAr
                 UpdateHud();
                 return;
             }
+            var signPose = roomInView && observation?.RoomId == room.Id ? observation : null;
+            if (_session.State == IndoorArState.Pinned && _floorArrival.Handles(floor))
+            {
+                if (ARSession.state == ARSessionState.SessionTracking
+                    && _session.PoseFloor(CameraInMap().y, _floorHeights) == floor
+                    && _floorArrival.TryAlign(_localizer.MapSpace, _signCalibration, signPose, recognitionStarted,
+                        y => _session.PoseFloor(y, _floorHeights), out var redraw))
+                {
+                    if (_refiningElevatorExit)
+                    {
+                        ClearElevatorExitRefinement();
+                        _localizer.DropQueuedFallback();
+                    }
+                    _elevatorTrackingLost = false;
+                    if (redraw) _plan.RebuildArrivalRoute(_session, CameraInMap());
+                }
+                return;
+            }
             if (_session.State == IndoorArState.Pinned)
             {
                 var cameraInMap = CameraInMap();
@@ -551,9 +574,9 @@ namespace IndoorAr
             else if (_session.State == IndoorArState.Localizing && !_elevatorExitPending && NeedsElevatorExitFix())
                 RequestLocalization();
             _session.OnSignInView();
-            if (roomInView && _signFirst != null && observation != null && observation.RoomId == _signs.Confirmed.Id
+            if (_signFirst != null && signPose != null
                 && (localizationMode == IndoorLocalizationMode.SignFirst || _elevatorExitPending))
-                ObserveSignPose(observation);
+                ObserveSignPose(signPose);
         }
 
         bool ConflictsWithFreshFloorFix(int floor)
@@ -811,6 +834,12 @@ namespace IndoorAr
         {
             var planned = _plan.StartFloor > 0;
             var route = _plan.Update(_session, cameraInMap);
+            var trackedFloor = _session.State == IndoorArState.Pinned && ARSession.state == ARSessionState.SessionTracking
+                ? _session.PoseFloor(cameraInMap.y, _floorHeights) : 0;
+            _floorArrival.Observe(_plan.StartFloor, trackedFloor,
+                _plan.StartFloor > 0 && trackedFloor > 0 && trackedFloor == _plan.Floor && !_plan.WrongFloor
+                    && _plan.FloorChange == null && _plan.ElevatorLeg is not { AwaitingExit: true },
+                arCamera.transform.position, Time.realtimeSinceStartup);
             if (!planned && _plan.StartFloor > 0 && !Application.isEditor)
                 Debug.Log($"[IndoorAr] route planned from={_plan.StartFloor} destination={_session.Request.floor} connector="
                     + (_plan.ElevatorLeg != null ? IndoorRoutePlan.Elevator : _plan.StairsRoute.Points != null ? IndoorRoutePlan.Stairs : "door"));
