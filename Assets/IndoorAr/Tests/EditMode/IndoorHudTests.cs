@@ -73,6 +73,36 @@ namespace IndoorAr.Tests
         }
 
         [Test]
+        public void DetailHiddenHidesTheBottomTitleAndDetailOnlyWhileSet()
+        {
+            var root = new GameObject("HUD");
+            try
+            {
+                var hud = root.AddComponent<IndoorHud>();
+                hud.Initialize(null);
+                var view = MockIndoorRoute.Snapshot(IndoorHudPreview.DirectionToRoom, 1);
+                hud.Show(view);
+                var area = root.transform.Find("HUD Canvas/Safe area");
+                var title = area.Find("Title").gameObject;
+                var detail = area.Find("Detail").gameObject;
+                Assert.IsFalse(hud.DetailHidden);
+                Assert.IsTrue(title.activeSelf);
+                Assert.IsTrue(detail.activeSelf);
+                Assert.AreEqual(view.Title, title.GetComponent<Text>().text);
+
+                hud.DetailHidden = true;
+                Assert.IsFalse(title.activeSelf);
+                Assert.IsFalse(detail.activeSelf);
+                CollectionAssert.Contains(Texts(root), "I'm here");
+
+                hud.DetailHidden = false;
+                Assert.IsTrue(title.activeSelf);
+                Assert.IsTrue(detail.activeSelf);
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
         public void FloorBannerAppearsOnlyForTwoSecondsAfterAKnownFloorChange()
         {
             var banner = new IndoorFloorBanner();

@@ -140,6 +140,20 @@ namespace IndoorAr
             }
         }
 
+        bool _detailHidden;
+
+        // The pet's bubble carries the guidance copy while it is visible; the bottom lines would repeat it.
+        public bool DetailHidden
+        {
+            get => _detailHidden;
+            set
+            {
+                if (_detailHidden == value) return;
+                _detailHidden = value;
+                if (_view != null) Refresh(_view);
+            }
+        }
+
         public Action<string> DiagnosticSink { get; set; }
         public event Action ExitRequested;
         public event Action HereRequested;
@@ -349,6 +363,10 @@ namespace IndoorAr
             {
                 _title.text = view.Title;
                 _detail.text = view.Detail;
+                // Cards keep their copy; only the bottom guidance lines yield to the pet.
+                var lines = !DetailHidden || view.State == IndoorHudState.NotFound || view.State == IndoorHudState.Arrived;
+                _title.gameObject.SetActive(lines);
+                _detail.gameObject.SetActive(lines);
             }
             var routeMode = view.FollowingRoute && !view.Outdoor;
             // Route mode trusts the composed view and the settled hold: a stale arrow never outlives a visible ribbon.

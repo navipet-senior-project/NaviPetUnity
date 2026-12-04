@@ -1,3 +1,4 @@
+using System.Reflection;
 using IndoorAr;
 using NUnit.Framework;
 using UnityEngine;
@@ -55,6 +56,37 @@ namespace IndoorPet
             Assert.That(input.DestinationAbove, Is.True);
             Assert.That(input.StairsM, Is.NaN);
             Assert.That(input.ElevatorM, Is.NaN);
+        }
+
+        [Test]
+        public void BottomHudCopyHidesOnlyWhileThePetIsShown()
+        {
+            var root = new GameObject("Pet HUD test");
+            try
+            {
+                var camera = new GameObject("Camera").AddComponent<Camera>();
+                camera.transform.SetParent(root.transform, false);
+                var hud = new GameObject("HUD").AddComponent<IndoorHud>();
+                hud.transform.SetParent(root.transform, false);
+                hud.Initialize(camera);
+                var buddy = new GameObject("Indoor Pet").AddComponent<IndoorPetBuddy>();
+                buddy.transform.SetParent(root.transform, false);
+                var lateUpdate = typeof(IndoorPetBuddy).GetMethod("LateUpdate", BindingFlags.Instance | BindingFlags.NonPublic);
+                var view = MockIndoorRoute.Snapshot(IndoorHudPreview.DirectionToRoom, 1);
+
+                lateUpdate.Invoke(buddy, null);
+                hud.Show(view);
+                lateUpdate.Invoke(buddy, null);
+                Assert.That(hud.DetailHidden, Is.True, "pet shown");
+                Assert.That(hud.transform.Find("HUD Canvas/Safe area/Title").gameObject.activeSelf, Is.False);
+
+                view.Outdoor = true;
+                hud.Show(view);
+                lateUpdate.Invoke(buddy, null);
+                Assert.That(hud.DetailHidden, Is.False, "pet hidden");
+                Assert.That(hud.transform.Find("HUD Canvas/Safe area/Title").gameObject.activeSelf, Is.True);
+            }
+            finally { Object.DestroyImmediate(root); }
         }
 
         [TestCase(2, 1, true)]
