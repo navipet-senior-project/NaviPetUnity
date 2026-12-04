@@ -8,16 +8,16 @@ namespace IndoorAr
     {
         const float WalkLimitM = 10f;
         const float MinWalkStepM = .05f;
-        const float RedrawShiftM = .5f;
+        const float MinShiftM = .5f;
         const float MaxShiftM = 3f;
 
         readonly HashSet<int> _usedFloors = new();
         int _arrivalFloor;
-        float _arrivedAt;
+        double _arrivedAt;
         float _walkedM;
         Vector2? _lastPosition;
 
-        public void Observe(int startFloor, int poseFloor, bool onArrivalHallway, Vector3 cameraWorld, float now)
+        public void Observe(int startFloor, int poseFloor, bool onArrivalHallway, Vector3 cameraWorld, double now)
         {
             if (onArrivalHallway && poseFloor != startFloor && poseFloor != _arrivalFloor)
             {
@@ -50,9 +50,8 @@ namespace IndoorAr
         public void MarkUsed(int floor) => _usedFloors.Add(floor);
 
         public bool TryAlign(Transform map, IndoorSignCalibration calibration, IndoorSignObservation observation,
-            float capturedAt, Func<float, int> poseFloor, out bool redraw)
+            double capturedAt, Func<float, int> poseFloor)
         {
-            redraw = false;
             if (observation == null || capturedAt < _arrivedAt || _usedFloors.Contains(_arrivalFloor))
                 return false;
 
@@ -60,14 +59,14 @@ namespace IndoorAr
             if (solved.Status != IndoorSignPoseStatus.Ok || poseFloor(solved.CameraPositionInMap.y) != _arrivalFloor)
                 return false;
 
-            MarkUsed(_arrivalFloor);
             // Compare at exposure time, so head motion during OCR does not inflate the correction.
             var shift = Vector3.Distance(map.TransformPoint(solved.CameraPositionInMap), observation.CameraWorldPosition);
             if (shift > MaxShiftM) return false;
+            MarkUsed(_arrivalFloor);
+            if (shift <= MinShiftM) return false;
 
             IndoorSignPose.Place(map, observation.CameraWorldPosition, observation.CameraWorldRotation,
                 solved.CameraPositionInMap, solved.CameraRotationInMap);
-            redraw = shift > RedrawShiftM;
             return true;
         }
     }

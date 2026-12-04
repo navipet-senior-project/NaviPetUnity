@@ -71,8 +71,12 @@ namespace IndoorAr.Editor.FlowScenarios
                 d.Update();
             });
             yield return Check("back-on-route", new Expect { RouteLine = true }
-                .And("connector hidden", "False", d => d.Map.GetComponentsInChildren<MeshRenderer>()
-                    .Any(r => r.sharedMaterial?.mainTexture?.name == "Side step dashes").ToString()));
+                .And("connector hidden", "True", d =>
+                {
+                    var connector = d.Map.GetComponentsInChildren<MeshRenderer>(true)
+                        .FirstOrDefault(r => r.sharedMaterial?.mainTexture?.name == "Side step dashes");
+                    return (connector != null && (!connector.enabled || !connector.gameObject.activeInHierarchy)).ToString();
+                }));
 
             yield return Do("walk 4 m off the route", d =>
             {

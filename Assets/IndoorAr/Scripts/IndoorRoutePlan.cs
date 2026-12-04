@@ -139,6 +139,10 @@ namespace IndoorAr
             return null;
         }
 
+        internal bool IsArrivalHallway(int trackedFloor) =>
+            StartFloor > 0 && trackedFloor > 0 && trackedFloor == Floor && !WrongFloor
+            && FloorChange == null && ElevatorLeg is not { AwaitingExit: true };
+
         internal void RebuildArrivalRoute(IndoorArSession session, Vector3 cameraInMap)
         {
             var door = session.Request.position;
@@ -157,8 +161,12 @@ namespace IndoorAr
         internal IndoorRoutePlan ReplanAfterDrift(IndoorArSession session, Vector3 camera, bool trackingOnFloor, double now)
         {
             var hallway = trackingOnFloor && !StairProgress.HasTarget ? Route : null;
-            if (!_offRoute.NeedsReplan(hallway, camera, now)
-                || !TryReplan(session, camera, _preference, out var candidate)) return this;
+            if (!_offRoute.NeedsReplan(hallway, camera, now)) return this;
+            if (!TryReplan(session, camera, _preference, out var candidate))
+            {
+                _offRoute.RetryAfterFailure(now);
+                return this;
+            }
 
             if (Floor == StartFloor || WrongFloor) return candidate;
             // Keep the completed connector and its arrival state while replacing the destination-floor walk.

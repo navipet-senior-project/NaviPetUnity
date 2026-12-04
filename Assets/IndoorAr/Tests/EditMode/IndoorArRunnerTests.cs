@@ -2754,9 +2754,25 @@ public class IndoorArRunnerTests
         CollectionAssert.DoesNotContain(Labels(exit.Runner), LiveDoorHud.PointAtSignDetail);
     }
 
+    [Test]
+    public void UncalibratedArrivalSignStillRecoversADriftedPose()
+    {
+        var exit = AtElevatorExit(signsCanPose: false, online: true);
+        TapConnector(exit.Runner, "I'm on Floor 5");
+        AssertExitPathDrawn(exit);
+        exit.Camera.transform.position += Vector3.right * 25f;
+        var attempts = exit.Inner.AttemptCount;
+
+        ReadTwice(exit.Runner, "VEC519");
+
+        Assert.AreEqual(IndoorArState.Localizing, exit.Session.State);
+        Assert.AreEqual(attempts + 1, exit.Inner.AttemptCount);
+    }
+
     [TestCase(.8f, 0f, true)]
     [TestCase(.3f, 0f, false)]
-    [TestCase(3.1f, 0f, false)]
+    [TestCase(.499f, 0f, false)]
+    [TestCase(4f, 0f, false)]
     [TestCase(.8f, 10.5f, false)]
     public void FirstRoomSignAfterElevatorExitCorrectsTheMapWithinTheWalkWindow(
         float shift, float walked, bool redraw)
@@ -2783,15 +2799,16 @@ public class IndoorArRunnerTests
 
         var mapBefore = map.position;
         ReadPose(shift);
-        var corrected = shift <= 3f && walked < 10f;
-        Assert.That(Vector3.Distance(mapBefore, map.position), Is.EqualTo(corrected ? shift : 0f).Within(.01f));
+        Assert.That(Vector3.Distance(mapBefore, map.position), Is.EqualTo(redraw ? shift : 0f).Within(.01f));
         Assert.AreEqual(redraw, !ReferenceEquals(route, plan.Route), "route redraw threshold");
         Assert.IsNotNull(plan.Route);
         Assert.AreEqual(IndoorArState.Pinned, exit.Session.State);
 
         var mapAfter = map.position;
-        ReadPose(.9f);
-        Assert.AreEqual(mapAfter, map.position, "later valid poses cannot realign this floor");
+        ReadPose(.8f);
+        var retryShift = shift > 3f && walked < 10f ? .8f : 0f;
+        Assert.That(Vector3.Distance(mapAfter, map.position), Is.EqualTo(retryShift).Within(.01f),
+            "an oversized shift leaves the floor eligible for a correction");
 
         void ReadPose(float offset)
         {

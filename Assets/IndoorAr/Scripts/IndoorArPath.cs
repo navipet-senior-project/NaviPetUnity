@@ -11,7 +11,7 @@ namespace IndoorAr
         internal const float DriftLimitM = 3f;
         internal const float DriftConnectorWidthM = .12f;
 
-        public static bool CanConnect(Vector3 pose, Vector3 foot, float distanceM, IndoorWalkGrid grid) =>
+        internal static bool CanConnect(Vector3 pose, Vector3 foot, float distanceM, IndoorWalkGrid grid) =>
             distanceM > GuidanceCue.OffRouteM && distanceM < DriftLimitM
             && (grid == null || grid.IsRibbonClear(pose, foot, DriftConnectorWidthM));
 
@@ -22,7 +22,13 @@ namespace IndoorAr
             double? _driftSince;
             bool _requested;
 
-            public bool NeedsReplan(Vector3[] route, Vector3 camera, double now)
+            internal void RetryAfterFailure(double now)
+            {
+                _driftSince = now;
+                _requested = false;
+            }
+
+            internal bool NeedsReplan(Vector3[] route, Vector3 camera, double now)
             {
                 var projected = Project(route, camera, false, float.PositiveInfinity, out var foot, out _);
                 var gap = new Vector2(camera.x - foot.x, camera.z - foot.z);
@@ -41,7 +47,7 @@ namespace IndoorAr
             }
         }
 
-        public static int Project(Vector3[] points, Vector3 position, bool onStairs, float maxDistanceM, out Vector3 foot, out float along)
+        internal static int Project(Vector3[] points, Vector3 position, bool onStairs, float maxDistanceM, out Vector3 foot, out float along)
         {
             foot = default;
             along = 0f;
@@ -73,7 +79,7 @@ namespace IndoorAr
             return legEnd;
         }
 
-        public static Vector3[] Centre(IndoorWalkGrid grid, IReadOnlyList<Vector2Int> cells, Vector3 from, Vector3 to)
+        internal static Vector3[] Centre(IndoorWalkGrid grid, IReadOnlyList<Vector2Int> cells, Vector3 from, Vector3 to)
         {
             var path = new List<Vector3>();
             var start = 0;
@@ -82,7 +88,8 @@ namespace IndoorAr
                 var along = cells[end] - cells[end - 1];
                 if (end + 1 < cells.Count && cells[end + 1] - cells[end] == along) continue;
 
-                var corner = CentreOf(grid, cells[start]);
+                var startCell = cells[start];
+                var corner = grid.CenterOf(startCell.x, startCell.y);
                 var run = CentreRun(grid, cells, start, end, along);
                 if (path.Count > 0)
                 {
@@ -104,11 +111,14 @@ namespace IndoorAr
                 start = end;
             }
 
-            if (path.Count == 0) path.Add(CentreOf(grid, cells[0]));
-            JoinEndpoint(grid, path, CentreOf(grid, cells[0]), from);
+            var firstCell = cells[0];
+            var first = grid.CenterOf(firstCell.x, firstCell.y);
+            if (path.Count == 0) path.Add(first);
+            JoinEndpoint(grid, path, first, from);
             SkipEndpointSteps(grid, path);
             path.Reverse();
-            JoinEndpoint(grid, path, CentreOf(grid, cells[^1]), to);
+            var lastCell = cells[^1];
+            JoinEndpoint(grid, path, grid.CenterOf(lastCell.x, lastCell.y), to);
             SkipEndpointSteps(grid, path);
             path.Reverse();
             if (path.Count == 1) path.Add(path[0]);
@@ -118,13 +128,15 @@ namespace IndoorAr
         static List<Vector3> CentreRun(IndoorWalkGrid grid, IReadOnlyList<Vector2Int> cells,
             int start, int end, Vector2Int along)
         {
-            var first = CentreOf(grid, cells[start]);
-            var last = CentreOf(grid, cells[end]);
+            var firstCell = cells[start];
+            var lastCell = cells[end];
+            var first = grid.CenterOf(firstCell.x, firstCell.y);
+            var last = grid.CenterOf(lastCell.x, lastCell.y);
             var run = new List<Vector3> { first };
             if (Vector3.Distance(first, last) < MinRunM) return new List<Vector3> { first, last };
 
             var side = new Vector2Int(-along.y, along.x);
-            var sideStep = CentreOf(grid, cells[start] + side) - first;
+            var sideStep = grid.CenterOf(firstCell.x + side.x, firstCell.y + side.y) - first;
             var slices = new (int Low, int High)[end - start + 1];
             var midpoints = new List<float>(slices.Length);
             for (var i = 0; i < slices.Length; i++)
@@ -153,8 +165,10 @@ namespace IndoorAr
             run[0] = first + sideStep * Lane(0);
             for (var i = 1; i < slices.Length; i++)
             {
-                var previous = CentreOf(grid, cells[start + i - 1]);
-                var current = CentreOf(grid, cells[start + i]);
+                var previousCell = cells[start + i - 1];
+                var currentCell = cells[start + i];
+                var previous = grid.CenterOf(previousCell.x, previousCell.y);
+                var current = grid.CenterOf(currentCell.x, currentCell.y);
                 var oldLane = Lane(i - 1);
                 var newLane = Lane(i);
                 if (newLane != oldLane)
@@ -203,8 +217,6 @@ namespace IndoorAr
             }
             if (join > 1) path.RemoveRange(1, join - 1);
         }
-
-        static Vector3 CentreOf(IndoorWalkGrid grid, Vector2Int cell) => grid.CenterOf(cell.x, cell.y);
 
         static bool Continues(Vector3 direction, Vector3 displacement) =>
             Vector3.Dot(direction, displacement) > 0f

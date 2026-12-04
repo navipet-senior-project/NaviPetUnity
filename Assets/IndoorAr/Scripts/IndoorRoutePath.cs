@@ -99,7 +99,6 @@ namespace IndoorAr
         public void Place(Vector3 start, Vector3 end, IndoorWalkGrid grid = null)
         {
             HideHallwayExtras();
-            _hallRoute = null;
             if (Finite(start)) start.y = end.y;
             PlaceStraight(start, end, grid);
         }
@@ -185,7 +184,6 @@ namespace IndoorAr
         public void PlaceSlope(Vector3 start, Vector3 end)
         {
             HideHallwayExtras();
-            _hallRoute = null;
             PlaceStraight(start, end, null);
         }
 
@@ -384,6 +382,7 @@ namespace IndoorAr
 
         void HideHallwayExtras()
         {
+            _hallRoute = null;
             _sideStep?.HideHallway();
             _stairsTrim = null;
         }

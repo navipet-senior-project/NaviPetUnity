@@ -23,6 +23,7 @@ namespace IndoorAr.Editor.FlowScenarios
                 exitRoute = d.Plan.Route;
             });
             yield return Check("exit-pose", new Expect { RouteFloor = 3, State = IndoorArState.Pinned });
+            yield return Advance(.1f);
             yield return Do("read a calibrated room sign with a 0.8 m correction", d =>
             {
                 var along = (exitRoute[1] - exitRoute[0]).normalized;

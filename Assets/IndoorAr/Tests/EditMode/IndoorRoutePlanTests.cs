@@ -75,6 +75,28 @@ public class IndoorRoutePlanTests
         Assert.AreNotSame(route, plan.Update(session, start), "a reset plans again");
     }
 
+    [Test]
+    public void FailedDriftReplanRetriesAfterAnotherTwoSecondHold()
+    {
+        var plan = Plan(out var grid, out _);
+        var request = Vec119();
+        var session = Pinned(request);
+        var position = request.position;
+        var door = new Vector3(position.x, position.y, position.z);
+        var drift = StartAwayFromDoor(grid, door);
+        Assert.IsNotNull(plan.Update(session, door + Vector3.up * 1.5f));
+
+        Assert.AreSame(plan, plan.ReplanAfterDrift(session, drift, true, 0d));
+        request.position = null;
+        Assert.AreSame(plan, plan.ReplanAfterDrift(session, drift, true, 2.1d));
+
+        request.position = position;
+        Assert.AreSame(plan, plan.ReplanAfterDrift(session, drift, true, 4.1d));
+        var replacement = plan.ReplanAfterDrift(session, drift, true, 4.2d);
+        Assert.AreNotSame(plan, replacement);
+        Assert.That(Vector3.Distance(replacement.Route[0], drift - Vector3.up * 1.5f), Is.LessThan(.5f));
+    }
+
     static IndoorRoutePlan FloorChangePlan(out IndoorWalkGrid departureGrid, out Vector3 start,
         IndoorConnectorPreference preference = IndoorConnectorPreference.Automatic, bool elevatorAvailable = true)
     {

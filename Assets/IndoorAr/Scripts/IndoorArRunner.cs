@@ -106,7 +106,7 @@ namespace IndoorAr
         internal delegate bool PressureRead(out float hpa, out double capturedAtS);
         internal PressureRead ReadPressure { get; set; } = IndoorArPressure.TryRead;
         internal Func<string, bool> CanLoadScene { get; set; } = Application.CanStreamedLevelBeLoaded;
-        internal Func<double> RouteClock { get; set; } = () => Time.unscaledTimeAsDouble;
+        internal Func<double> RouteClock { get; set; } = () => Time.realtimeSinceStartupAsDouble;
         // Platform reachability: interface state only, so a captive portal reads as online and hits the VPS timeout.
         internal Func<bool> NetworkReachable { get; set; } = () => Application.internetReachability != NetworkReachability.NotReachable;
 
@@ -536,24 +536,8 @@ namespace IndoorAr
                 UpdateHud();
                 return;
             }
-            var signPose = roomInView && observation?.RoomId == room.Id ? observation : null;
-            if (_session.State == IndoorArState.Pinned && _floorArrival.Handles(floor))
-            {
-                if (ARSession.state == ARSessionState.SessionTracking
-                    && _session.PoseFloor(CameraInMap().y, _floorHeights) == floor
-                    && _floorArrival.TryAlign(_localizer.MapSpace, _signCalibration, signPose, recognitionStarted,
-                        y => _session.PoseFloor(y, _floorHeights), out var redraw))
-                {
-                    if (_refiningElevatorExit)
-                    {
-                        ClearElevatorExitRefinement();
-                        _localizer.DropQueuedFallback();
-                    }
-                    _elevatorTrackingLost = false;
-                    if (redraw) _plan.RebuildArrivalRoute(_session, CameraInMap());
-                }
-                return;
-            }
+            if (roomInView && observation?.RoomId == room.Id
+                && TryAlignOnArrival(floor, observation, recognitionStarted)) return;
             if (_session.State == IndoorArState.Pinned)
             {
                 var cameraInMap = CameraInMap();
@@ -575,9 +559,27 @@ namespace IndoorAr
             else if (_session.State == IndoorArState.Localizing && !_elevatorExitPending && NeedsElevatorExitFix())
                 RequestLocalization();
             _session.OnSignInView();
-            if (_signFirst != null && signPose != null
+            if (roomInView && _signFirst != null && observation != null && observation.RoomId == _signs.Confirmed.Id
                 && (localizationMode == IndoorLocalizationMode.SignFirst || _elevatorExitPending))
-                ObserveSignPose(signPose);
+                ObserveSignPose(observation);
+        }
+
+        bool TryAlignOnArrival(int floor, IndoorSignObservation observation, float recognitionStarted)
+        {
+            if (_session.State != IndoorArState.Pinned || !_floorArrival.Handles(floor)
+                || ARSession.state != ARSessionState.SessionTracking
+                || _session.PoseFloor(CameraInMap().y, _floorHeights) != floor
+                || !_floorArrival.TryAlign(_localizer.MapSpace, _signCalibration, observation,
+                    RouteClock() - (Time.realtimeSinceStartup - recognitionStarted),
+                    y => _session.PoseFloor(y, _floorHeights))) return false;
+            if (_refiningElevatorExit)
+            {
+                ClearElevatorExitRefinement();
+                _localizer.DropQueuedFallback();
+            }
+            _elevatorTrackingLost = false;
+            _plan.RebuildArrivalRoute(_session, CameraInMap());
+            return true;
         }
 
         bool ConflictsWithFreshFloorFix(int floor)
@@ -836,10 +838,8 @@ namespace IndoorAr
             _plan.Update(_session, cameraInMap);
             var trackedFloor = _session.State == IndoorArState.Pinned && ARSession.state == ARSessionState.SessionTracking
                 ? _session.PoseFloor(cameraInMap.y, _floorHeights) : 0;
-            _floorArrival.Observe(_plan.StartFloor, trackedFloor,
-                _plan.StartFloor > 0 && trackedFloor > 0 && trackedFloor == _plan.Floor && !_plan.WrongFloor
-                    && _plan.FloorChange == null && _plan.ElevatorLeg is not { AwaitingExit: true },
-                arCamera.transform.position, Time.realtimeSinceStartup);
+            _floorArrival.Observe(_plan.StartFloor, trackedFloor, _plan.IsArrivalHallway(trackedFloor),
+                arCamera.transform.position, RouteClock());
             var replacement = _plan.ReplanAfterDrift(_session, cameraInMap,
                 trackedFloor > 0 && trackedFloor == _plan.Floor && !_frozenCamera.Frozen && !FindingWayAfterElevator, RouteClock());
             if (replacement != _plan) ResetRoutePlan(replacement);
