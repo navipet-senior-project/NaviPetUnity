@@ -157,7 +157,7 @@ namespace IndoorAr
             if (door != null && destinationGrid != null)
             {
                 if (WrongFloor) PlanFloorChange(session, cameraInMap, currentFloor);
-                else if (destinationGrid.TryRoute(cameraInMap, new Vector3(door.x, door.y, door.z), out var hallway))
+                else if (destinationGrid.TryCentredRoute(cameraInMap, new Vector3(door.x, door.y, door.z), out var hallway))
                     Hallway = hallway;
             }
 

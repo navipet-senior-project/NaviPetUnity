@@ -37,9 +37,9 @@ namespace IndoorAr
             var landing = IndoorRoomIdentityMatcher.FloorConnectors(directory, to)
                 .Find(c => c.Type == "elevator" && c.Id == exitId);
             if (entry.Id == null || landing.Id == null
-                || !entryGrid.TryRoute(start, entry.PositionInMap, out var approach)
+                || !entryGrid.TryCentredRoute(start, entry.PositionInMap, out var approach)
                 || !exitGrid.TryApproach(landing.PositionInMap, out var exitStart)
-                || !exitGrid.TryRoute(exitStart, destination, out var exit)
+                || !exitGrid.TryCentredRoute(exitStart, destination, out var exit)
                 || !exitGrid.TryNextWaypoint(exit, exitStart, LiveDoorHud.RouteLookAheadM, out _)) return false;
 
             leg = new IndoorElevatorLeg(from, to, entry.PositionInMap, landing.PositionInMap, approach, exit);

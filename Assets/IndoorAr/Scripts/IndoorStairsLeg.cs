@@ -82,9 +82,9 @@ namespace IndoorAr
             foreach (var stairwell in Stairwells)
             {
                 if (!TryGetPoints(stairwell, from, to, out var points)
-                    || !entryGrid.TryRoute(start, points[0], out var approach)) continue;
+                    || !entryGrid.TryCentredRoute(start, points[0], out var approach)) continue;
                 var distance = IndoorWalkGrid.LengthM(approach);
-                if (distance >= best || !exitGrid.TryRoute(points[^1], destination, out var exit)) continue;
+                if (distance >= best || !exitGrid.TryCentredRoute(points[^1], destination, out var exit)) continue;
                 best = distance;
                 route = new Route(stairwell, approach, points, exit);
             }

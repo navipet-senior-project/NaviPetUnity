@@ -18,7 +18,6 @@ namespace IndoorAr
         const float TurnPreviewM = 3f;
         const float SideStepThresholdM = .5f;
         const float DashTileM = .35f;
-        const float MinWidthM = .04f;
         // A ribbon counts as on screen only when the path covers about this share of the view; a clipped sliver still needs the arrow.
         const float VisibleScreenShare = .05f;
         // A quad clipped by six planes gains at most one vertex each: four plus six.
@@ -39,7 +38,6 @@ namespace IndoorAr
         Vector3[] _right = Array.Empty<Vector3>();
         Vector3[] _lifted = Array.Empty<Vector3>();
         Vector3[] _builtCenter = Array.Empty<Vector3>();
-        float _builtWidth;
         float _builtTileM;
         // The hallway shape only changes when its inputs do, so an unchanged frame reuses the same centreline.
         readonly List<Vector3> _hallwayShape = new List<Vector3>();
@@ -170,7 +168,7 @@ namespace IndoorAr
                 _hallGrid = grid;
                 _hallStairs = _stairs;
             }
-            PlaceStrip(_hallwayShape, grid, TileM);
+            PlaceStrip(_hallwayShape, TileM);
 
             if (progress.WithinLeg && progress.OffRouteDistanceM > SideStepThresholdM)
             {
@@ -214,17 +212,22 @@ namespace IndoorAr
             var shape = new List<Vector3>(_stairs);
             // Start where the hallway's bend ends, so the two strips meet without overlapping.
             if (_stairsTrim is { } trim && Vector3.Distance(trim, _stairs[0]) > 1e-3f) shape[0] = trim;
-            _stairPath.PlaceStrip(shape, null, TileM);
+            _stairPath.PlaceStrip(shape, TileM);
         }
 
         void PlaceStraight(Vector3 start, Vector3 end, IndoorWalkGrid grid)
         {
             _straight[0] = start;
             _straight[1] = end;
-            PlaceStrip(_straight, grid, _dashed ? DashTileM : TileM);
+            if (grid != null && Finite(start) && Finite(end) && !grid.LineIsClear(start, end))
+            {
+                HideSegment();
+                return;
+            }
+            PlaceStrip(_straight, _dashed ? DashTileM : TileM);
         }
 
-        bool PlaceStrip(IReadOnlyList<Vector3> center, IndoorWalkGrid grid, float tileM)
+        bool PlaceStrip(IReadOnlyList<Vector3> center, float tileM)
         {
             if (_material == null) return HideSegment();
             _center.Clear();
@@ -242,33 +245,25 @@ namespace IndoorAr
             }
             if (_center.Count < 2) return HideSegment();
 
-            var width = WidthM;
-            while (grid != null && !IndoorRouteRibbon.Clear(grid, _center, width))
-            {
-                width *= .5f;
-                if (width < MinWidthM) return HideSegment();
-            }
-
             // A walker creeping forward must not rebuild and upload the same strip every frame.
-            if (SameGeometry(width, tileM)) return true;
+            if (SameGeometry(tileM)) return true;
             _builtCenter = _center.ToArray();
-            _builtWidth = width;
             _builtTileM = tileM;
 
             if (_lifted.Length != _center.Count) _lifted = new Vector3[_center.Count];
             for (var i = 0; i < _center.Count; i++) _lifted[i] = _center[i] + Vector3.up * LiftM;
             _object.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
             _object.transform.localScale = Vector3.one;
-            IndoorRouteRibbon.BuildStrip(_mesh, _lifted, width, tileM, out _left, out _right);
+            IndoorRouteRibbon.BuildStrip(_mesh, _lifted, WidthM, tileM, out _left, out _right);
             RebuildCount++;
             if (!_object.activeSelf) _object.SetActive(true);
             return true;
         }
 
-        bool SameGeometry(float width, float tileM)
+        bool SameGeometry(float tileM)
         {
             if (!_object.activeSelf || _builtCenter.Length != _center.Count
-                || _builtTileM != tileM || Mathf.Abs(_builtWidth - width) > 1e-3f) return false;
+                || _builtTileM != tileM) return false;
             for (var i = 0; i < _center.Count; i++)
                 if ((_center[i] - _builtCenter[i]).sqrMagnitude > RebuildEpsilonM * RebuildEpsilonM) return false;
             return true;

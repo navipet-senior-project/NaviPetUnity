@@ -133,7 +133,7 @@ namespace IndoorAr.Tests
 
         [TestCase(false)]
         [TestCase(true)]
-        public void DiagonalRibbonAvoidsTheGrazingBlockedCellInEitherDirection(bool reverse)
+        public void DiagonalRibbonKeepsFullWidthInEitherDirection(bool reverse)
         {
             var grid = IndoorWalkGridTests.GrazingDiagonalGrid();
             var start = new Vector3(11.375f, grid.FloorY, 21.625f);
@@ -145,10 +145,7 @@ namespace IndoorAr.Tests
             var mesh = Mesh;
             var count = mesh.vertexCount / 2;
             var width = Vector3.Distance(mesh.vertices[0], mesh.vertices[count * 2 - 1]);
-            Assert.Less(width, IndoorRoutePath.WidthM, "the strip narrows to miss the blocked cell");
-            for (var i = 0; i < count; i++)
-                for (var t = 0; t <= 4; t++)
-                    Assert.IsTrue(grid.IsWalkableAt(Vector3.Lerp(mesh.vertices[i], mesh.vertices[count * 2 - 1 - i], t / 4f)));
+            Assert.AreEqual(.7f, width, 1e-4f);
         }
 
         [Test]

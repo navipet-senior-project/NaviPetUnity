@@ -189,8 +189,7 @@ namespace IndoorAr
         public bool TryRoute(Vector3 from, Vector3 to, out Vector3[] waypoints)
         {
             waypoints = null;
-            if (!TrySnap(from, out var sx, out var sz) || !TrySnap(to, out var gx, out var gz)) return false;
-            var cells = Search(sx, sz, gx, gz);
+            var cells = FindRoute(from, to);
             if (cells == null) return false;
             var kept = new List<Vector3> { CenterOf(cells[0].x, cells[0].y) };
             for (var i = 1; i < cells.Count - 1; i++)
@@ -206,6 +205,17 @@ namespace IndoorAr
             waypoints = kept.ToArray();
             return true;
         }
+
+        internal bool TryCentredRoute(Vector3 from, Vector3 to, out Vector3[] waypoints)
+        {
+            var cells = FindRoute(from, to);
+            waypoints = cells == null ? null : IndoorArPath.Centre(this, cells, from, to);
+            return waypoints != null;
+        }
+
+        List<Vector2Int> FindRoute(Vector3 from, Vector3 to) =>
+            TrySnap(from, out var sx, out var sz) && TrySnap(to, out var gx, out var gz)
+                ? Search(sx, sz, gx, gz) : null;
 
         void CenterStraightLeg(Vector2Int start, Vector2Int goal, List<Vector3> route)
         {
