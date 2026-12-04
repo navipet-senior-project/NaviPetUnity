@@ -5,17 +5,16 @@ using UnityEngine;
 namespace IndoorAr
 {
     /// <summary>
-    /// A purple ribbon along the remaining hallway route and any connected stair flights.
+    /// An Aqua Splash shimmer ribbon along the remaining hallway route and any connected stair flights.
     /// The route is already in the MapSpace frame, so the ribbon is parented to MapSpace and follows its alignment.
     /// It draws only the route it is given: no route, no ribbon.
     /// </summary>
     public sealed class IndoorRoutePath : IDisposable
     {
+        internal const string SideStepMaterialName = "Side step dashes";
         public const float WidthM = .7f;
         // Above the scan mesh's uneven floor, so the ribbon reads as one strip.
         public const float LiftM = .07f;
-        public const float TileM = 1f;
-        const float DashTileM = .35f;
         // A ribbon counts as on screen only when the path covers about this share of the view; a clipped sliver still needs the arrow.
         const float VisibleScreenShare = .05f;
         // A quad clipped by six planes gains at most one vertex each: four plus six.
@@ -27,7 +26,7 @@ namespace IndoorAr
         readonly Mesh _mesh;
         readonly MeshRenderer _renderer;
         readonly Material _material;
-        readonly Texture2D _texture;
+        readonly float _widthM;
         readonly Plane[] _frustum = new Plane[6];
         readonly Vector3[] _clipA = new Vector3[MaxClipPoints];
         readonly Vector3[] _clipB = new Vector3[MaxClipPoints];
@@ -36,19 +35,19 @@ namespace IndoorAr
         Vector3[] _right = Array.Empty<Vector3>();
         Vector3[] _lifted = Array.Empty<Vector3>();
         Vector3[] _builtCenter = Array.Empty<Vector3>();
-        float _builtTileM;
+        float _builtStartM;
         // Bends ahead stay fixed while the projected foot advances along the same leg.
         readonly List<Vector3> _hallwayShape = new List<Vector3>();
         readonly List<Vector3> _hallTail = new List<Vector3>();
         readonly Vector3[] _straight = new Vector3[2];
         Vector3[] _hallRoute;
+        float _hallEndM;
         Vector3[] _hallArc;
         Vector3 _hallFoot;
         int _hallLegEnd;
         Vector3? _hallStairTrim;
         IndoorWalkGrid _hallGrid;
         Vector3[] _hallStairs;
-        readonly bool _dashed;
         IndoorRoutePath _sideStep;
         IndoorRoutePath _stairPath;
         Vector3[] _stairs;
@@ -72,21 +71,24 @@ namespace IndoorAr
         /// <summary>Radius of the last hallway bend, or 0 when the corner had to stay sharp.</summary>
         internal float CornerRadiusM { get; private set; }
 
-        public IndoorRoutePath(Transform mapSpace) : this(mapSpace, null) { }
+        // Loaded from Resources so device builds include the shader.
+        public IndoorRoutePath(Transform mapSpace) : this(mapSpace, Resources.Load<Shader>("RouteShimmer")) { }
 
-        IndoorRoutePath(Transform mapSpace, Material sharedMaterial, bool dashed = false)
+        internal IndoorRoutePath(Transform mapSpace, Shader shader)
+            : this(mapSpace, shader, "Route shimmer", false, WidthM) { }
+
+        IndoorRoutePath(Transform mapSpace, Shader shader, string materialName, bool dashed, float widthM)
         {
-            _dashed = dashed;
+            _widthM = widthM;
             _object = new GameObject("Route path");
             _object.transform.SetParent(mapSpace, false);
             _mesh = new Mesh { name = "Route path" };
-            _material = sharedMaterial;
-            var shader = sharedMaterial == null ? Shader.Find("Sprites/Default") : null; // unlit and alpha blended
             if (shader != null)
             {
-                _texture = RibbonTexture(dashed);
-                _material = new Material(shader) { mainTexture = _texture, name = "Route path" };
+                _material = new Material(shader) { name = materialName };
+                _material.SetFloat("_Dashed", dashed ? 1f : 0f);
             }
+            else Debug.LogWarning("[IndoorAr RoutePath] RouteShimmer shader missing from Resources.");
             _object.AddComponent<MeshFilter>().sharedMesh = _mesh;
             _renderer = _object.AddComponent<MeshRenderer>();
             _renderer.sharedMaterial = _material;
@@ -105,7 +107,7 @@ namespace IndoorAr
 
         internal void PlaceHallway(Vector3 camera, IndoorRouteProgress progress, IndoorWalkGrid grid = null)
         {
-            if (!progress.HasTarget)
+            if (_material == null || !progress.HasTarget)
             {
                 HideHallway();
                 return;
@@ -114,9 +116,10 @@ namespace IndoorAr
             var route = progress.Points;
             var next = progress.LegEndIndex;
             var foot = progress.Foot;
-            var changedLeg = !ReferenceEquals(_hallRoute, route) || _hallLegEnd != next
+            var changedRoute = !ReferenceEquals(_hallRoute, route)
                 || !ReferenceEquals(_hallGrid, grid) || !ReferenceEquals(_hallStairs, _stairs);
-            if (changedLeg) PrepareHallway(route, next, grid);
+            var changedLeg = changedRoute || _hallLegEnd != next;
+            if (changedLeg) PrepareHallway(route, next, grid, changedRoute);
             _stairsTrim = _hallStairTrim;
 
             if (changedLeg || !_object.activeSelf || (_hallFoot - foot).sqrMagnitude > RebuildEpsilonM * RebuildEpsilonM)
@@ -131,19 +134,21 @@ namespace IndoorAr
                         if (Vector3.Dot(point - foot, enter) >= 0f) _hallwayShape.Add(point);
                 }
                 _hallwayShape.AddRange(_hallTail);
-                PlaceStrip(_hallwayShape, TileM);
+                PlaceStrip(_hallwayShape, _hallEndM);
             }
 
             if (progress.HasDriftConnector)
             {
-                _sideStep ??= new IndoorRoutePath(_object.transform.parent, null, dashed: true);
+                _sideStep ??= new IndoorRoutePath(_object.transform.parent, _material.shader,
+                    SideStepMaterialName, true, IndoorArPath.DriftConnectorWidthM);
                 camera.y = foot.y;
-                _sideStep.PlaceStraight(camera, foot, null);
+                // Keep dashes fixed at the route while the walker closes a side-step gap.
+                _sideStep.PlaceStraight(camera, foot, null, endM: 0f);
             }
             else _sideStep?.HideHallway();
         }
 
-        void PrepareHallway(Vector3[] route, int next, IndoorWalkGrid grid)
+        void PrepareHallway(Vector3[] route, int next, IndoorWalkGrid grid, bool changedRoute)
         {
             _hallRoute = route;
             _hallLegEnd = next;
@@ -154,7 +159,10 @@ namespace IndoorAr
             _hallTail.Clear();
             CornerRadiusM = 0f;
 
-            for (var i = next; i < route.Length; i++)
+            // Measure the full rounded route once. The last vertex anchors the phase as the front is trimmed.
+            var previous = route[0];
+            if (changedRoute) _hallEndM = 0f;
+            for (var i = changedRoute ? 1 : next; i < route.Length; i++)
             {
                 var corner = route[i];
                 var before = route[i - 1];
@@ -171,6 +179,14 @@ namespace IndoorAr
                     if (i == next) CornerRadiusM = radius;
                 }
 
+                if (changedRoute)
+                {
+                    _hallEndM += Vector3.Distance(previous, arc?[0] ?? corner);
+                    if (arc != null) _hallEndM += IndoorRouteRibbon.LengthM(arc);
+                    previous = arc?[^1] ?? corner;
+                }
+
+                if (i < next) continue;
                 if (arc == null) _hallTail.Add(corner);
                 else if (i == next) _hallArc = arc;
                 else _hallTail.AddRange(arc);
@@ -199,7 +215,7 @@ namespace IndoorAr
         /// <summary>Draws the stored stair points, reusing the strip while the same array and trim are handed back.</summary>
         internal void BuildStairs()
         {
-            if (_stairs is not { Length: >= 2 })
+            if (_material == null || _stairs is not { Length: >= 2 })
             {
                 _stairPath?.HideHallway();
                 return;
@@ -210,14 +226,14 @@ namespace IndoorAr
             if (unchanged) return;
             _builtStairs = _stairs;
             _builtStairsTrim = _stairsTrim;
-            _stairPath ??= new IndoorRoutePath(_object.transform.parent, _material);
+            _stairPath ??= new IndoorRoutePath(_object.transform.parent, _material.shader, "Stair dashes", true, WidthM);
             var shape = new List<Vector3>(_stairs);
             // Start where the hallway's bend ends, so the two strips meet without overlapping.
             if (_stairsTrim is { } trim && Vector3.Distance(trim, _stairs[0]) > 1e-3f) shape[0] = trim;
-            _stairPath.PlaceStrip(shape, TileM);
+            _stairPath.PlaceStrip(shape, IndoorRouteRibbon.LengthM(_stairs));
         }
 
-        void PlaceStraight(Vector3 start, Vector3 end, IndoorWalkGrid grid)
+        void PlaceStraight(Vector3 start, Vector3 end, IndoorWalkGrid grid, float? endM = null)
         {
             _straight[0] = start;
             _straight[1] = end;
@@ -226,10 +242,10 @@ namespace IndoorAr
                 HideSegment();
                 return;
             }
-            PlaceStrip(_straight, _dashed ? DashTileM : TileM);
+            PlaceStrip(_straight, endM);
         }
 
-        bool PlaceStrip(IReadOnlyList<Vector3> center, float tileM)
+        bool PlaceStrip(IReadOnlyList<Vector3> center, float? endM = null)
         {
             if (_material == null) return HideSegment();
             _center.Clear();
@@ -247,26 +263,26 @@ namespace IndoorAr
             }
             if (_center.Count < 2) return HideSegment();
 
+            var startM = endM.HasValue ? endM.Value - IndoorRouteRibbon.LengthM(_center) : 0f;
             // A walker creeping forward must not rebuild and upload the same strip every frame.
-            if (SameGeometry(tileM)) return true;
+            if (SameGeometry(startM)) return true;
             _builtCenter = _center.ToArray();
-            _builtTileM = tileM;
+            _builtStartM = startM;
 
             if (_lifted.Length != _center.Count) _lifted = new Vector3[_center.Count];
             for (var i = 0; i < _center.Count; i++) _lifted[i] = _center[i] + Vector3.up * LiftM;
             _object.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
             _object.transform.localScale = Vector3.one;
-            var width = _dashed ? IndoorArPath.DriftConnectorWidthM : WidthM;
-            IndoorRouteRibbon.BuildStrip(_mesh, _lifted, width, tileM, out _left, out _right);
+            IndoorRouteRibbon.BuildStrip(_mesh, _lifted, _widthM, startM, out _left, out _right);
             RebuildCount++;
             if (!_object.activeSelf) _object.SetActive(true);
             return true;
         }
 
-        bool SameGeometry(float tileM)
+        bool SameGeometry(float startM)
         {
             if (!_object.activeSelf || _builtCenter.Length != _center.Count
-                || _builtTileM != tileM) return false;
+                || Mathf.Abs(_builtStartM - startM) > RebuildEpsilonM) return false;
             for (var i = 0; i < _center.Count; i++)
                 if ((_center[i] - _builtCenter[i]).sqrMagnitude > RebuildEpsilonM * RebuildEpsilonM) return false;
             return true;
@@ -393,11 +409,7 @@ namespace IndoorAr
             _stairPath?.Dispose();
             Destroy(_object);
             Destroy(_mesh);
-            if (_texture != null)
-            {
-                Destroy(_material);
-                Destroy(_texture);
-            }
+            Destroy(_material);
         }
 
         static void Destroy(UnityEngine.Object obj)
@@ -410,33 +422,5 @@ namespace IndoorAr
         static bool Finite(Vector3 v) => Finite(v.x) && Finite(v.y) && Finite(v.z);
 
         static bool Finite(float f) => !float.IsNaN(f) && !float.IsInfinity(f);
-
-        // Chevrons point along +v. The sideways step uses the same purple with transparent gaps.
-        static Texture2D RibbonTexture(bool dashed)
-        {
-            const int width = 64, height = 128;
-            var body = new Color(.44f, .24f, .95f);
-            var mark = new Color(.88f, .82f, 1f);
-            var pixels = new Color32[width * height];
-            for (var y = 0; y < height; y++)
-                for (var x = 0; x < width; x++)
-                {
-                    var u = (x + .5f) / width;
-                    var v = (y + .5f) / height;
-                    var edge = Mathf.Clamp01(Mathf.Min(u, 1f - u) / .12f);
-                    var line = .72f - Mathf.Abs(u - .5f) * .8f;
-                    var chevron = Mathf.Clamp01(1f - (Mathf.Abs(v - line) - .05f) / .035f);
-                    var color = dashed ? body : Color.Lerp(body, mark, chevron);
-                    color.a = dashed ? (v is > .2f and < .8f ? .8f : 0f) * edge
-                        : Mathf.Lerp(.55f, .92f, chevron) * edge;
-                    pixels[y * width + x] = color;
-                }
-            var texture = new Texture2D(width, height, TextureFormat.RGBA32, true)
-                { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, anisoLevel = 4, name = dashed ? "Side step dashes" : "Route chevrons" };
-            texture.wrapModeV = TextureWrapMode.Repeat;
-            texture.SetPixels32(pixels);
-            texture.Apply(true);
-            return texture;
-        }
     }
 }

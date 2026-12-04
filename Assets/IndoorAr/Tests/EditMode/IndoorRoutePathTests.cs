@@ -1,6 +1,7 @@
 using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace IndoorAr.Tests
 {
@@ -88,9 +89,12 @@ namespace IndoorAr.Tests
             if (strips == 2)
             {
                 camera.y = 0f;
-                var dashes = ribbons.Single(r => r.sharedMaterial.mainTexture.name == "Side step dashes");
-                var vertices = dashes.GetComponent<MeshFilter>().sharedMesh.vertices;
+                var dashes = ribbons.Single(r => r.sharedMaterial.name == IndoorRoutePath.SideStepMaterialName);
+                var connectorMesh = dashes.GetComponent<MeshFilter>().sharedMesh;
+                var vertices = connectorMesh.vertices;
                 var span = foot - camera;
+                Assert.That(connectorMesh.uv.Max(v => v.y) - connectorMesh.uv.Min(v => v.y),
+                    Is.EqualTo(Mathf.Abs(offset)).Within(1e-4f), "dash length uses metres");
                 var direction = span.normalized;
                 var along = vertices.Select(v => Vector3.Dot(v - camera, direction)).ToArray();
                 Assert.That(along.Min(), Is.LessThan(.01f), "the dashes start at the walker");
@@ -120,15 +124,43 @@ namespace IndoorAr.Tests
         }
 
         [Test]
-        public void ShortRibbonKeepsAFullChevron()
+        public void ShortRibbonVSpansItsLengthInMetres()
         {
             var end = Vector3.forward * .25f;
             _path.Place(Vector3.zero, end);
             var uv = Mesh.uv;
-            Assert.AreEqual(1f, uv.Max(v => v.y) - uv.Min(v => v.y));
+            Assert.AreEqual(.25f, uv.Max(v => v.y) - uv.Min(v => v.y), 1e-4f);
             CollectionAssert.AreEqual(new[] { Color.white, Color.white, Color.white, Color.white }, Mesh.colors);
             _path.Place(Vector3.zero, end);
             CollectionAssert.AreEqual(uv, Mesh.uv);
+        }
+
+        [TestCase(0f, 4.8f)]
+        [TestCase(0f, 5.7f)]
+        [TestCase(2f, 6f)]
+        public void HallwayShimmerStaysFixedAsTheWalkerAdvances(float x, float z)
+        {
+            var corner = Vector3.forward * 6f;
+            var destination = corner + Vector3.right * 6f;
+            var route = new[] { Vector3.zero, corner, destination };
+            var fixedPoint = corner + Vector3.right * 4f;
+
+            var initialV = SampleV(Vector3.forward * 4.2f);
+            var builds = _path.RebuildCount;
+            var advancedV = SampleV(new Vector3(x, 0f, z));
+
+            Assert.Greater(_path.RebuildCount, builds, "the walker moved far enough to rebuild the mesh");
+            Assert.That(advancedV, Is.EqualTo(initialV).Within(1e-4f));
+
+            float SampleV(Vector3 foot)
+            {
+                _path.PlaceHallway(foot, IndoorRouteProgress.Hallway(route, foot));
+                var center = _path.Centerline;
+                var last = center.Count - 1;
+                var uv = Mesh.uv;
+                var fraction = (fixedPoint.x - center[last - 1].x) / (destination.x - center[last - 1].x);
+                return Mathf.Lerp(uv[last - 1].y, uv[last].y, fraction);
+            }
         }
 
         [TestCase(false)]
@@ -169,18 +201,75 @@ namespace IndoorAr.Tests
         }
 
         [Test]
-        public void DisposeReleasesTheObjectMeshMaterialAndTexture()
+        public void FlatRibbonRendersWithTheShimmerShader()
         {
-            var path = new IndoorRoutePath(_map.transform);
-            var mesh = path.Root.GetComponent<MeshFilter>().sharedMesh;
-            var material = path.Root.GetComponent<MeshRenderer>().sharedMaterial;
-            var texture = material.mainTexture;
-            path.Dispose();
-            Assert.IsTrue(path.Root == null);
-            Assert.IsTrue(mesh == null);
-            Assert.IsTrue(material == null);
-            Assert.IsTrue(texture == null);
-            Assert.AreEqual(1, _map.transform.childCount);
+            _path.Place(Vector3.zero, Vector3.forward * 5f);
+            var material = _path.Root.GetComponent<MeshRenderer>().sharedMaterial;
+            Assert.AreEqual("NaviPet/RouteShimmer", material.shader.name);
+            Assert.IsTrue(material.shader.isSupported, "the shimmer shader compiles for this platform");
+            foreach (var property in new[] { "_WaterColor", "_BandColor", "_EdgeColor", "_EdgeWidth", "_FlowSpeed", "_BandSpacing" })
+                Assert.IsTrue(material.HasProperty(property), property);
+        }
+
+        [Test]
+        public void MissingShimmerShaderWarnsOnce()
+        {
+            var route = new[] { Vector3.zero, Vector3.forward * 10f };
+            var pose = new Vector3(2f, 1.6f, 5f);
+
+            LogAssert.Expect(LogType.Warning, "[IndoorAr RoutePath] RouteShimmer shader missing from Resources.");
+            using var path = new IndoorRoutePath(_map.transform, null);
+            path.SetStairs(new[] { route[1], route[1] + new Vector3(0f, 2f, 3f) });
+            path.PlaceHallway(pose, IndoorRouteProgress.Hallway(route, pose));
+
+            Assert.IsFalse(path.HasGeometry);
+            LogAssert.NoUnexpectedReceived();
+        }
+
+        [Test]
+        public void StairsAndSideStepAreDashedShimmerWhileFlatFloorStaysSolid()
+        {
+            var route = new[] { Vector3.zero, Vector3.forward * 10f };
+            var pose = new Vector3(2f, 1.6f, 5f);
+            _path.SetStairs(new[] { route[1], route[1] + new Vector3(0f, 2f, 3f) });
+            _path.PlaceHallway(pose, IndoorRouteProgress.Hallway(route, pose));
+
+            var flat = _path.Root.GetComponent<MeshRenderer>().sharedMaterial;
+            var stairs = _path.StairRoot.GetComponent<MeshRenderer>().sharedMaterial;
+            var sideStep = _map.GetComponentsInChildren<MeshRenderer>(true)
+                .Single(r => r.sharedMaterial.name == IndoorRoutePath.SideStepMaterialName).sharedMaterial;
+            Assert.AreNotSame(flat, stairs, "stairs no longer share the flat-floor material");
+            foreach (var material in new[] { flat, stairs, sideStep })
+                Assert.AreEqual("NaviPet/RouteShimmer", material.shader.name, material.name);
+            Assert.AreEqual(0f, flat.GetFloat("_Dashed"), "flat floor stays solid");
+            Assert.AreEqual(1f, stairs.GetFloat("_Dashed"), "stairs are dashed");
+            Assert.AreEqual(1f, sideStep.GetFloat("_Dashed"), "side step is dashed");
+        }
+
+        [Test]
+        public void DisposeReleasesEverythingThePathCreated()
+        {
+            var map = new GameObject("Dispose map");
+            try
+            {
+                Object[] objects;
+                using (var path = new IndoorRoutePath(map.transform))
+                {
+                    var route = new[] { Vector3.zero, Vector3.forward * 10f };
+                    var pose = new Vector3(2f, 1.6f, 5f);
+                    path.SetStairs(new[] { route[1], route[1] + new Vector3(0f, 2f, 3f) });
+                    path.PlaceHallway(pose, IndoorRouteProgress.Hallway(route, pose));
+                    var renderers = map.GetComponentsInChildren<MeshRenderer>(true);
+                    Assert.AreEqual(3, renderers.Length, "hallway, stairs and side step");
+                    objects = renderers.Select(r => (Object)r.gameObject)
+                        .Concat(renderers.Select(r => (Object)r.GetComponent<MeshFilter>().sharedMesh))
+                        .Concat(renderers.Select(r => (Object)r.sharedMaterial))
+                        .Distinct().ToArray();
+                }
+                Assert.IsTrue(objects.All(o => o == null), "every object, mesh and material is destroyed");
+                Assert.AreEqual(0, map.transform.childCount);
+            }
+            finally { Object.DestroyImmediate(map); }
         }
 
         [Test]
@@ -378,6 +467,7 @@ namespace IndoorAr.Tests
             _path.PlaceHallway(pose, IndoorRouteProgress.Hallway(route, pose));
 
             Assert.AreEqual(Vector3.forward * 9f, _path.Centerline[0]);
+            Assert.That(Mesh.uv[0].y, Is.EqualTo(9f).Within(1e-4f));
             Assert.AreEqual(destination, _path.Centerline.Last());
             var builds = _path.RebuildCount;
 
@@ -403,7 +493,7 @@ namespace IndoorAr.Tests
             Assert.AreEqual(Vector3.forward * 5f, _path.Centerline[0]);
             Assert.AreEqual(route[1], _path.Centerline.Last());
             var connector = _map.GetComponentsInChildren<MeshRenderer>()
-                .SingleOrDefault(r => r.sharedMaterial.mainTexture.name == "Side step dashes");
+                .SingleOrDefault(r => r.sharedMaterial.name == IndoorRoutePath.SideStepMaterialName);
             Assert.AreEqual(hasConnector, connector != null);
             if (connector != null)
             {
