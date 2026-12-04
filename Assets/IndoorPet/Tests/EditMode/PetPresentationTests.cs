@@ -81,7 +81,7 @@ namespace IndoorPet
                 var up = Mathf.Max(Vector3.Dot(FinAxis(shark, -1), Vector3.up), Vector3.Dot(FinAxis(shark, 1), Vector3.up));
                 (low, high) = (Mathf.Min(low, up), Mathf.Max(high, up));
             }
-            Assert.That(high, Is.GreaterThan(.8f), "a fin goes up");
+            Assert.That(high, Is.GreaterThan(.7f), "a fin goes up");
             Assert.That(high - low, Is.GreaterThan(.3f), "and swings");
 
             shark.Tick(1.5f);

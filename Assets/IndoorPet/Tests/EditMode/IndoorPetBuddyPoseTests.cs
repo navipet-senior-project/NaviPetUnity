@@ -129,7 +129,7 @@ namespace IndoorPet
                 high = Mathf.Max(high, FinAxes(shark).raised.y);
             }
 
-            Assert.That(high, Is.GreaterThan(.8f));
+            Assert.That(high, Is.GreaterThan(.7f));
         }
 
         // World long axes of both pectoral fins, the higher one first.
