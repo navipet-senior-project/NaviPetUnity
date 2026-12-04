@@ -65,7 +65,7 @@ namespace IndoorAr.Tests
         [TestCase(7f, .5f, 1)]
         [TestCase(7f, .75f, 2)]
         [TestCase(7f, -.75f, 2)]
-        public void HallwayRibbonIsOneStripThroughTheCornerAndPreviewsTheTurn(
+        public void HallwayRibbonIsOneStripThroughTheCornerToTheDestination(
             float followingLength, float offset, int strips)
         {
             var corner = Vector3.forward * 5f;
@@ -79,8 +79,8 @@ namespace IndoorAr.Tests
             Assert.AreEqual(strips, ribbons.Length);
             var center = _path.Centerline;
             Assert.That(Vector3.Distance(center[0], foot), Is.LessThan(1e-4f), "the strip starts at the feet");
-            Assert.That(Vector3.Distance(center[center.Count - 1], corner + Vector3.right * Mathf.Min(3f, followingLength)),
-                Is.LessThan(1e-4f), "one strip previews the turn");
+            Assert.That(Vector3.Distance(center[center.Count - 1], route[^1]),
+                Is.LessThan(1e-4f), "one strip reaches the destination");
             var mesh = Mesh;
             Assert.AreEqual(center.Count * 2, mesh.vertexCount, "one connected strip, not overlapping quads");
             var at = center.Count - 1;
@@ -133,7 +133,7 @@ namespace IndoorAr.Tests
 
         [TestCase(false)]
         [TestCase(true)]
-        public void DiagonalRibbonAvoidsTheGrazingBlockedCellInEitherDirection(bool reverse)
+        public void DiagonalRibbonKeepsFullWidthInEitherDirection(bool reverse)
         {
             var grid = IndoorWalkGridTests.GrazingDiagonalGrid();
             var start = new Vector3(11.375f, grid.FloorY, 21.625f);
@@ -145,10 +145,7 @@ namespace IndoorAr.Tests
             var mesh = Mesh;
             var count = mesh.vertexCount / 2;
             var width = Vector3.Distance(mesh.vertices[0], mesh.vertices[count * 2 - 1]);
-            Assert.Less(width, IndoorRoutePath.WidthM, "the strip narrows to miss the blocked cell");
-            for (var i = 0; i < count; i++)
-                for (var t = 0; t <= 4; t++)
-                    Assert.IsTrue(grid.IsWalkableAt(Vector3.Lerp(mesh.vertices[i], mesh.vertices[count * 2 - 1 - i], t / 4f)));
+            Assert.AreEqual(.7f, width, 1e-4f);
         }
 
         [Test]
@@ -368,6 +365,52 @@ namespace IndoorAr.Tests
             Assert.IsTrue(center.All(p => Vector3.Distance(p, stairStart) > .1f), "the hallway no longer cuts the stair corner");
             Assert.That(center[center.Count - 1].x, Is.EqualTo(stairStart.x + IndoorRouteRibbon.RadiusM).Within(.05f),
                 "the bend ends where the stair ribbon starts");
+        }
+
+        [Test]
+        public void HallwayStartsAtTheProjectionAndDrawsTheWholeRemainingRoute()
+        {
+            var turn = Vector3.forward * 10f;
+            var destination = turn + Vector3.right * 8f;
+            var route = new[] { Vector3.zero, turn, destination };
+            var pose = new Vector3(0f, 1.6f, 9f);
+
+            _path.PlaceHallway(pose, IndoorRouteProgress.Hallway(route, pose));
+
+            Assert.AreEqual(Vector3.forward * 9f, _path.Centerline[0]);
+            Assert.AreEqual(destination, _path.Centerline.Last());
+            var builds = _path.RebuildCount;
+
+            pose.z += .2f;
+            _path.PlaceHallway(pose, IndoorRouteProgress.Hallway(route, pose));
+            Assert.AreEqual(Vector3.forward * 9.2f, _path.Centerline[0]);
+            Assert.AreEqual(destination, _path.Centerline.Last());
+            Assert.AreEqual(builds + 1, _path.RebuildCount);
+
+            _path.PlaceHallway(pose, IndoorRouteProgress.Hallway(route, pose));
+            Assert.AreEqual(builds + 1, _path.RebuildCount);
+        }
+
+        [TestCase(2f, true)]
+        [TestCase(3f, false)]
+        public void HallwayDrawsAThinConnectorOnlyForSmallDrift(float drift, bool hasConnector)
+        {
+            var route = new[] { Vector3.zero, Vector3.forward * 10f };
+            var pose = new Vector3(drift, 1.6f, 5f);
+
+            _path.PlaceHallway(pose, IndoorRouteProgress.Hallway(route, pose));
+
+            Assert.AreEqual(Vector3.forward * 5f, _path.Centerline[0]);
+            Assert.AreEqual(route[1], _path.Centerline.Last());
+            var connector = _map.GetComponentsInChildren<MeshRenderer>()
+                .SingleOrDefault(r => r.sharedMaterial.mainTexture.name == "Side step dashes");
+            Assert.AreEqual(hasConnector, connector != null);
+            if (connector != null)
+            {
+                var bounds = connector.GetComponent<MeshFilter>().sharedMesh.bounds;
+                Assert.That(bounds.size.x, Is.EqualTo(drift).Within(.001f));
+                Assert.That(bounds.size.z, Is.LessThan(.2f));
+            }
         }
 
         [Test]

@@ -23,6 +23,7 @@ namespace IndoorAr
         readonly int _destinationFloor;
         readonly Func<string> _directory;
         readonly IndoorConnectorPreference _preference;
+        readonly IndoorArPath.OffRouteTracker _offRoute = new IndoorArPath.OffRouteTracker();
         Vector3 _routeFrom;
         bool _routeTried;
         Vector3[] _lastStairPoints;
@@ -82,7 +83,10 @@ namespace IndoorAr
         }
 
         /// <summary>Plans if still needed, then returns the leg to show for this pose (also kept in <see cref="Route"/>).</summary>
-        public Vector3[] Update(IndoorArSession session, Vector3 cameraInMap)
+        public Vector3[] Update(IndoorArSession session, Vector3 cameraInMap) =>
+            Update(session, cameraInMap, reportUnavailable: true);
+
+        Vector3[] Update(IndoorArSession session, Vector3 cameraInMap, bool reportUnavailable)
         {
             Route = null;
             StairProgress = default;
@@ -103,7 +107,7 @@ namespace IndoorAr
             {
                 // Until a plan is possible, retry at a different walk-grid position or floor.
                 var moved = new Vector2(cameraInMap.x - _routeFrom.x, cameraInMap.z - _routeFrom.z).magnitude;
-                if (!_routeTried || floorChanged || moved >= RerouteM) Plan(session, cameraInMap, currentFloor);
+                if (!_routeTried || floorChanged || moved >= RerouteM) Plan(session, cameraInMap, currentFloor, reportUnavailable);
             }
 
             StairProgress = StairProgressAt(cameraInMap);
@@ -120,7 +124,8 @@ namespace IndoorAr
             if (ElevatorLeg != null)
             {
                 if (session.PoseFloor(cameraInMap.y, _floorHeights) != currentFloor) return null;
-                Route = ElevatorLeg.PathForFloor(currentFloor);
+                Route = currentFloor == ElevatorLeg.To && !ElevatorLeg.AwaitingExit && Hallway != null
+                    ? Hallway : ElevatorLeg.PathForFloor(currentFloor);
                 if (Route != null && ElevatorLeg.AwaitingExit) FloorChange = Elevator;
                 return Route;
             }
@@ -130,8 +135,43 @@ namespace IndoorAr
                 if (StairsRoute.Points != null) FloorChange = Stairs;
                 return Route = StairsRoute.Approach ?? Hallway;
             }
-            if (!WrongFloor) return Route = StairsRoute.Exit;
+            if (!WrongFloor) return Route = Hallway ?? StairsRoute.Exit;
             return null;
+        }
+
+        internal bool IsArrivalHallway(int trackedFloor) =>
+            StartFloor > 0 && trackedFloor > 0 && trackedFloor == Floor && !WrongFloor
+            && FloorChange == null && ElevatorLeg is not { AwaitingExit: true };
+
+        internal void RebuildArrivalRoute(IndoorArSession session, Vector3 cameraInMap)
+        {
+            var door = session.Request.position;
+            if (door != null && DestinationGrid is { } grid
+                && grid.TryCentredRoute(cameraInMap, new Vector3(door.x, door.y, door.z), out var hallway))
+                Hallway = hallway;
+        }
+
+        internal bool TryReplan(IndoorArSession session, Vector3 camera, IndoorConnectorPreference preference,
+            out IndoorRoutePlan candidate)
+        {
+            candidate = new IndoorRoutePlan(_stairs, _grids, _floorHeights, session.Request.floor, _directory, preference);
+            return candidate.Update(session, camera, reportUnavailable: false) != null;
+        }
+
+        internal IndoorRoutePlan ReplanAfterDrift(IndoorArSession session, Vector3 camera, bool trackingOnFloor, double now)
+        {
+            var hallway = trackingOnFloor && !StairProgress.HasTarget ? Route : null;
+            if (!_offRoute.NeedsReplan(hallway, camera, now)) return this;
+            if (!TryReplan(session, camera, _preference, out var candidate))
+            {
+                _offRoute.RetryAfterFailure(now);
+                return this;
+            }
+
+            if (Floor == StartFloor || WrongFloor) return candidate;
+            // Keep the completed connector and its arrival state while replacing the destination-floor walk.
+            Route = Hallway = candidate.Route;
+            return this;
         }
 
         internal IndoorRouteProgress StairProgressAt(Vector3 camera)
@@ -148,7 +188,7 @@ namespace IndoorAr
             return _lastStairProgress;
         }
 
-        void Plan(IndoorArSession session, Vector3 cameraInMap, int currentFloor)
+        void Plan(IndoorArSession session, Vector3 cameraInMap, int currentFloor, bool reportUnavailable)
         {
             _routeFrom = cameraInMap;
             _routeTried = true;
@@ -157,12 +197,12 @@ namespace IndoorAr
             if (door != null && destinationGrid != null)
             {
                 if (WrongFloor) PlanFloorChange(session, cameraInMap, currentFloor);
-                else if (destinationGrid.TryRoute(cameraInMap, new Vector3(door.x, door.y, door.z), out var hallway))
+                else if (destinationGrid.TryCentredRoute(cameraInMap, new Vector3(door.x, door.y, door.z), out var hallway))
                     Hallway = hallway;
             }
 
             if (ElevatorLeg != null || StairsRoute.Points != null || Hallway != null) StartFloor = currentFloor;
-            else if (session.Request.stepFree) session.OnStepFreeUnverified();
+            else if (reportUnavailable && session.Request.stepFree) session.OnStepFreeUnverified();
         }
 
         /// <summary>Shortest scan-grid route on the user's floor to a directory stairs or elevator marker.</summary>

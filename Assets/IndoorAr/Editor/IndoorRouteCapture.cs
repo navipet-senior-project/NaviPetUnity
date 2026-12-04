@@ -11,7 +11,11 @@ namespace IndoorAr.Editor
 {
     static class IndoorRouteCapture
     {
-        public static void Capture()
+        public static void Capture() => Capture(arrivalsOnly: false);
+
+        public static void CaptureFloorThreeArrivals() => Capture(arrivalsOnly: true);
+
+        static void Capture(bool arrivalsOnly)
         {
             try
             {
@@ -31,7 +35,18 @@ namespace IndoorAr.Editor
                 camera.targetTexture = new RenderTexture(1280, 640, 24, RenderTextureFormat.ARGB32);
                 var gridMaterial = new Material(Shader.Find("Sprites/Default")) { color = new Color(.38f, .45f, .53f) };
                 var markerMaterial = new Material(Shader.Find("Sprites/Default")) { color = new Color(1f, .72f, .3f) };
-                foreach (var (from, to, startId, targetId) in new[] { (3, 5, "VEC331", "VEC523"), (5, 3, "VEC523", "VEC331") })
+                if (arrivalsOnly)
+                {
+                    var target = IndoorRoomIdentityMatcher.MatchSign("VEC330", directory).Landmark.DoorPositionInMap;
+                    var stairStart = IndoorRoomIdentityMatcher.FloorConnectors(directory, 1)
+                        .Find(c => c.Id == "VECstairsF1A").PositionInMap;
+                    var elevatorStart = IndoorRoomIdentityMatcher.FloorConnectors(directory, 1)
+                        .Find(c => c.Id == "VECelev1").PositionInMap + Vector3.right * 3f;
+                    foreach (var (start, type) in new[] { (stairStart, "stairs"), (elevatorStart, "elevator") })
+                        CaptureScenario(folder, camera, gridMaterial, markerMaterial, floors, grids, directory,
+                            stairs, 1, 3, start, target, type, arrivalsOnly: true);
+                }
+                else foreach (var (from, to, startId, targetId) in new[] { (3, 5, "VEC331", "VEC523"), (5, 3, "VEC523", "VEC331") })
                 {
                     var start = IndoorRoomIdentityMatcher.MatchSign(startId, directory).Landmark.DoorPositionInMap;
                     var target = IndoorRoomIdentityMatcher.MatchSign(targetId, directory).Landmark.DoorPositionInMap;
@@ -53,7 +68,7 @@ namespace IndoorAr.Editor
 
         static void CaptureScenario(string folder, Camera camera, Material gridMaterial, Material markerMaterial,
             Dictionary<int, IndoorWalkFloor> floors, Dictionary<int, IndoorWalkGrid> grids, string directory,
-            IndoorStairsLeg stairs, int from, int to, Vector3 start, Vector3 target, string type)
+            IndoorStairsLeg stairs, int from, int to, Vector3 start, Vector3 target, string type, bool arrivalsOnly = false)
         {
             Vector3 entry, exit;
             Vector3[] approach, flightPoints = null, onward = null;
@@ -79,6 +94,20 @@ namespace IndoorAr.Editor
                 route.ConfirmExit(to, to);
                 onward = route.PathForFloor(to);
             }
+            if (arrivalsOnly)
+            {
+                using var shot = new Shot(camera, gridMaterial, markerMaterial);
+                var bounds = new Bounds(exit, Vector3.zero);
+                bounds.Encapsulate(target);
+                bounds.Expand(new Vector3(8f, 0f, 8f));
+                shot.Grid(floors[to], grids[to], bounds);
+                shot.Path(onward, grids[to]);
+                shot.Marker(exit, floors[to].floorY);
+                shot.Marker(target, floors[to].floorY);
+                shot.Save(Path.Combine(folder, $"{type}-f3.png"), bounds, Vector3.up, Vector3.forward);
+                return;
+            }
+
             var prefix = Path.Combine(folder, $"f{from}-f{to}-{type}");
             for (var floor = Math.Min(from, to); floor <= Math.Max(from, to); floor++)
             {
