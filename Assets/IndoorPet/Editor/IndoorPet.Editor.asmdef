@@ -1,0 +1,14 @@
+{
+    "name": "IndoorPet.Editor",
+    "rootNamespace": "IndoorPet.Editor",
+    "references": [
+        "IndoorPet.Runtime",
+        "IndoorAr.Runtime",
+        "IndoorAr.Editor",
+        "IndoorAr.FlowHarness",
+        "Unity.ugui"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ]
+}

@@ -38,8 +38,8 @@ namespace IndoorPet.Editor
 
             var shark = new GameObject("Swim Buddy").AddComponent<SharkModel>();
             shark.Build();
-            shark.transform.position = camera.ViewportToWorldPoint(new Vector3(.5f, .42f, 1.9f));
-            shark.transform.localScale = Vector3.one * .081f;
+            shark.transform.position = camera.ViewportToWorldPoint(new Vector3(.5f, .42f, 2.4f)); // IndoorPetBuddy HoldDepth
+            shark.transform.localScale = Vector3.one * .24f; // IndoorPetBuddy WorldScale
             var toCamera = camera.transform.position - shark.transform.position; toCamera.y = 0f;
             shark.transform.rotation = Quaternion.LookRotation(toCamera);
 
