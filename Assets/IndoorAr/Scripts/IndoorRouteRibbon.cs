@@ -55,21 +55,18 @@ namespace IndoorAr
             return points;
         }
 
-        /// <summary>Builds one strip along the centreline. The chevron run is continuous, so no two chevrons overlap.</summary>
-        public static void BuildStrip(Mesh mesh, IReadOnlyList<Vector3> center, float width, float tileM,
+        /// <summary>Builds one strip along the centreline with UV distance in metres.</summary>
+        public static void BuildStrip(Mesh mesh, IReadOnlyList<Vector3> center, float width, float startM,
             out Vector3[] left, out Vector3[] right)
         {
             var count = center.Count;
             left = new Vector3[count];
             right = new Vector3[count];
-            var total = 0f;
-            for (var i = 1; i < count; i++) total += Vector3.Distance(center[i - 1], center[i]);
-            var tiles = Mathf.Max(1, Mathf.RoundToInt(total / tileM));
             var vertices = new Vector3[count * 2];
             var uv = new Vector2[count * 2];
             var colors = new Color[count * 2];
             var triangles = new int[(count - 1) * 6];
-            var along = 0f;
+            var along = startM;
             for (var i = 0; i < count; i++)
             {
                 var side = Side(center, i);
@@ -79,9 +76,8 @@ namespace IndoorAr
                 vertices[i] = left[i];
                 vertices[count * 2 - 1 - i] = right[i];
                 if (i > 0) along += Vector3.Distance(center[i - 1], center[i]);
-                var v = tiles * (total > 0f ? along / total : 0f);
-                uv[i] = new Vector2(0f, v);
-                uv[count * 2 - 1 - i] = new Vector2(1f, v);
+                uv[i] = new Vector2(0f, along);
+                uv[count * 2 - 1 - i] = new Vector2(1f, along);
             }
             for (var i = 0; i < colors.Length; i++) colors[i] = Color.white;
             for (var i = 0; i < count - 1; i++)
@@ -104,6 +100,13 @@ namespace IndoorAr
             mesh.colors = colors;
             mesh.triangles = triangles;
             mesh.RecalculateBounds();
+        }
+
+        internal static float LengthM(IReadOnlyList<Vector3> center)
+        {
+            var length = 0f;
+            for (var i = 1; i < center.Count; i++) length += Vector3.Distance(center[i - 1], center[i]);
+            return length;
         }
 
         /// <summary>True when every segment of the line fits the walk grid at this width.</summary>

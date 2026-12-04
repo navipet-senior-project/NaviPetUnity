@@ -57,7 +57,7 @@ namespace IndoorAr
             }
         }
 
-        // The purple ribbon leads; the arrow is only a reminder when it is out of sight.
+        // The aqua shimmer ribbon leads, with an arrow when the ribbon is out of sight.
         static string RouteTitle(IndoorHudView view)
         {
             if (view.OffRoute) return "You're off the route";

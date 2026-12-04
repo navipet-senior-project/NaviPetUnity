@@ -1,6 +1,6 @@
 // Aqua Splash shimmer current for the indoor route ribbon (#135).
 // The strip builder lays u across the strip (0 to 1) and v along it in route metres; bands flow toward +v.
-// Dashed (stairs, side step, #137) cuts the same shimmer into dashes that stay put along the route.
+// Dashed mode cuts the shimmer into fixed metre intervals on stairs and side steps (#137).
 Shader "NaviPet/RouteShimmer"
 {
     Properties
@@ -73,12 +73,13 @@ Shader "NaviPet/RouteShimmer"
                 float u = input.uv.x;
                 float t = _Time.y;
                 // Phase in radians: one band per _BandSpacing metres, moving toward +v at _FlowSpeed.
-                float phase = (input.uv.y - t * _FlowSpeed) * (TWO_PI / max(_BandSpacing, 0.01));
+                float radiansPerMetre = TWO_PI / max(_BandSpacing, 0.01);
+                float phase = (input.uv.y - t * _FlowSpeed) * radiansPerMetre;
                 float soft = max(_EdgeWidth * 0.4, 1e-4);
                 half edge = smoothstep(_EdgeWidth - soft, _EdgeWidth, u) * smoothstep(_EdgeWidth - soft, _EdgeWidth, 1.0 - u);
                 half band = smoothstep(0.55, 1.0, sin(phase + sin(u * 6.0 + t) * 0.6));
                 // Glints: three per band, drifting at half the band speed.
-                half glint = smoothstep(0.92, 1.0, sin(3.0 * phase + t * _FlowSpeed * (TWO_PI / max(_BandSpacing, 0.01)) * 1.5 + u * 4.0));
+                half glint = smoothstep(0.92, 1.0, sin(3.0 * phase + t * _FlowSpeed * radiansPerMetre * 1.5 + u * 4.0));
                 half3 col = lerp(_WaterColor.rgb, _BandColor.rgb, band * 0.75);
                 col = lerp(col, half3(1, 1, 1), glint * 0.8);
                 col = lerp(_EdgeColor.rgb, col, edge);

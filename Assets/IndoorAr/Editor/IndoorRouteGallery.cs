@@ -60,7 +60,7 @@ body{font:16px system-ui;margin:2rem;background:#151b23;color:#f0f4f9}
 article{margin-bottom:2rem} img{width:min(100%,720px);height:auto} a{color:#b4ddff}
 </style>
 <h1>Indoor route captures</h1>
-<p>Cyan shows the planned route. Purple shows the live floor ribbon. Amber shows the walker. Each floor ends with a first-person walk through the scan mesh with the ribbon, guide arrow and destination pin.</p>
+<p>Cyan shows the planned route. Aqua shimmer shows the live floor ribbon. Amber shows the walker. Each floor ends with a first-person walk through the scan mesh with the ribbon, guide arrow and destination pin.</p>
 ");
                 EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
                 var camera = new GameObject("Gallery camera").AddComponent<Camera>();
