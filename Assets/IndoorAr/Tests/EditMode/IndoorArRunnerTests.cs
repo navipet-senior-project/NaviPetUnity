@@ -2186,6 +2186,46 @@ public class IndoorArRunnerTests
         CollectionAssert.DoesNotContain(Labels(runner), "Use elevator");
     }
 
+    [Test]
+    public void SustainedDriftReplansOnceFromTheCurrentPoseAndKeepsTheTripStepFree()
+    {
+        var (runner, camera, grid) = StartConnectorRoute(stepFree: true);
+        double clock = 0;
+        runner.RouteClock = () => clock;
+        var original = Plan(runner).Route;
+        var onRoute = camera.position;
+        Assert.IsTrue(grid.TryApproach(DoorOf("VEC331"), out var drift));
+        Assert.Greater(Vector3.Distance(original[0], drift), 4f);
+
+        void Frame(double elapsed)
+        {
+            clock += elapsed;
+            Call(runner, "Update");
+        }
+
+        camera.position = drift + Vector3.up * 1.5f;
+        Frame(0d);
+        Frame(1.9d);
+        Assert.AreSame(original, Plan(runner).Route);
+
+        camera.position = onRoute;
+        Frame(.05d);
+        camera.position = drift + Vector3.up * 1.5f;
+        Frame(.05d);
+        Frame(1.9d);
+        Assert.AreSame(original, Plan(runner).Route, "returning to the route resets the hold");
+        Frame(.2d);
+
+        var replacement = Plan(runner).Route;
+        Assert.IsNotNull(replacement);
+        Assert.AreNotSame(original, replacement);
+        Assert.Less(Vector3.Distance(drift, replacement[0]), .5f);
+        Assert.AreEqual(1, Plan(runner).ElevatorLeg?.To);
+        Assert.IsNull(Plan(runner).StairsRoute.Points);
+        Frame(2.1d);
+        Assert.AreSame(replacement, Plan(runner).Route);
+    }
+
     [TestCase("stairs")]
     [TestCase("elevator")]
     public void UnavailableConnectorKeepsCurrentRouteAndExplainsWhy(string unavailable)

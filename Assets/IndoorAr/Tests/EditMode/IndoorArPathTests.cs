@@ -9,6 +9,33 @@ public class IndoorArPathTests
     static readonly string Scan = Resources.Load<TextAsset>("IndoorWalkGrid").text;
     static readonly string Directory = File.ReadAllText("Assets/IndoorNavigation/Data/vec_floors12345.json");
 
+    [Test]
+    public void FourMetresOfDriftRequestsOneReplanStrictlyAfterTwoSeconds()
+    {
+        var tracker = new IndoorArPath.OffRouteTracker();
+        var route = new[] { Vector3.zero, Vector3.forward * 10f };
+        var drift = new Vector3(4f, 1.6f, 5f);
+        Assert.IsFalse(tracker.NeedsReplan(route, drift, 0f));
+        Assert.IsFalse(tracker.NeedsReplan(route, drift, 1.9f));
+        Assert.IsFalse(tracker.NeedsReplan(route, drift, 2f));
+        Assert.IsTrue(tracker.NeedsReplan(route, drift, 2.1f));
+        Assert.IsFalse(tracker.NeedsReplan(route, drift, 4.2f));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void BriefDriftStartsOverAfterReturningWithinThreeMetresOrLosingTheRoute(bool loseRoute)
+    {
+        var tracker = new IndoorArPath.OffRouteTracker();
+        var route = new[] { Vector3.zero, Vector3.forward * 10f };
+        var drift = new Vector3(4f, 1.6f, 5f);
+        Assert.IsFalse(tracker.NeedsReplan(route, drift, 0f));
+        Assert.IsFalse(tracker.NeedsReplan(loseRoute ? null : route, new Vector3(2.9f, 1.6f, 5f), 1.9f));
+        Assert.IsFalse(tracker.NeedsReplan(route, drift, 2f));
+        Assert.IsFalse(tracker.NeedsReplan(route, drift, 3.9f));
+        Assert.IsTrue(tracker.NeedsReplan(route, drift, 4.1f));
+    }
+
     [TestCase("hallway", 1)]
     [TestCase("stairs", 1)]
     [TestCase("stairs", 3)]

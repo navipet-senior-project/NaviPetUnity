@@ -106,6 +106,7 @@ namespace IndoorAr
         internal delegate bool PressureRead(out float hpa, out double capturedAtS);
         internal PressureRead ReadPressure { get; set; } = IndoorArPressure.TryRead;
         internal Func<string, bool> CanLoadScene { get; set; } = Application.CanStreamedLevelBeLoaded;
+        internal Func<double> RouteClock { get; set; } = () => Time.unscaledTimeAsDouble;
         // Platform reachability: interface state only, so a captive portal reads as online and hits the VPS timeout.
         internal Func<bool> NetworkReachable { get; set; } = () => Application.internetReachability != NetworkReachability.NotReachable;
 
@@ -812,8 +813,7 @@ namespace IndoorAr
         void OnSwitchConnector()
         {
             if (OtherConnector is not { } preference) return;
-            var candidate = CreateRoutePlan(preference);
-            if (candidate.Update(_session, CameraInMap()) == null || candidate.FloorChange == null)
+            if (!_plan.TryReplan(_session, CameraInMap(), preference, out var candidate) || candidate.FloorChange == null)
             {
                 _connectorFailureUntil = Time.unscaledTime + ConnectorFailureHoldS;
                 return;
@@ -833,17 +833,20 @@ namespace IndoorAr
         Vector3[] Route(Vector3 cameraInMap)
         {
             var planned = _plan.StartFloor > 0;
-            var route = _plan.Update(_session, cameraInMap);
+            _plan.Update(_session, cameraInMap);
             var trackedFloor = _session.State == IndoorArState.Pinned && ARSession.state == ARSessionState.SessionTracking
                 ? _session.PoseFloor(cameraInMap.y, _floorHeights) : 0;
             _floorArrival.Observe(_plan.StartFloor, trackedFloor,
                 _plan.StartFloor > 0 && trackedFloor > 0 && trackedFloor == _plan.Floor && !_plan.WrongFloor
                     && _plan.FloorChange == null && _plan.ElevatorLeg is not { AwaitingExit: true },
                 arCamera.transform.position, Time.realtimeSinceStartup);
+            var replacement = _plan.ReplanAfterDrift(_session, cameraInMap,
+                trackedFloor > 0 && trackedFloor == _plan.Floor && !_frozenCamera.Frozen && !FindingWayAfterElevator, RouteClock());
+            if (replacement != _plan) ResetRoutePlan(replacement);
             if (!planned && _plan.StartFloor > 0 && !Application.isEditor)
                 Debug.Log($"[IndoorAr] route planned from={_plan.StartFloor} destination={_session.Request.floor} connector="
                     + (_plan.ElevatorLeg != null ? IndoorRoutePlan.Elevator : _plan.StairsRoute.Points != null ? IndoorRoutePlan.Stairs : "door"));
-            return route;
+            return _plan.Route;
         }
 
         string DirectoryJson => _iosOcr != null ? _iosOcr.DirectoryJson : _mlKitOcr != null ? _mlKitOcr.DirectoryJson : null;

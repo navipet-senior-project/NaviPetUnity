@@ -15,6 +15,32 @@ namespace IndoorAr
             distanceM > GuidanceCue.OffRouteM && distanceM < DriftLimitM
             && (grid == null || grid.IsRibbonClear(pose, foot, DriftConnectorWidthM));
 
+        internal sealed class OffRouteTracker
+        {
+            const double ReplanHoldS = 2d;
+            Vector3[] _route;
+            double? _driftSince;
+            bool _requested;
+
+            public bool NeedsReplan(Vector3[] route, Vector3 camera, double now)
+            {
+                var projected = Project(route, camera, false, float.PositiveInfinity, out var foot, out _);
+                var gap = new Vector2(camera.x - foot.x, camera.z - foot.z);
+                var offRoute = projected > 0 && gap.sqrMagnitude > DriftLimitM * DriftLimitM;
+                if (!offRoute || !ReferenceEquals(_route, route))
+                {
+                    _route = route;
+                    _driftSince = null;
+                    _requested = false;
+                }
+                if (!offRoute || _requested) return false;
+
+                _driftSince ??= now;
+                _requested = now > _driftSince.Value + ReplanHoldS;
+                return _requested;
+            }
+        }
+
         public static int Project(Vector3[] points, Vector3 position, bool onStairs, float maxDistanceM, out Vector3 foot, out float along)
         {
             foot = default;

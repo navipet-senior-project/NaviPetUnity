@@ -9,13 +9,15 @@ namespace IndoorAr.Editor.FlowScenarios
     {
         public override string Id => "S18";
         internal override bool CaptureTrimmedRibbon => true;
-        public override string Spec => "#128: the ribbon shortens during a walk and guides back after a 2 m side step";
+        public override string Spec => "#128–129: trim during a walk, guide back at 2 m, re-plan after a sustained 4 m drift";
 
         public override IEnumerable<FlowStep> Steps()
         {
             Vector3[] planned = null;
             double initialDistance = 0;
             Vector3 onRoute = default;
+            Vector3 offRoute = default;
+            Vector3[] replanned = null;
             yield return Start(new FlowStart { Door = "VEC119", Near = "VECelev1", Offset = new Vector3(3f, 0f, 0f) });
             yield return Do("remember the route", d =>
             {
@@ -71,6 +73,41 @@ namespace IndoorAr.Editor.FlowScenarios
             yield return Check("back-on-route", new Expect { RouteLine = true }
                 .And("connector hidden", "False", d => d.Map.GetComponentsInChildren<MeshRenderer>()
                     .Any(r => r.sharedMaterial?.mainTexture?.name == "Side step dashes").ToString()));
+
+            yield return Do("walk 4 m off the route", d =>
+            {
+                var grid = d.Grids[1];
+                for (var radius = 4f; radius <= 6f; radius += .25f)
+                for (var angle = 0; angle < 360; angle += 5)
+                {
+                    var pose = onRoute + Quaternion.Euler(0f, angle, 0f) * Vector3.forward * radius;
+                    IndoorArPath.Project(planned, pose, false, float.PositiveInfinity, out var foot, out _);
+                    var flatPose = new Vector3(pose.x, foot.y, pose.z);
+                    if (Mathf.Abs(Vector3.Distance(flatPose, foot) - 4f) > .05f || !grid.IsWalkableAt(pose)
+                        || !grid.TryCentredRoute(pose, d.Door, out _)) continue;
+                    offRoute = flatPose;
+                    d.Camera.transform.position = d.Map.TransformPoint(pose);
+                    d.Camera.transform.LookAt(d.Map.TransformPoint(foot));
+                    d.Update();
+                    return;
+                }
+                throw new InvalidOperationException("No walkable 4 m drift near the route.");
+            });
+            yield return Advance(1.9f);
+            yield return Check("drift-1-9s", new Expect { RouteFloor = 1 }
+                .And("original plan at 1.9 s", "True", d => ReferenceEquals(planned, d.Plan.Route).ToString()));
+            yield return Advance(.2f);
+            yield return Do("face the new route", d =>
+            {
+                replanned = d.Plan.Route;
+                d.FaceRoute();
+                d.Update();
+            });
+            yield return Advance(2.1f);
+            yield return Check("replanned", new Expect { RouteFloor = 1, RouteLine = true }
+                .And("one new plan from the standing pose", "True", d =>
+                    (replanned != null && !ReferenceEquals(planned, replanned) && ReferenceEquals(replanned, d.Plan.Route)
+                        && Vector3.Distance(replanned[0], offRoute) < .5f).ToString()));
         }
     }
 }

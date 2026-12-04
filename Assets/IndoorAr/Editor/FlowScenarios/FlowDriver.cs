@@ -120,6 +120,7 @@ namespace IndoorAr.Editor.FlowScenarios
 
             ((IEnumerator)Call("Start")).MoveNext();
             Session.PressureClock = () => Clock;
+            Runner.RouteClock = () => Clock;
             Session.OnArSupport(true);
             Localizer.DeferAnswer = start.DeferFirstFix;
             Localizer.Authenticate();
