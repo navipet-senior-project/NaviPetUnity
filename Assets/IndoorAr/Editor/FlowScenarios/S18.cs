@@ -60,7 +60,7 @@ namespace IndoorAr.Editor.FlowScenarios
             yield return Advance(2.5f);
             yield return Check("drift-connector", new Expect { RouteFloor = 1, RouteLine = true, NotTitle = "You're off the route" }
                 .And("connector drawn", "True", d => d.Map.GetComponentsInChildren<MeshRenderer>()
-                    .Any(r => r.enabled && r.sharedMaterial?.mainTexture?.name == "Side step dashes").ToString())
+                    .Any(r => r.enabled && r.sharedMaterial?.name == "Side step dashes").ToString())
                 .And("guiding on the same plan", "True", d =>
                     (d.View.FollowingRoute && ReferenceEquals(planned, d.Plan.Route)).ToString()));
 
@@ -74,7 +74,7 @@ namespace IndoorAr.Editor.FlowScenarios
                 .And("connector hidden", "True", d =>
                 {
                     var connector = d.Map.GetComponentsInChildren<MeshRenderer>(true)
-                        .FirstOrDefault(r => r.sharedMaterial?.mainTexture?.name == "Side step dashes");
+                        .FirstOrDefault(r => r.sharedMaterial?.name == "Side step dashes");
                     return (connector != null && (!connector.enabled || !connector.gameObject.activeInHierarchy)).ToString();
                 }));
 

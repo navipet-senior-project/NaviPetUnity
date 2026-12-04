@@ -5,7 +5,7 @@ using UnityEngine;
 namespace IndoorAr
 {
     /// <summary>
-    /// A purple ribbon along the remaining hallway route and any connected stair flights.
+    /// An Aqua Splash shimmer ribbon along the remaining hallway route and any connected stair flights.
     /// The route is already in the MapSpace frame, so the ribbon is parented to MapSpace and follows its alignment.
     /// It draws only the route it is given: no route, no ribbon.
     /// </summary>
@@ -28,6 +28,8 @@ namespace IndoorAr
         readonly MeshRenderer _renderer;
         readonly Material _material;
         readonly Texture2D _texture;
+        // The stair strip borrows the hallway's material; only the creator destroys it.
+        readonly bool _ownsMaterial;
         readonly Plane[] _frustum = new Plane[6];
         readonly Vector3[] _clipA = new Vector3[MaxClipPoints];
         readonly Vector3[] _clipB = new Vector3[MaxClipPoints];
@@ -81,11 +83,21 @@ namespace IndoorAr
             _object.transform.SetParent(mapSpace, false);
             _mesh = new Mesh { name = "Route path" };
             _material = sharedMaterial;
-            var shader = sharedMaterial == null ? Shader.Find("Sprites/Default") : null; // unlit and alpha blended
-            if (shader != null)
+            _ownsMaterial = sharedMaterial == null;
+            if (_ownsMaterial && dashed)
             {
-                _texture = RibbonTexture(dashed);
-                _material = new Material(shader) { mainTexture = _texture, name = "Route path" };
+                var shader = Shader.Find("Sprites/Default"); // unlit and alpha blended
+                if (shader != null)
+                {
+                    _texture = DashTexture();
+                    _material = new Material(shader) { mainTexture = _texture, name = "Side step dashes" };
+                }
+            }
+            else if (_ownsMaterial)
+            {
+                // Loaded from Resources so device builds include the shader.
+                var shader = Resources.Load<Shader>("RouteShimmer");
+                if (shader != null) _material = new Material(shader) { name = "Route shimmer" };
             }
             _object.AddComponent<MeshFilter>().sharedMesh = _mesh;
             _renderer = _object.AddComponent<MeshRenderer>();
@@ -393,11 +405,8 @@ namespace IndoorAr
             _stairPath?.Dispose();
             Destroy(_object);
             Destroy(_mesh);
-            if (_texture != null)
-            {
-                Destroy(_material);
-                Destroy(_texture);
-            }
+            if (_ownsMaterial) Destroy(_material);
+            Destroy(_texture);
         }
 
         static void Destroy(UnityEngine.Object obj)
@@ -411,12 +420,11 @@ namespace IndoorAr
 
         static bool Finite(float f) => !float.IsNaN(f) && !float.IsInfinity(f);
 
-        // Chevrons point along +v. The sideways step uses the same purple with transparent gaps.
-        static Texture2D RibbonTexture(bool dashed)
+        // The sideways step: purple dashes with transparent gaps along +v.
+        static Texture2D DashTexture()
         {
             const int width = 64, height = 128;
             var body = new Color(.44f, .24f, .95f);
-            var mark = new Color(.88f, .82f, 1f);
             var pixels = new Color32[width * height];
             for (var y = 0; y < height; y++)
                 for (var x = 0; x < width; x++)
@@ -424,15 +432,12 @@ namespace IndoorAr
                     var u = (x + .5f) / width;
                     var v = (y + .5f) / height;
                     var edge = Mathf.Clamp01(Mathf.Min(u, 1f - u) / .12f);
-                    var line = .72f - Mathf.Abs(u - .5f) * .8f;
-                    var chevron = Mathf.Clamp01(1f - (Mathf.Abs(v - line) - .05f) / .035f);
-                    var color = dashed ? body : Color.Lerp(body, mark, chevron);
-                    color.a = dashed ? (v is > .2f and < .8f ? .8f : 0f) * edge
-                        : Mathf.Lerp(.55f, .92f, chevron) * edge;
+                    var color = body;
+                    color.a = (v is > .2f and < .8f ? .8f : 0f) * edge;
                     pixels[y * width + x] = color;
                 }
             var texture = new Texture2D(width, height, TextureFormat.RGBA32, true)
-                { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, anisoLevel = 4, name = dashed ? "Side step dashes" : "Route chevrons" };
+                { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, anisoLevel = 4, name = "Side step dashes" };
             texture.wrapModeV = TextureWrapMode.Repeat;
             texture.SetPixels32(pixels);
             texture.Apply(true);
