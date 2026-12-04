@@ -7,23 +7,31 @@ namespace IndoorAr
         public const float TurnAroundDegrees = 135f;
 
         public static void Apply(IndoorHudView view, string title = null, string detail = null,
-            bool floorBanner = false, bool slowScan = false, bool preferFloorBanner = false)
+            bool floorBanner = false, bool slowScan = false, int? stairLandingFloor = null)
         {
             view.Title = string.IsNullOrEmpty(title) ? TitleText(view, slowScan) : title;
             view.Detail = string.IsNullOrEmpty(detail) ? DetailText(view, slowScan) : detail;
             view.RoomText = view.LocalizeOnly ? "Location check" : RoomLine(view);
-            view.FloorTrendText = preferFloorBanner && floorBanner && view.CurrentFloor > 0 ? null : view.FloorTrend switch
+            view.FloorTrendText = stairLandingFloor is { } landing ? StairsHint(landing, view.Floor) : view.FloorTrend switch
             {
                 IndoorFloorTrend.Up => "Moving up",
                 IndoorFloorTrend.Down => "Moving down",
                 _ => null,
             };
-            view.CurrentFloorText = view.FloorTrendText == null && view.CurrentFloor > 0 ? CurrentFloorLine(view.CurrentFloor) : null;
+            view.CurrentFloorText = view.CurrentFloor > 0 && (stairLandingFloor.HasValue || view.FloorTrendText == null)
+                ? CurrentFloorLine(view.CurrentFloor) : null;
             view.FloorBannerText = floorBanner ? view.CurrentFloorText : null;
         }
 
         /// <summary>The one wording for the user's own floor: "You're on the 3rd floor".</summary>
         public static string CurrentFloorLine(int floor) => "You're on the " + Ordinal(floor) + " floor";
+
+        static string StairsHint(int landingFloor, int destinationFloor)
+        {
+            if (landingFloor <= 0 || destinationFloor <= 0 || landingFloor == destinationFloor) return null;
+            var direction = landingFloor < destinationFloor ? "Keep going up" : "Go back down";
+            return $"{direction} to the {Ordinal(destinationFloor)} floor";
+        }
 
         internal static string WrongElevatorFloorLine(int currentFloor, int targetFloor) =>
             $"This is the {Ordinal(currentFloor)} floor. Take the elevator to the {Ordinal(targetFloor)} floor.";

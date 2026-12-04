@@ -175,6 +175,7 @@ namespace IndoorAr
 
         internal IndoorRoutePlan ReplanAfterDrift(IndoorArSession session, Vector3 camera, bool trackingOnFloor, double now)
         {
+            if (StairLandingFloor > 0 && WrongFloor) return this;
             var hallway = trackingOnFloor && !StairProgress.HasTarget ? Route : null;
             if (!_offRoute.NeedsReplan(hallway, camera, now)) return this;
             if (!TryReplan(session, camera, _preference, out var candidate))

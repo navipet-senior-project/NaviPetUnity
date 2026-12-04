@@ -11,6 +11,7 @@ namespace IndoorAr
         public IndoorWalkGrid Grid;
         public int Floor;
         public int StartFloor;
+        public int StairLandingFloor;
         public bool FloorUnknown;
         public bool WrongFloor;
         public string FloorChange;
@@ -26,6 +27,7 @@ namespace IndoorAr
             Grid = grid;
             Floor = plan.Floor;
             StartFloor = plan.StartFloor;
+            StairLandingFloor = plan.StairLandingFloor;
             FloorUnknown = plan.FloorUnknown;
             WrongFloor = plan.WrongFloor;
             FloorChange = plan.FloorChange;
@@ -254,8 +256,9 @@ namespace IndoorAr
                     : continuing ? "Point at a room sign to recover your position"
                     : leg.Connector == IndoorRoutePlan.Stairs ? "Follow stairs" : "Take the elevator";
             }
-            IndoorHudText.Apply(view, title, detail, frame.FloorBanner, slowScan,
-                preferFloorBanner: frame.State == IndoorArState.Pinned && frame.Leg.Connector == IndoorRoutePlan.Stairs);
+            int? stairLandingFloor = frame.State == IndoorArState.Pinned && frame.Leg.Connector == IndoorRoutePlan.Stairs
+                ? frame.Leg.StairLandingFloor : null;
+            IndoorHudText.Apply(view, title, detail, frame.FloorBanner, slowScan, stairLandingFloor);
         }
 
         static bool NeedsRouteInstruction(IndoorGuidanceFrame frame) => frame.Leg.StartFloor > 0 && !frame.CameraFrozen
