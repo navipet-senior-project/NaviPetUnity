@@ -35,6 +35,7 @@ public sealed class RunnerFakeLocalizer : MonoBehaviour, IIndoorArLocalizer
     public int AuthenticationCalls { get; private set; }
     public int AttemptCount { get; private set; }
     public int LastAttemptId { get; private set; }
+    public MultiSetHint? LastHint { get; private set; }
     public bool DeferAuth;
     public void Authenticate() { AuthenticationCalls++; if (!DeferAuth) Authenticated?.Invoke(); }
     public void CompleteAuth() => Authenticated?.Invoke();
@@ -44,6 +45,7 @@ public sealed class RunnerFakeLocalizer : MonoBehaviour, IIndoorArLocalizer
     public void Localize()
     {
         LastAttemptId = ++AttemptCount;
+        LastHint = HintProvider?.Invoke();
         AttemptStarted?.Invoke(LastAttemptId);
         if (DeferAnswer) return;
         if (Succeed) CompleteLocalized(0.73f);
@@ -2409,6 +2411,28 @@ public class IndoorArRunnerTests
 
     [TestCase(true)]
     [TestCase(false)]
+    public void ImOnFloorTapHintsTheTargetLobbyPinAndFloorBand(bool up)
+    {
+        var (runner, _, localizer, to) = ElevatorLegStart(up);
+        var exitMarker = Plan(runner).ElevatorLeg.ExitMarker;
+        var floorY = Plan(runner).DestinationGrid.FloorY;
+        localizer.DeferAnswer = true;
+        Call(runner, "UpdateHud");
+
+        TapConnector(runner, $"I'm on Floor {to}");
+
+        Assert.AreEqual(1, localizer.ElevatorExitCalls);
+        var hint = localizer.LastHint;
+        Assert.IsTrue(hint.HasValue, "the background request sends an exit hint");
+        Assert.AreEqual(exitMarker, hint.Value.Position);
+        Assert.AreEqual(5, hint.Value.PositionRadiusM);
+        Assert.AreEqual(floorY - .3f, hint.Value.MinY);
+        Assert.AreEqual(floorY + 3.3f, hint.Value.MaxY);
+        Assert.AreEqual(IndoorArDiagnostics.LocalizationHint.ElevatorExit, hint.Value.PositionKind);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
     public void ImOnFloorTapShowsTheExitRouteAtTheLobbyPinWhileLocalizingInBackground(bool up)
     {
         var (runner, session, localizer, to) = ElevatorLegStart(up);
@@ -2559,9 +2583,16 @@ public class IndoorArRunnerTests
     {
         var exit = AtElevatorExit(signsCanPose: false, online: true);
         CollectionAssert.Contains(Labels(exit.Runner), "I'm on Floor 5");
+        Assert.AreEqual(15, exit.Inner.LastHint?.PositionRadiusM, "the automatic request uses the sign hint");
+        var dropped = exit.Inner.DropFallbackCalls;
+
         TapConnector(exit.Runner, "I'm on Floor 5");
+
         AssertExitPathDrawn(exit);
-        Assert.AreEqual(1, exit.Inner.ElevatorExitCalls, "the existing exit request already refines the tap");
+        Assert.AreEqual(dropped + 1, exit.Inner.DropFallbackCalls, "the tap supersedes the automatic request");
+        Assert.AreEqual(2, exit.Inner.ElevatorExitCalls, "the tap starts a new request with the lobby hint");
+        Assert.AreEqual(Plan(exit.Runner).ElevatorLeg.ExitMarker, exit.Inner.LastHint?.Position);
+        Assert.AreEqual(5, exit.Inner.LastHint?.PositionRadiusM);
     }
 
     static void BeginElevatorPressureTravel(IndoorArRunner runner, IndoorArSession session)

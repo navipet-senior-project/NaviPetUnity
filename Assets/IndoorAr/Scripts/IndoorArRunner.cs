@@ -77,6 +77,8 @@ namespace IndoorAr
         float _connectorFailureUntil;
         IndoorStairsLeg _stairs;
         IndoorRoutePlan _plan;
+        // Limit the exit check to frames near the lobby pin.
+        const int ElevatorExitHintRadiusM = 5;
         bool _elevatorExitPending;
         bool _elevatorExitRequestOutstanding;
         bool _refiningElevatorExit;
@@ -628,10 +630,13 @@ namespace IndoorAr
         bool NeedsElevatorExitFix() => _plan?.ElevatorLeg is { AwaitingExit: true } elevator
             && _session.Fusion.TryHint(_session.PressureClock(), out var floor, out _) && floor == elevator.To;
 
-        // Every MultiSet request (first and relocalizations) asks the session.
         MultiSetHint? FloorHint()
         {
             if (_session == null) return null;
+            if (_refiningElevatorExit && _elevatorExitRequestOutstanding
+                && _plan?.ElevatorLeg is { } elevator && Grid(elevator.To) is { } exitGrid)
+                return new MultiSetHint(exitGrid.FloorY, elevator.ExitMarker, ElevatorExitHintRadiusM,
+                    IndoorArDiagnostics.LocalizationHint.ElevatorExit);
             var floor = _session.HintFloor(out var position);
             var grid = floor is >= IndoorFloorFusion.MinFloor and <= IndoorFloorFusion.MaxFloor ? Grid(floor) : null;
             return grid == null ? null : new MultiSetHint(grid.FloorY, position);
@@ -1026,8 +1031,12 @@ namespace IndoorAr
             var barometer = _session.Fusion.SettledBarometerFloor(_session.PressureClock());
             if (barometer > 0 && barometer != elevator.To)
                 Debug.Log($"[IndoorAr] elevator exit tap floor={elevator.To} barometer={barometer}");
-            if (!_elevatorExitRequestOutstanding && _session.State == IndoorArState.Localizing)
+            if (_session.State == IndoorArState.Localizing)
+            {
+                // A request started before the tap may carry a sign hint or no hint.
                 _localizer.DropQueuedFallback();
+                _elevatorExitRequestOutstanding = false;
+            }
             elevator.ConfirmExit();
             _elevatorExitPending = false;
             _refiningElevatorExit = true;

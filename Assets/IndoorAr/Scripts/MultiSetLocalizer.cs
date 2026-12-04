@@ -11,8 +11,7 @@ using UnityEngine.XR.ARFoundation;
 namespace IndoorAr
 {
     /// <summary>
-    /// Height band a MultiSet request may be narrowed to, from fused floor evidence for floors 1-5, plus the sign's
-    /// position for a directory sign.
+    /// Height band a MultiSet request may be narrowed to for floors 1-5, plus a search area around a sign or elevator exit.
     /// The Y band is in the MapSet frame: <see cref="BandBelowM"/> under the floor surface to <see cref="BandAboveM"/>
     /// above it. Measured on this building's mesh (portal, one pass): floor-to-floor slab spacing 3.91-4.32 m, so the
     /// top sits at least 0.6 m below the next slab. That is NOT a measured ceiling: the mesh has none, and the 3.3 m
@@ -27,20 +26,23 @@ namespace IndoorAr
         public const float BandBelowM = 0.3f;
         public const float BandAboveM = 3.3f;
 
-        /// <summary>Search radius around <see cref="Position"/>.</summary>
-        public const int PositionRadiusM = IndoorFloorFusion.SignHintRadiusM;
-
-        public MultiSetHint(float floorY, Vector3? position = null)
+        public MultiSetHint(float floorY, Vector3? position = null, int positionRadiusM = IndoorFloorFusion.SignHintRadiusM,
+            IndoorArDiagnostics.LocalizationHint positionKind = IndoorArDiagnostics.LocalizationHint.HeightAndPosition)
         {
             MinY = floorY - BandBelowM;
             MaxY = floorY + BandAboveM;
             Position = position;
+            PositionRadiusM = positionRadiusM;
+            PositionKind = positionKind;
         }
 
         public float MinY { get; }
         public float MaxY { get; }
-        /// <summary>Sign position in the MapSet frame, or null for a band-only hint.</summary>
+        /// <summary>Search center in the MapSet frame, or null for a band-only hint.</summary>
         public Vector3? Position { get; }
+        /// <summary>Search radius around <see cref="Position"/>.</summary>
+        public int PositionRadiusM { get; }
+        public IndoorArDiagnostics.LocalizationHint PositionKind { get; }
     }
 
     /// <summary>
@@ -311,11 +313,11 @@ namespace IndoorAr
                     ? string.Format(CultureInfo.InvariantCulture, "{0:0.##},{1:0.##},{2:0.##}", at.x, at.y, at.z)
                     : "");
                 // The radius only applies with a position (SDK tooltip), so the inspector value can stay otherwise.
-                if (position.HasValue) HintRadiusField.SetValue(manager, MultiSetHint.PositionRadiusM);
+                if (position.HasValue) HintRadiusField.SetValue(manager, hint.Value.PositionRadiusM);
             }
             if (!hint.HasValue) return null;
             return position.HasValue
-                ? IndoorArDiagnostics.LocalizationHint.HeightAndPosition
+                ? hint.Value.PositionKind
                 : IndoorArDiagnostics.LocalizationHint.Height;
         }
 
