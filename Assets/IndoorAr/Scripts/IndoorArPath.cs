@@ -8,6 +8,45 @@ namespace IndoorAr
         const float MinRunM = 1.5f;
         const float EndpointJoinM = 1.5f;
 
+        internal const float DriftLimitM = 3f;
+        internal const float DriftConnectorWidthM = .12f;
+
+        public static bool CanConnect(Vector3 pose, Vector3 foot, float distanceM, IndoorWalkGrid grid) =>
+            distanceM > GuidanceCue.OffRouteM && distanceM < DriftLimitM
+            && (grid == null || grid.IsRibbonClear(pose, foot, DriftConnectorWidthM));
+
+        public static int Project(Vector3[] points, Vector3 position, bool onStairs, float maxDistanceM, out Vector3 foot, out float along)
+        {
+            foot = default;
+            along = 0f;
+            if (points == null || points.Length < 2 || !float.IsFinite(position.x)
+                || !float.IsFinite(position.y) || !float.IsFinite(position.z)) return 0;
+
+            if (!onStairs) position.y = 0f;
+            var legEnd = 0;
+            var best = onStairs ? maxDistanceM * maxDistanceM : float.PositiveInfinity;
+            for (var i = 1; i < points.Length; i++)
+            {
+                var start = points[i - 1];
+                var end = points[i];
+                if (!onStairs) start.y = end.y = 0f;
+                var segment = end - start;
+                var lengthSquared = segment.sqrMagnitude;
+                if (onStairs && lengthSquared < 1e-6f) continue;
+                var t = lengthSquared > 0f ? Vector3.Dot(position - start, segment) / lengthSquared : float.NegativeInfinity;
+                var point = start + segment * Mathf.Clamp01(t);
+                var distance = (position - point).sqrMagnitude;
+                // On a hallway tie, advance at the shared waypoint. Stairs keep the earlier projection.
+                if (!float.IsFinite(distance) || (onStairs ? distance >= best : distance > best)) continue;
+                best = distance;
+                legEnd = i;
+                foot = point;
+                along = t;
+            }
+            if (!onStairs && legEnd > 0) foot.y = points[legEnd].y;
+            return legEnd;
+        }
+
         public static Vector3[] Centre(IndoorWalkGrid grid, IReadOnlyList<Vector2Int> cells, Vector3 from, Vector3 to)
         {
             var path = new List<Vector3>();

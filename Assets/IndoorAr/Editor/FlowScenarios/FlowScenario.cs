@@ -16,6 +16,7 @@ namespace IndoorAr.Editor.FlowScenarios
         public abstract string Id { get; }
         /// <summary>Spec ref and one-line intent, e.g. "#113 up ride 1->3, tap".</summary>
         public abstract string Spec { get; }
+        internal virtual bool CaptureTrimmedRibbon => false;
         /// <summary>The steps in order. Each <see cref="Check"/> is one checkpoint (assert + capture).</summary>
         public abstract IEnumerable<FlowStep> Steps();
 

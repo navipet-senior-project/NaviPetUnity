@@ -5,7 +5,7 @@ using UnityEngine;
 namespace IndoorAr
 {
     /// <summary>
-    /// A purple ribbon along the current hallway leg, the next turn and any connected stair flights.
+    /// A purple ribbon along the remaining hallway route and any connected stair flights.
     /// The route is already in the MapSpace frame, so the ribbon is parented to MapSpace and follows its alignment.
     /// It draws only the route it is given: no route, no ribbon.
     /// </summary>
@@ -15,8 +15,6 @@ namespace IndoorAr
         // Above the scan mesh's uneven floor, so the ribbon reads as one strip.
         public const float LiftM = .07f;
         public const float TileM = 1f;
-        const float TurnPreviewM = 3f;
-        const float SideStepThresholdM = .5f;
         const float DashTileM = .35f;
         // A ribbon counts as on screen only when the path covers about this share of the view; a clipped sliver still needs the arrow.
         const float VisibleScreenShare = .05f;
@@ -39,19 +37,15 @@ namespace IndoorAr
         Vector3[] _lifted = Array.Empty<Vector3>();
         Vector3[] _builtCenter = Array.Empty<Vector3>();
         float _builtTileM;
-        // The hallway shape only changes when its inputs do, so an unchanged frame reuses the same centreline.
+        // Bends ahead stay fixed while the projected foot advances along the same leg.
         readonly List<Vector3> _hallwayShape = new List<Vector3>();
+        readonly List<Vector3> _hallTail = new List<Vector3>();
         readonly Vector3[] _straight = new Vector3[2];
-        bool _hallwayCached;
-        bool _hallHasFollowing;
-        bool _hallTurning;
-        Vector3 _hallLegBefore;
+        Vector3[] _hallRoute;
+        Vector3[] _hallArc;
         Vector3 _hallFoot;
-        Vector3 _hallCorner;
-        Vector3 _hallFollowing;
-        Vector3? _hallStairDir;
-        Vector3? _hallTrim;
-        float _hallRadius;
+        int _hallLegEnd;
+        Vector3? _hallStairTrim;
         IndoorWalkGrid _hallGrid;
         Vector3[] _hallStairs;
         readonly bool _dashed;
@@ -105,6 +99,7 @@ namespace IndoorAr
         public void Place(Vector3 start, Vector3 end, IndoorWalkGrid grid = null)
         {
             HideHallwayExtras();
+            _hallRoute = null;
             if (Finite(start)) start.y = end.y;
             PlaceStraight(start, end, grid);
         }
@@ -119,69 +114,78 @@ namespace IndoorAr
 
             var route = progress.Points;
             var next = progress.LegEndIndex;
-            var corner = route[next];
             var foot = progress.Foot;
-            // Keep the approach connected when the shared target advances around the corner.
-            var turning = progress.WaypointIndex > next;
-            // The radius is capped by the whole incoming leg, not by the shrinking distance to the corner,
-            // so the bend holds its size while the walker approaches and only the arc start moves along.
-            var legBefore = next > 0 ? route[next - 1] : foot;
-            legBefore.y = corner.y;
-            var hasFollowing = next + 1 < route.Length;
-            var following = hasFollowing ? route[next + 1] : corner;
-            following.y = corner.y;
+            var changedLeg = !ReferenceEquals(_hallRoute, route) || _hallLegEnd != next
+                || !ReferenceEquals(_hallGrid, grid) || !ReferenceEquals(_hallStairs, _stairs);
+            if (changedLeg) PrepareHallway(route, next, grid);
+            _stairsTrim = _hallStairTrim;
 
-            // The hallway joins the surveyed stairs with the same bend, so the two ribbons share an edge.
-            var stairDir = StairBend(corner, next, route.Length);
-            if (HallwayUnchanged(legBefore, foot, corner, following, hasFollowing, stairDir, turning, grid))
+            if (changedLeg || !_object.activeSelf || (_hallFoot - foot).sqrMagnitude > RebuildEpsilonM * RebuildEpsilonM)
             {
-                _stairsTrim = _hallTrim;
-                CornerRadiusM = _hallRadius;
-            }
-            else
-            {
-                _stairsTrim = null;
-                var shape = _hallwayShape;
-                shape.Clear();
-                shape.Add(foot);
-                var radius = 0f;
-                if (stairDir.HasValue)
-                    _stairsTrim = AppendCorner(shape, legBefore, foot, corner, stairDir.Value, 0f, grid, out radius);
-                else if (hasFollowing)
-                {
-                    var leg = following - corner;
-                    var ahead = turning ? leg.magnitude : Mathf.Min(TurnPreviewM, leg.magnitude);
-                    AppendCorner(shape, legBefore, foot, corner, following, ahead, grid, out radius);
-                }
-                else shape.Add(corner);
-                CornerRadiusM = radius;
-                _hallwayCached = true;
-                _hallLegBefore = legBefore;
                 _hallFoot = foot;
-                _hallCorner = corner;
-                _hallFollowing = following;
-                _hallHasFollowing = hasFollowing;
-                _hallTurning = turning;
-                _hallStairDir = stairDir;
-                _hallTrim = _stairsTrim;
-                _hallRadius = radius;
-                _hallGrid = grid;
-                _hallStairs = _stairs;
+                _hallwayShape.Clear();
+                _hallwayShape.Add(foot);
+                if (_hallArc != null)
+                {
+                    var enter = (route[next] - route[next - 1]).normalized;
+                    foreach (var point in _hallArc)
+                        if (Vector3.Dot(point - foot, enter) >= 0f) _hallwayShape.Add(point);
+                }
+                _hallwayShape.AddRange(_hallTail);
+                PlaceStrip(_hallwayShape, TileM);
             }
-            PlaceStrip(_hallwayShape, TileM);
 
-            if (progress.WithinLeg && progress.OffRouteDistanceM > SideStepThresholdM)
+            if (progress.HasDriftConnector)
             {
                 _sideStep ??= new IndoorRoutePath(_object.transform.parent, null, dashed: true);
-                camera.y = corner.y;
-                _sideStep.PlaceStraight(camera, foot, grid);
+                camera.y = foot.y;
+                _sideStep.PlaceStraight(camera, foot, null);
             }
             else _sideStep?.HideHallway();
+        }
+
+        void PrepareHallway(Vector3[] route, int next, IndoorWalkGrid grid)
+        {
+            _hallRoute = route;
+            _hallLegEnd = next;
+            _hallGrid = grid;
+            _hallStairs = _stairs;
+            _hallStairTrim = null;
+            _hallArc = null;
+            _hallTail.Clear();
+            CornerRadiusM = 0f;
+
+            for (var i = next; i < route.Length; i++)
+            {
+                var corner = route[i];
+                var before = route[i - 1];
+                var stairDir = StairBend(corner, i, route.Length);
+                Vector3? after = stairDir ?? (i + 1 < route.Length ? route[i + 1] : null);
+                Vector3[] arc = null;
+                if (after.HasValue)
+                {
+                    before.y = corner.y;
+                    var following = after.Value;
+                    following.y = corner.y;
+                    var radius = IndoorRouteRibbon.FitRadius(before, corner, following, grid, WidthM);
+                    arc = IndoorRouteRibbon.Fillet(before, corner, following, radius);
+                    if (i == next) CornerRadiusM = radius;
+                }
+
+                if (arc == null) _hallTail.Add(corner);
+                else if (i == next) _hallArc = arc;
+                else _hallTail.AddRange(arc);
+
+                if (!stairDir.HasValue) continue;
+                _hallStairTrim = arc?[^1];
+                break;
+            }
         }
 
         public void PlaceSlope(Vector3 start, Vector3 end)
         {
             HideHallwayExtras();
+            _hallRoute = null;
             PlaceStraight(start, end, null);
         }
 
@@ -254,7 +258,8 @@ namespace IndoorAr
             for (var i = 0; i < _center.Count; i++) _lifted[i] = _center[i] + Vector3.up * LiftM;
             _object.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
             _object.transform.localScale = Vector3.one;
-            IndoorRouteRibbon.BuildStrip(_mesh, _lifted, WidthM, tileM, out _left, out _right);
+            var width = _dashed ? IndoorArPath.DriftConnectorWidthM : WidthM;
+            IndoorRouteRibbon.BuildStrip(_mesh, _lifted, width, tileM, out _left, out _right);
             RebuildCount++;
             if (!_object.activeSelf) _object.SetActive(true);
             return true;
@@ -275,55 +280,10 @@ namespace IndoorAr
             return false;
         }
 
-        // True while the hallway's foot and corner sit inside the rebuild tolerance, so the fillet need not be recomputed.
-        bool HallwayUnchanged(Vector3 legBefore, Vector3 foot, Vector3 corner, Vector3 following, bool hasFollowing,
-            Vector3? stairDir, bool turning, IndoorWalkGrid grid)
-        {
-            static bool WithinTolerance(Vector3 a, Vector3 b) =>
-                (a - b).sqrMagnitude <= RebuildEpsilonM * RebuildEpsilonM;
-            if (!_hallwayCached || _hallTurning != turning || _hallHasFollowing != hasFollowing
-                || !ReferenceEquals(_hallGrid, grid) || !ReferenceEquals(_hallStairs, _stairs)) return false;
-            if (!WithinTolerance(_hallLegBefore, legBefore) || !WithinTolerance(_hallFoot, foot)
-                || !WithinTolerance(_hallCorner, corner) || !WithinTolerance(_hallFollowing, following)
-                || _hallStairDir.HasValue != stairDir.HasValue) return false;
-            return !stairDir.HasValue || WithinTolerance(_hallStairDir.Value, stairDir.Value);
-        }
-
-        // Returns the bend's end on the outgoing leg, or null when the corner had to stay sharp.
-        // before is the previous waypoint: the full incoming leg keeps the radius steady as the foot advances.
-        static Vector3? AppendCorner(List<Vector3> shape, Vector3 before, Vector3 foot, Vector3 corner, Vector3 after,
-            float aheadM, IndoorWalkGrid grid, out float radius)
-        {
-            radius = IndoorRouteRibbon.FitRadius(before, corner, after, grid, WidthM);
-            var arc = radius > 0f ? IndoorRouteRibbon.Fillet(before, corner, after, radius) : null;
-            if (arc == null) shape.Add(corner);
-            else
-            {
-                // Once the walker stands inside the bend the arc starts behind the foot: keep only the part ahead.
-                var enter = (corner - before).normalized;
-                var first = 0;
-                while (first < arc.Length && Vector3.Dot(arc[first] - foot, enter) < 0f) first++;
-                if (first == arc.Length) first = arc.Length - 1;
-                for (var i = first; i < arc.Length; i++) shape.Add(arc[i]);
-            }
-
-            var outgoing = after - corner;
-            var length = outgoing.magnitude;
-            if (length < 1e-4f) return null;
-            outgoing /= length;
-            var start = arc == null ? 0f : Mathf.Max(0f, Vector3.Dot(arc[arc.Length - 1] - corner, outgoing));
-            if (aheadM > 0f)
-            {
-                var end = Mathf.Min(Mathf.Max(aheadM, start), length);
-                if (end > start + 1e-3f) shape.Add(corner + outgoing * end);
-            }
-            return arc?[arc.Length - 1];
-        }
-
         // The flat stair heading when the route ends at the stair start, so the bend hands over to the stair ribbon.
         Vector3? StairBend(Vector3 corner, int next, int routeLength)
         {
-            if (next + 1 != routeLength - 1 || _stairs is not { Length: >= 2 }) return null;
+            if (next < routeLength - 2 || _stairs is not { Length: >= 2 }) return null;
             if (Vector3.Distance(_stairs[0], corner) > 1e-3f) return null;
             var direction = _stairs[1] - corner;
             direction.y = 0f;

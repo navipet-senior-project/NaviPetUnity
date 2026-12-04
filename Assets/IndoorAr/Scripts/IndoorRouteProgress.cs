@@ -14,7 +14,7 @@ namespace IndoorAr
         public readonly Vector3 Foot;
         public readonly float OffRouteDistanceM;
         public readonly float RemainingDistanceM;
-        public readonly bool WithinLeg;
+        public readonly bool HasDriftConnector;
         public readonly bool OnStairs;
         public readonly int WaypointIndex;
         public readonly Vector3 ArrowOrigin;
@@ -22,14 +22,14 @@ namespace IndoorAr
         public bool HasTarget => WaypointIndex > 0;
         public Vector3 NextTarget => Points[WaypointIndex];
 
-        IndoorRouteProgress(Vector3[] points, int legEnd, Vector3 foot, Vector3 camera, float along,
+        IndoorRouteProgress(Vector3[] points, int legEnd, Vector3 foot, Vector3 camera, bool hasDriftConnector,
             bool onStairs, int waypoint, Vector3 arrowOrigin)
         {
             Points = points;
             LegEndIndex = legEnd;
             Foot = foot;
             OffRouteDistanceM = HorizontalDistanceM(camera, foot);
-            WithinLeg = along is >= 0f and <= 1f;
+            HasDriftConnector = hasDriftConnector;
             OnStairs = onStairs;
             WaypointIndex = waypoint;
             ArrowOrigin = arrowOrigin;
@@ -44,20 +44,22 @@ namespace IndoorAr
         {
             var origin = camera;
             if (grid != null && !grid.IsWalkableAt(camera) && !grid.TryApproach(camera, out origin)) return default;
-            var legEnd = Project(points, camera, false, out var foot, out var along);
-            if (legEnd == 0 || grid != null && !grid.LineIsClear(origin, points[legEnd])) return default;
+            var legEnd = IndoorArPath.Project(points, camera, false, float.PositiveInfinity, out var foot, out _);
+            if (legEnd == 0) return default;
+            var connector = IndoorArPath.CanConnect(camera, foot, HorizontalDistanceM(camera, foot), grid);
+            if (!connector && grid != null && !grid.LineIsClear(origin, points[legEnd])) return default;
 
             var waypoint = legEnd;
             if (grid != null && legEnd < points.Length - 1 && HorizontalDistanceM(camera, points[legEnd]) <= lookAhead
                 && grid.LineIsClear(origin, points[legEnd + 1])) waypoint++;
-            return new IndoorRouteProgress(points, legEnd, foot, camera, along, false, waypoint, origin);
+            return new IndoorRouteProgress(points, legEnd, foot, camera, connector, false, waypoint, origin);
         }
 
         public static IndoorRouteProgress Stairs(Vector3[] points, Vector3 camera)
         {
             // Match at foot height so stacked or parallel flights do not steal progress.
             var feet = camera - Vector3.up * EyeHeightM;
-            var legEnd = Project(points, feet, true, out var foot, out var along);
+            var legEnd = IndoorArPath.Project(points, feet, true, StairReachM, out var foot, out var along);
             if (legEnd == 0) return default;
 
             var last = points.Length - 1;
@@ -65,39 +67,7 @@ namespace IndoorAr
                 || legEnd == last && (along >= 1f || HorizontalDistanceM(feet, points[last]) < LandingReachM)) return default;
 
             var waypoint = along > .9f && legEnd < last ? legEnd + 1 : legEnd;
-            return new IndoorRouteProgress(points, legEnd, foot, camera, along, true, waypoint, points[waypoint - 1]);
-        }
-
-        static int Project(Vector3[] points, Vector3 position, bool onStairs, out Vector3 foot, out float along)
-        {
-            foot = default;
-            along = 0f;
-            if (points == null || points.Length < 2 || !float.IsFinite(position.x)
-                || !float.IsFinite(position.y) || !float.IsFinite(position.z)) return 0;
-
-            if (!onStairs) position.y = 0f;
-            var legEnd = 0;
-            var best = onStairs ? StairReachM * StairReachM : float.PositiveInfinity;
-            for (var i = 1; i < points.Length; i++)
-            {
-                var start = points[i - 1];
-                var end = points[i];
-                if (!onStairs) start.y = end.y = 0f;
-                var segment = end - start;
-                var lengthSquared = segment.sqrMagnitude;
-                if (onStairs && lengthSquared < 1e-6f) continue;
-                var t = lengthSquared > 0f ? Vector3.Dot(position - start, segment) / lengthSquared : float.NegativeInfinity;
-                var point = start + segment * Mathf.Clamp01(t);
-                var distance = (position - point).sqrMagnitude;
-                // On a hallway tie, advance at the shared waypoint. Stairs keep the earlier projection.
-                if (!float.IsFinite(distance) || (onStairs ? distance >= best : distance > best)) continue;
-                best = distance;
-                legEnd = i;
-                foot = point;
-                along = t;
-            }
-            if (!onStairs && legEnd > 0) foot.y = points[legEnd].y;
-            return legEnd;
+            return new IndoorRouteProgress(points, legEnd, foot, camera, false, true, waypoint, points[waypoint - 1]);
         }
 
         static float HorizontalDistanceM(Vector3 a, Vector3 b) => new Vector2(a.x - b.x, a.z - b.z).magnitude;
