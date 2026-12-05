@@ -69,6 +69,7 @@ namespace IndoorAr
         const float SignRecoveryCooldownS = 5f;
         IndoorSignTracker _signs;
         (int Floor, string Room, float SeenAt) _recoverySign;
+        bool _signRecoveryPending;
         (int Floor, string Plate) _conflictingPlate;
         int _acceptedPoseFloor;
         // Floor hint captured when MultiSet dispatches, before evidence can change in flight.
@@ -208,6 +209,7 @@ namespace IndoorAr
             _slowHoldLeft = 0f;
             _signs = new IndoorSignTracker();
             _recoverySign = default;
+            _signRecoveryPending = false;
             _conflictingPlate = default;
             _acceptedPoseFloor = 0;
             _nextSignRecoveryAt = 0f;
@@ -545,7 +547,10 @@ namespace IndoorAr
             var wasLocalizing = _session.State == IndoorArState.Localizing;
             _session.OnLocalized(confidence);
             if (wasLocalizing && _session.State == IndoorArState.Pinned)
+            {
+                _signRecoveryPending = false;
                 _acceptedPoseFloor = _session.PoseFloor(cameraInMap.y, _floorHeights);
+            }
             if (_session.State == IndoorArState.Pinned) _elevatorTrackingLost = false;
             if (wasPinned && wasLocalizing && _session.State == IndoorArState.Pinned)
             {
@@ -659,6 +664,7 @@ namespace IndoorAr
                     _recoverySign = (floor, room?.Id, now);
                     _nextSignRecoveryAt = now + SignRecoveryCooldownS;
                     ResetRoutePlan();
+                    _signRecoveryPending = true;
                     _session.OnTrackingLost();
                 }
             }
@@ -772,10 +778,11 @@ namespace IndoorAr
                 return decision.Kind == RefinementAction.AllowPose;
             }
             if (_session.State == IndoorArState.Pinned && _startHeadingAttempt.HasValue)
-                return IsStartHeadingCorrection(candidateMapSpace.rotation, cameraInMap, confidence);
+                return AllowsRepin(candidateMapSpace.rotation, cameraInMap, confidence, startHeadingCheck: true);
             if (_session.State != IndoorArState.Localizing) return false;
             if (_elevatorExitPending && (!NetworkReachable()
                 || _session.PoseFloor(cameraInMap.y, _floorHeights) != _plan.ElevatorLeg.To)) return false;
+            if (_signRecoveryPending) return AllowsRepin(candidateMapSpace.rotation, cameraInMap, confidence);
             if (!_session.WasPinned)
             {
                 var poseFloor = _session.PoseFloor(cameraInMap.y, _floorHeights);
@@ -810,16 +817,25 @@ namespace IndoorAr
                     && Quaternion.Angle(held.Value.Rotation, candidate.rotation) <= StartAgreementMaxTurnDeg);
         }
 
-        bool IsStartHeadingCorrection(Quaternion rotation, Vector3 cameraInMap, float? confidence)
+        bool AllowsRepin(Quaternion rotation, Vector3 cameraInMap, float? confidence, bool startHeadingCheck = false)
         {
             var before = CameraInMap();
-            var floor = _startPose.Value.Floor;
-            return floor == _dispatchedHintFloor
-                && floor == _session.PoseFloor(before.y, _floorHeights)
-                && floor == _session.PoseFloor(cameraInMap.y, _floorHeights)
-                && IndoorFloorRefinement.CanOverridePoseGate(confidence, Vector3.Distance(before, cameraInMap))
-                && Quaternion.Angle(_localizer.MapSpace.rotation, rotation) > StartFlipMinTurnDeg
-                && !RejectMultiSetFloorConflict(cameraInMap);
+            var currentFloor = _session.PoseFloor(before.y, _floorHeights);
+            var poseFloor = _session.PoseFloor(cameraInMap.y, _floorHeights);
+            var barometerFloor = _session.SettledBarometerFloor;
+            var shiftM = Vector3.Distance(before, cameraInMap);
+            var turnDeg = Quaternion.Angle(_localizer.MapSpace.rotation, rotation);
+            var disagreesWithBoth = currentFloor > 0 && barometerFloor > 0
+                && poseFloor != currentFloor && poseFloor != barometerFloor;
+            var leftStartFloor = startHeadingCheck && (_dispatchedHintFloor != _startPose.Value.Floor
+                || currentFloor != _dispatchedHintFloor || poseFloor != currentFloor);
+            if (!IndoorFloorRefinement.PassesPoseGate(confidence, shiftM, turnDeg, out _)
+                || disagreesWithBoth || leftStartFloor || RejectMultiSetFloorConflict(cameraInMap))
+            {
+                Diag(IndoorArDiagnostics.RepinRejectedLine(confidence, shiftM, turnDeg, poseFloor));
+                return false;
+            }
+            return !startHeadingCheck || turnDeg > StartFlipMinTurnDeg;
         }
 
         // Poses the map from a sign validated on this device. Logs the status and solve time, never the pose.
@@ -1250,6 +1266,7 @@ namespace IndoorAr
         void SnapFloorExit(int targetFloor, bool automatic)
         {
             CancelStartHeadingCheck();
+            _signRecoveryPending = false;
             var elevator = _plan.ElevatorLeg;
             var stairs = elevator == null;
             var exit = elevator?.ExitMarker ?? _plan.StairsRoute.Points[^1];

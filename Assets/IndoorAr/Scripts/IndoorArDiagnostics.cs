@@ -221,6 +221,10 @@ namespace IndoorAr
         public static string RepinJumpLine(float shiftM, float turnDeg) =>
             $"[IndoorAr] re-pin jump shiftM={Number(shiftM, "0.00")} turnDeg={Number(turnDeg, "0.0")}";
 
+        internal static string RepinRejectedLine(float? confidence, float shiftM, float turnDeg, int floor) =>
+            $"[IndoorAr] re-pin rejected confidence={Format(confidence, "0.00")} shiftM={Number(shiftM, "0.00")}"
+            + $" turnDeg={Number(turnDeg, "0.0")} floor={FloorName(floor)}";
+
         // ---- #146: floor-change traceability -------------------------------------------------------------------
 
         /// <summary>Stairwell chosen for a stairs route and why, never where it is.</summary>

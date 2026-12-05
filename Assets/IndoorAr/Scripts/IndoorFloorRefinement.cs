@@ -10,13 +10,13 @@ namespace IndoorAr
         // Weak matches in similar hallways can misplace both the first fix and an exit refinement.
         internal const float MultiSetMinConfidence = .6f;
         // Keep the refinement near the placement the user confirmed at the lobby pin.
-        const float ElevatorExitMaxShiftM = 5f;
+        const float PoseMaxShiftM = 5f;
         // Reject turns that could point guidance down the wrong hallway.
-        const float ElevatorExitMaxTurnDeg = 20f;
+        const float PoseMaxTurnDeg = 20f;
         // A very sure match may fix a heading the tap kept wrong (Walk 1: 0.93 at 180°), so it skips the turn gate.
-        internal const float ElevatorExitOverrideConfidence = .9f;
+        const float PoseOverrideConfidence = .9f;
         // The override still keeps the pose near the lobby the user confirmed.
-        const float ElevatorExitOverrideMaxShiftM = 10f;
+        const float PoseOverrideMaxShiftM = 10f;
         // Give a failed or rejected exit check time to see a new frame before asking again.
         const float ElevatorExitRetryS = 3f;
 
@@ -103,8 +103,12 @@ namespace IndoorAr
             }
         }
 
-        internal static bool CanOverridePoseGate(float? confidence, float shiftM) =>
-            confidence >= ElevatorExitOverrideConfidence && shiftM <= ElevatorExitOverrideMaxShiftM;
+        internal static bool PassesPoseGate(float? confidence, float shiftM, float turnDeg, out bool @override)
+        {
+            var withinBounds = confidence >= MultiSetMinConfidence && shiftM <= PoseMaxShiftM && turnDeg <= PoseMaxTurnDeg;
+            @override = !withinBounds && confidence >= PoseOverrideConfidence && shiftM <= PoseOverrideMaxShiftM;
+            return withinBounds || @override;
+        }
 
         Decision Evaluate(Vector3 cameraPosition, Vector3 candidateCameraInMap,
             Quaternion candidateRotation, float? confidence, int poseFloor)
@@ -114,10 +118,8 @@ namespace IndoorAr
             _result = (confidence, shiftM, turnDeg, _result.Attempt);
             if (poseFloor != _tap.Floor)
                 return new Decision(Action.DenyPose, wrongFloor: (_tap.Hint.PositionKind, _tap.Floor, poseFloor));
-            var gate = confidence >= MultiSetMinConfidence
-                && shiftM <= ElevatorExitMaxShiftM && turnDeg <= ElevatorExitMaxTurnDeg;
-            _override = !gate && CanOverridePoseGate(confidence, shiftM);
-            return new Decision(gate || _override ? Action.AllowPose : Action.DenyPose);
+            var allowed = PassesPoseGate(confidence, shiftM, turnDeg, out _override);
+            return new Decision(allowed ? Action.AllowPose : Action.DenyPose);
         }
 
         Decision Retry(double now)

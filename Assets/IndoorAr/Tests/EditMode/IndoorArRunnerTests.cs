@@ -2707,6 +2707,59 @@ public class IndoorArRunnerTests
         Assert.AreEqual(2, Plan(runner).ElevatorLeg?.From);
     }
 
+    [TestCase(.50f, 48.83f, 177.7f, 1, false)]
+    [TestCase(.50f, 1f, 0f, 4, false)]
+    [TestCase(.80f, 5.1f, 0f, 4, false)]
+    [TestCase(.80f, 1f, 21f, 4, false)]
+    [TestCase(.93f, 9.8f, 177.7f, 4, true)]
+    [TestCase(.93f, 10.5f, 177.7f, 4, false)]
+    [TestCase(.93f, 4.5f, 0f, 3, false)]
+    [TestCase(.60f, 4.9f, 19f, 4, true)]
+    public void SignRecoveryRejectsUnreliableRepinsAndKeepsTheRetry(float confidence, float shift, float turn, int floor, bool accepts)
+    {
+        var (runner, session, localizer, candidate) = StartWithDeferredMultiSet(knownFloor: true);
+        var diagnostics = new List<string>();
+        runner.DiagnosticSink = diagnostics.Add;
+        localizer.CompleteCandidate(candidate, .75f);
+        Assert.AreEqual(IndoorArState.Pinned, session.State);
+        double clock = 0;
+        session.PressureClock = () => clock;
+        for (; clock <= 10; clock++) session.OnPressure(1000f, clock);
+        session.OnSignFloor(4);
+        ReadTwice(runner, "VEC425");
+        Assert.AreEqual(IndoorArState.Localizing, session.State);
+        Assert.AreEqual(2, localizer.AttemptCount);
+        Assert.AreEqual(4, session.SettledBarometerFloor);
+
+        var camera = Field<Camera>(runner, "arCamera").transform;
+        var floors = Field<(int Floor, float Y)[]>(runner, "_floorHeights");
+        var y = floors.Single(f => f.Floor == floor).Y + 1.5f;
+        var deltaY = camera.position.y - y;
+        var candidateCamera = new Vector3(Mathf.Sqrt(shift * shift - deltaY * deltaY), y, 0f);
+        candidate.rotation = Quaternion.Euler(0f, turn, 0f);
+        candidate.position = camera.position - candidate.rotation * candidateCamera;
+
+        localizer.CompleteCandidate(candidate, confidence);
+
+        if (accepts)
+        {
+            Assert.AreEqual(IndoorArState.Pinned, session.State);
+            Assert.AreEqual(candidate.position, localizer.MapSpace.position);
+            Assert.AreEqual(candidate.rotation, localizer.MapSpace.rotation);
+        }
+        else
+        {
+            Assert.AreEqual(IndoorArState.Localizing, session.State);
+            Assert.AreEqual(Vector3.zero, localizer.MapSpace.position);
+            Assert.AreEqual(Quaternion.identity, localizer.MapSpace.rotation);
+            Assert.AreEqual(4, session.PoseFloor(localizer.MapSpace.InverseTransformPoint(camera.position).y, floors));
+            CollectionAssert.Contains(diagnostics,
+                FormattableString.Invariant($"[IndoorAr] re-pin rejected confidence={confidence:0.00} shiftM={shift:0.00} turnDeg={turn:0.0} floor={floor}"));
+            session.Tick(IndoorArSession.NoPoseRetryS);
+            Assert.AreEqual(3, localizer.AttemptCount);
+        }
+    }
+
     // Pinned on the departure floor with the elevator leg just planned: 1 to 3 going up, 3 to 1 going down.
     (IndoorArRunner Runner, IndoorArSession Session, RunnerFakeLocalizer Localizer, int To) ElevatorLegStart(bool up)
     {
