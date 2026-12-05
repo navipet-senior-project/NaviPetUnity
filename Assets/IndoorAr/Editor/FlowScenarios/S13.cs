@@ -14,7 +14,8 @@ namespace IndoorAr.Editor.FlowScenarios
         Vector3 _anchor;
 
         static FlowStart Trip() => new() { Door = "VEC330", Near = "VECelev1", Offset = new Vector3(3f, 0f, 0f), StepFree = true };
-        static string Refining(FlowDriver d) => FlowDriver.Field<bool>(d.Runner, "_refiningElevatorExit").ToString();
+        static string Refining(FlowDriver d) =>
+            FlowDriver.Field<IndoorFloorRefinement>(d.Runner, "_floorRefinement").Active.ToString();
         FlowStep NoteAnchor() => Do("note anchor", d => _anchor = d.Map.position);
         string AnchorMoved(FlowDriver d) => ((d.Map.position - _anchor).magnitude > .1f).ToString();
 

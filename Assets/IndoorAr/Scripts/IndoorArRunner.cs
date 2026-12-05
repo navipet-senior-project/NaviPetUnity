@@ -7,6 +7,8 @@ using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
 using UnityEngine.SceneManagement;
 using UnityEngine.XR.ARFoundation;
+using RefinementAction = IndoorAr.IndoorFloorRefinement.Action;
+using RefinementSignal = IndoorAr.IndoorFloorRefinement.Signal;
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
 #endif
@@ -77,9 +79,9 @@ namespace IndoorAr
         float _connectorFailureUntil;
         IndoorStairsLeg _stairs;
         IndoorRoutePlan _plan;
+        readonly IndoorFloorRefinement _floorRefinement = new IndoorFloorRefinement();
         bool _elevatorExitPending;
-        bool _elevatorExitRequestOutstanding;
-        bool _refiningElevatorExit;
+        bool _automaticExitRequestOutstanding;
         // AR tracking dropped while the elevator leg awaited its exit: the heading is unknown until a fresh pose.
         bool _elevatorTrackingLost;
         bool _elevatorSawPressureTravel;
@@ -136,7 +138,7 @@ namespace IndoorAr
                 var trackingReady = multiSet.TrackingReady;
                 // The SDK can drain a queued request before this runner's Update notices lost reachability.
                 multiSet.TrackingReady = () => trackingReady()
-                    && (!(_elevatorExitPending || _refiningElevatorExit) || NetworkReachable());
+                    && (!(_elevatorExitPending || _floorRefinement.Active) || NetworkReachable());
             }
             _localizer.CandidatePoseValidator = IsCandidateMultiSetPoseAllowed;
             _localizer.HintProvider = FloorHint;
@@ -291,12 +293,16 @@ namespace IndoorAr
                     || !_elevatorExitPending && NeedsElevatorExitFix()))
                 RequestLocalization();
             var pinnedBeforeLoss = _session.State == IndoorArState.Pinned;
-            var waitingForExitRefinement = _refiningElevatorExit && !_elevatorExitRequestOutstanding;
-            if (pinnedBeforeLoss && !tracking && !waitingForExitRefinement)
+            if (pinnedBeforeLoss && !tracking)
             {
-                _session.OnTrackingLost();
-                _baseline?.NoteTrackingLost();
-                LogBaseline();
+                var decision = _floorRefinement.On(RefinementSignal.TrackingLost);
+                if (decision.Kind != RefinementAction.KeepPin)
+                {
+                    ApplyFloorRefinement(decision);
+                    _session.OnTrackingLost();
+                    _baseline?.NoteTrackingLost();
+                    LogBaseline();
+                }
             }
             if (tracking && _session.State == IndoorArState.Pinned && NeedsElevatorExitFix())
                 _session.OnElevatorArrival();
@@ -304,7 +310,7 @@ namespace IndoorAr
             NoteFrozenCamera(tracking);
             if (_session.State == IndoorArState.Pinned)
             {
-                TryStartElevatorExitRefinement(tracking);
+                TickFloorRefinement(tracking);
                 _pinnedFor += Time.unscaledDeltaTime;
                 var cameraY = CameraInMap().y;
                 // Keep the departure pressure anchor while the tracked pose passes other storeys.
@@ -341,7 +347,7 @@ namespace IndoorAr
             _hud.ExitRequested += OnHudExit;
             _hud.HereRequested += OnHudHere;
             _hud.SwitchConnectorRequested += OnSwitchConnector;
-            _hud.ElevatorExitRequested += OnHudElevatorExit;
+            _hud.ElevatorExitRequested += OnHudFloorConfirmation;
             _hud.DoneRequested += OnHudDone;
             _hud.RetryRequested += OnHudRetry;
             if (EventSystem.current == null)
@@ -359,16 +365,12 @@ namespace IndoorAr
 
         void RequestLocalization()
         {
-            if (_refiningElevatorExit)
-            {
-                ClearElevatorExitRefinement();
-                _localizer.DropQueuedFallback();
-            }
+            CancelElevatorExitRefinement();
             _elevatorExitPending |= NeedsElevatorExitFix();
             if (_elevatorExitPending && !NetworkReachable())
             {
                 _localizeWhenTracking = false;
-                _elevatorExitRequestOutstanding = false;
+                _automaticExitRequestOutstanding = false;
                 if (!_session.ElevatorExitOffline)
                 {
                     _session.SetElevatorExitOffline(true);
@@ -381,27 +383,64 @@ namespace IndoorAr
             _localizeWhenTracking = ARSession.state != ARSessionState.SessionTracking;
             if (_localizeWhenTracking) return;
             _session.SetElevatorExitOffline(false);
+            _automaticExitRequestOutstanding = _elevatorExitPending;
             StartLocalization(_elevatorExitPending);
         }
 
-        void ClearElevatorExitRefinement() =>
-            _refiningElevatorExit = _elevatorExitRequestOutstanding = false;
-
-        void TryStartElevatorExitRefinement(bool tracking)
+        void RetireFloorRefinement(int attemptId)
         {
-            if (!_refiningElevatorExit) return;
-            if (_elevatorExitRequestOutstanding)
+            _sessionAttempts.Remove(attemptId);
+            _automaticExitRequestOutstanding = false;
+        }
+
+        void ClearElevatorExitRefinement() =>
+            RetireFloorRefinement(_floorRefinement.On(RefinementSignal.Cancel).AttemptId);
+
+        void CancelElevatorExitRefinement() => ApplyFloorRefinement(_floorRefinement.On(RefinementSignal.Cancel));
+
+        void TickFloorRefinement(bool tracking)
+        {
+            if (!_floorRefinement.Active) return;
+            ApplyFloorRefinement(_floorRefinement.Tick(RouteClock(), tracking,
+                tracking && NetworkReachable(), _localizer.FallbackAvailable));
+        }
+
+        bool ApplyFloorRefinement(IndoorFloorRefinement.Decision decision, float? confidence = null)
+        {
+            switch (decision.Kind)
             {
-                if (!_localizer.FallbackAvailable)
-                    ClearElevatorExitRefinement();
-                return;
+                case RefinementAction.Request:
+                    StartLocalization(elevatorExit: true);
+                    return true;
+                case RefinementAction.Reject:
+                    if (_sessionAttempts.Remove(decision.AttemptId)) LogFloorRefinement(decision);
+                    return true;
+                case RefinementAction.Accept:
+                    LogFloorRefinement(decision);
+                    RetireFloorRefinement(decision.AttemptId);
+                    _elevatorTrackingLost = false;
+                    _session.OnLocalized(confidence, background: true);
+                    _acceptedPoseFloor = _session.PoseFloor(CameraInMap().y, _floorHeights);
+                    NoteRepin();
+                    LogBaseline();
+                    return true;
+                case RefinementAction.GiveUp:
+                    RetireFloorRefinement(decision.AttemptId);
+                    _localizer.DropQueuedFallback();
+                    return true;
+                default:
+                    return false;
             }
-            if (tracking && NetworkReachable()) StartLocalization(elevatorExit: true);
+        }
+
+        void LogFloorRefinement(IndoorFloorRefinement.Decision decision)
+        {
+            var (confidence, shiftM, turnDeg, attempt) = decision.Result;
+            Diag(IndoorArDiagnostics.RefinementResultLine(decision.Kind == RefinementAction.Accept, confidence, shiftM, turnDeg, attempt));
         }
 
         void StartLocalization(bool elevatorExit)
         {
-            _elevatorExitRequestOutstanding = elevatorExit;
             _baseline?.NoteAttemptStarted(NowMs());
             if (!Application.isEditor)
                 Debug.Log($"[IndoorAr] localization attempt={_session.Queries + 1} elapsedMs={(long)((Time.realtimeSinceStartup - _sessionStarted) * 1000)}");
@@ -413,32 +452,24 @@ namespace IndoorAr
         void OnAttemptStarted(int attemptId)
         {
             _sessionAttempts.Add(attemptId);
-            _session?.OnAttemptStarted(background: _refiningElevatorExit);
+            _floorRefinement.On(RefinementSignal.AttemptStarted, attemptId);
+            _session?.OnAttemptStarted(background: _floorRefinement.Active);
         }
 
         void OnNotLocalized(int attemptId)
         {
+            if (_floorRefinement.Active && ApplyFloorRefinement(
+                _floorRefinement.On(RefinementSignal.NotLocalized, attemptId, RouteClock()))) return;
             if (!_sessionAttempts.Remove(attemptId)) return;
-            var refinementFailed = _refiningElevatorExit && _elevatorExitRequestOutstanding;
-            if (_elevatorExitRequestOutstanding)
-                ClearElevatorExitRefinement();
+            if (_automaticExitRequestOutstanding && !_floorRefinement.Active)
+                _automaticExitRequestOutstanding = false;
             _session?.OnNotLocalized();
-            // Without tracking the tap's pose has no heading: fall back to a full relocalization.
-            if (refinementFailed && _elevatorTrackingLost) _session?.OnTrackingLost();
         }
 
         void OnLocalizedObserved(float? confidence)
         {
-            if (_refiningElevatorExit && _elevatorExitRequestOutstanding && _session.State == IndoorArState.Pinned)
-            {
-                ClearElevatorExitRefinement();
-                _elevatorTrackingLost = false;
-                _session.OnLocalized(confidence, background: true);
-                _acceptedPoseFloor = _session.PoseFloor(CameraInMap().y, _floorHeights);
-                NoteRepin();
-                LogBaseline();
-                return;
-            }
+            if (_session.State == IndoorArState.Pinned
+                && ApplyFloorRefinement(_floorRefinement.On(RefinementSignal.Localized), confidence)) return;
             var fromSigns = _signFirst?.FromSigns == true;
             var cameraInMap = CameraInMap();
             if (fromSigns) LogLocalizationResult(cameraInMap.y, "unavailable", confidence);
@@ -459,7 +490,7 @@ namespace IndoorAr
                 if (_elevatorExitPending && _plan.ElevatorLeg is { } elevator
                     && elevator.ConfirmExit(elevator.To, _session.PoseFloor(cameraInMap.y, _floorHeights)))
                 {
-                    _elevatorExitPending = _elevatorExitRequestOutstanding = false;
+                    _elevatorExitPending = _automaticExitRequestOutstanding = false;
                     if (fromSigns) _floorArrival.MarkUsed(elevator.To);
                 }
                 if (_plan.StartFloor > 0) _pinnedFor = LiveDoorHud.LocationFoundHoldS;
@@ -572,11 +603,7 @@ namespace IndoorAr
                 || !_floorArrival.TryAlign(_localizer.MapSpace, _signCalibration, observation,
                     RouteClock() - (Time.realtimeSinceStartup - recognitionStarted),
                     y => _session.PoseFloor(y, _floorHeights))) return false;
-            if (_refiningElevatorExit)
-            {
-                ClearElevatorExitRefinement();
-                _localizer.DropQueuedFallback();
-            }
+            CancelElevatorExitRefinement();
             _elevatorTrackingLost = false;
             _plan.RebuildArrivalRoute(_session, CameraInMap());
             return true;
@@ -614,7 +641,7 @@ namespace IndoorAr
         // A sign pose may pose the map only while the session wants or holds a pose, and only on the sign's floor.
         bool IsCandidateSignPoseAllowed(Vector3 cameraInMap)
         {
-            if (_refiningElevatorExit || _session == null
+            if (_floorRefinement.Active || _session == null
                 || _session.State is not (IndoorArState.Localizing or IndoorArState.Pinned)) return false;
             if (_elevatorExitPending)
                 return _session.PoseFloor(cameraInMap.y, _floorHeights) == _plan.ElevatorLeg.To;
@@ -628,10 +655,10 @@ namespace IndoorAr
         bool NeedsElevatorExitFix() => _plan?.ElevatorLeg is { AwaitingExit: true } elevator
             && _session.Fusion.TryHint(_session.PressureClock(), out var floor, out _) && floor == elevator.To;
 
-        // Every MultiSet request (first and relocalizations) asks the session.
         MultiSetHint? FloorHint()
         {
             if (_session == null) return null;
+            if (_floorRefinement.Hint is { } hint) return hint;
             var floor = _session.HintFloor(out var position);
             var grid = floor is >= IndoorFloorFusion.MinFloor and <= IndoorFloorFusion.MaxFloor ? Grid(floor) : null;
             return grid == null ? null : new MultiSetHint(grid.FloorY, position);
@@ -642,15 +669,24 @@ namespace IndoorAr
         bool IsCandidateMultiSetPoseAllowed(Transform candidateMapSpace)
         {
             if (_session == null || arCamera == null) return false;
-            var cameraInMap = candidateMapSpace.InverseTransformPoint(arCamera.transform.position);
-            if (_refiningElevatorExit && _elevatorExitRequestOutstanding && _session.State == IndoorArState.Pinned
-                && _plan.ElevatorLeg is { } exit)
+            var confidence = _localizer.LastConfidence;
+            var confident = confidence >= IndoorFloorRefinement.MultiSetMinConfidence;
+            // The first fix has no prior map to jump-check, so a weak answer must not move the map at all.
+            if (!_session.WasPinned && _session.State == IndoorArState.Localizing && !confident)
             {
-                // The tap fixes the target floor, and reachability gates dispatch, so the reply only needs to match the exit floor.
-                var poseFloor = _session.PoseFloor(cameraInMap.y, _floorHeights);
-                if (poseFloor == exit.To) return true;
-                Debug.Log($"[IndoorAr] elevator exit refinement ignored target={exit.To} pose={poseFloor}");
+                Diag(IndoorArDiagnostics.StartPoseRejectedLine(confidence));
                 return false;
+            }
+            var cameraPosition = arCamera.transform.position;
+            var cameraInMap = candidateMapSpace.InverseTransformPoint(cameraPosition);
+            if (_session.State == IndoorArState.Pinned && _floorRefinement.Active)
+            {
+                var poseFloor = _session.PoseFloor(cameraInMap.y, _floorHeights);
+                var decision = _floorRefinement.On(RefinementSignal.Candidate,
+                    pose: (cameraPosition, cameraInMap, candidateMapSpace.rotation, confidence, poseFloor));
+                if (decision.WrongFloor is { } wrongFloor)
+                    Diag(IndoorArDiagnostics.RefinementWrongFloorLine(wrongFloor.Kind, wrongFloor.Target, wrongFloor.Actual));
+                return decision.Kind == RefinementAction.AllowPose;
             }
             if (_session.State != IndoorArState.Localizing) return false;
             if (_elevatorExitPending && (!NetworkReachable()
@@ -767,9 +803,8 @@ namespace IndoorAr
             var view = LiveDoorHud.Compose(frame);
             var otherConnector = OtherConnector;
             view.SwitchConnectorLabel = LiveDoorHud.SwitchConnectorLabel(otherConnector);
-            view.ElevatorExitLabel = _plan.ElevatorLeg is { AwaitingExit: true } leg
-                && _session.State is IndoorArState.Pinned or IndoorArState.Localizing
-                ? LiveDoorHud.ElevatorExitLabel(leg.To) : null;
+            var confirmationFloor = FloorConfirmationTarget;
+            view.ElevatorExitLabel = confirmationFloor > 0 ? LiveDoorHud.ElevatorExitLabel(confirmationFloor) : null;
             if (otherConnector is { } connector && Time.unscaledTime < _connectorFailureUntil)
                 view.Detail = LiveDoorHud.ConnectorUnavailableDetail(connector);
             NoteRoute(view);
@@ -821,14 +856,16 @@ namespace IndoorAr
                 return;
             }
             ResetRoutePlan(candidate);
+            LogRouteStairwell("plan");
         }
 
         void ResetRoutePlan(IndoorRoutePlan replacement = null)
         {
+            CancelElevatorExitRefinement();
             if (replacement == null) _plan.Reset();
             else _plan = replacement;
             _connectorFailureUntil = 0f;
-            _elevatorExitPending = _elevatorExitRequestOutstanding = _elevatorTrackingLost = false;
+            _elevatorExitPending = _elevatorTrackingLost = _automaticExitRequestOutstanding = false;
             _elevatorSawPressureTravel = false;
         }
 
@@ -843,11 +880,25 @@ namespace IndoorAr
                 arCamera.transform.position, RouteClock());
             var replacement = _plan.ReplanAfterDrift(_session, cameraInMap,
                 trackedFloor > 0 && trackedFloor == _plan.Floor && !_frozenCamera.Frozen && !FindingWayAfterElevator, RouteClock());
-            if (replacement != _plan) ResetRoutePlan(replacement);
-            if (!planned && _plan.StartFloor > 0 && !Application.isEditor)
-                Debug.Log($"[IndoorAr] route planned from={_plan.StartFloor} destination={_session.Request.floor} connector="
-                    + (_plan.ElevatorLeg != null ? IndoorRoutePlan.Elevator : _plan.StairsRoute.Points != null ? IndoorRoutePlan.Stairs : "door"));
+            if (replacement != _plan)
+            {
+                ResetRoutePlan(replacement);
+                LogRouteStairwell("drift-replan");
+            }
+            if (!planned && _plan.StartFloor > 0)
+            {
+                if (!Application.isEditor)
+                    Debug.Log($"[IndoorAr] route planned from={_plan.StartFloor} destination={_session.Request.floor} connector="
+                        + (_plan.ElevatorLeg != null ? IndoorRoutePlan.Elevator : _plan.StairsRoute.Points != null ? IndoorRoutePlan.Stairs : "door"));
+                LogRouteStairwell("plan");
+            }
             return _plan.Route;
+        }
+
+        void LogRouteStairwell(string reason)
+        {
+            if (_plan.StairsRoute.Points != null)
+                Diag(IndoorArDiagnostics.RouteStairwellLine(_plan.StairsRoute.Stairwell, reason));
         }
 
         string DirectoryJson => _iosOcr != null ? _iosOcr.DirectoryJson : _mlKitOcr != null ? _mlKitOcr.DirectoryJson : null;
@@ -1018,33 +1069,54 @@ namespace IndoorAr
             _mapWatched = true;
         }
 
-        // "I'm on Floor X": show the exit route at the lobby pin while a fresh pose refines it.
-        void OnHudElevatorExit()
+        int FloorConfirmationTarget => _session.State is IndoorArState.Pinned or IndoorArState.Localizing
+            ? _plan.ElevatorLeg is { AwaitingExit: true } elevator ? elevator.To : _plan.PendingStairLandingFloor
+            : 0;
+
+        // "I'm on Floor X": show the exit route while a fresh pose refines it.
+        void OnHudFloorConfirmation()
         {
-            if (_plan?.ElevatorLeg is not { AwaitingExit: true } elevator
-                || _session.State is not (IndoorArState.Pinned or IndoorArState.Localizing)) return;
-            var barometer = _session.Fusion.SettledBarometerFloor(_session.PressureClock());
-            if (barometer > 0 && barometer != elevator.To)
-                Debug.Log($"[IndoorAr] elevator exit tap floor={elevator.To} barometer={barometer}");
-            if (!_elevatorExitRequestOutstanding && _session.State == IndoorArState.Localizing)
+            var targetFloor = FloorConfirmationTarget;
+            if (targetFloor == 0) return;
+            var elevator = _plan.ElevatorLeg;
+            var stairs = elevator == null;
+            var exit = elevator?.ExitMarker ?? _plan.StairsRoute.Points[^1];
+            if (stairs) _plan.ConfirmStairLanding();
+            else
+            {
+                var barometer = _session.Fusion.SettledBarometerFloor(_session.PressureClock());
+                if (barometer > 0 && barometer != targetFloor)
+                    Debug.Log($"[IndoorAr] elevator exit tap floor={targetFloor} barometer={barometer}");
+                elevator.ConfirmExit();
+            }
+            if (_session.State == IndoorArState.Localizing || _floorRefinement.Active)
+            {
+                // A request started before this tap may carry a different hint.
                 _localizer.DropQueuedFallback();
-            elevator.ConfirmExit();
+                ClearElevatorExitRefinement();
+            }
             _elevatorExitPending = false;
-            _refiningElevatorExit = true;
-            _session.OnUserElevatorExit(elevator.To);
+            var now = RouteClock();
+            _session.OnUserFloorConfirmation(targetFloor);
             _conflictingPlate = default;
             _pinnedFor = Mathf.Max(_pinnedFor, LiveDoorHud.LocationFoundHoldS); // the user knows where they are
-            // Keep the eye height and heading; move the map so the camera stands at the lobby pin on floor X.
+            // A pose on a flight cannot give an eye height relative to a floor.
             var cameraInMap = CameraInMap();
             var poseFloor = _session.PoseFloor(cameraInMap.y, _floorHeights);
-            var eye = poseFloor > 0 && Grid(poseFloor) is { } from
+            var eye = !stairs && poseFloor > 0 && Grid(poseFloor) is { } from
                 ? cameraInMap.y - from.FloorY : IndoorRouteProgress.EyeHeightM;
             var map = _localizer.MapSpace;
-            map.position += arCamera.transform.position - map.TransformPoint(
-                new Vector3(elevator.ExitMarker.x, Grid(elevator.To).FloorY + eye, elevator.ExitMarker.z));
-            _acceptedPoseFloor = elevator.To;
+            var wasPosition = map.position;
+            var wasRotation = map.rotation;
+            var floorY = Grid(targetFloor).FloorY;
+            var exitY = stairs ? exit.y : floorY;
+            map.position += arCamera.transform.position - map.TransformPoint(new Vector3(exit.x, exitY + eye, exit.z));
+            _floorRefinement.Begin(targetFloor, floorY, exit, stairs, map.worldToLocalMatrix, map.rotation, now);
+            Diag(IndoorArDiagnostics.FloorTapLine(stairs ? IndoorRoutePlan.Stairs : IndoorRoutePlan.Elevator,
+                Vector3.Distance(wasPosition, map.position), Quaternion.Angle(wasRotation, map.rotation)));
+            _acceptedPoseFloor = targetFloor;
             UpdateHud();
-            TryStartElevatorExitRefinement(ARSession.state == ARSessionState.SessionTracking);
+            TickFloorRefinement(ARSession.state == ARSessionState.SessionTracking);
         }
 
         Vector3 CameraInMap() => _localizer.MapSpace.InverseTransformPoint(arCamera.transform.position);
@@ -1162,7 +1234,7 @@ namespace IndoorAr
                 _hud.ExitRequested -= OnHudExit;
                 _hud.HereRequested -= OnHudHere;
                 _hud.SwitchConnectorRequested -= OnSwitchConnector;
-                _hud.ElevatorExitRequested -= OnHudElevatorExit;
+                _hud.ElevatorExitRequested -= OnHudFloorConfirmation;
                 _hud.DoneRequested -= OnHudDone;
                 _hud.RetryRequested -= OnHudRetry;
             }

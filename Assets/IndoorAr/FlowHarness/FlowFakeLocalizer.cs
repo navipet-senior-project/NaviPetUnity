@@ -15,6 +15,7 @@ namespace IndoorAr.Editor.FlowScenarios
         public event Action<Transform, string, float?> CandidateLocalized;
         public Func<Transform, bool> CandidatePoseValidator { get; set; }
         public Func<MultiSetHint?> HintProvider { get; set; }
+        public float? LastConfidence { get; private set; }
         public bool FallbackAvailable => true;
         public string FallbackStatus => "available";
         public Transform MapSpace { get; set; }
@@ -51,6 +52,7 @@ namespace IndoorAr.Editor.FlowScenarios
         /// <summary>A VPS pose: the runner validates it, then the map moves to it.</summary>
         public void CompleteCandidate(Transform candidate, float confidence)
         {
+            LastConfidence = confidence;
             CandidateLocalized?.Invoke(candidate, "unavailable", confidence);
             if (CandidatePoseValidator?.Invoke(candidate) != true)
             {

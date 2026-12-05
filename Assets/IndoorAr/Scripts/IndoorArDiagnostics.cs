@@ -139,6 +139,10 @@ namespace IndoorAr
                 + $" confidence={(confidence.HasValue ? Number(confidence.Value, "0.00") : "unknown")}";
         }
 
+        /// <summary>A first pose below the start-up confidence floor. The session stays localizing and retries.</summary>
+        public static string StartPoseRejectedLine(float? confidence) =>
+            $"[IndoorAr] start pose rejected confidence={(confidence.HasValue ? Number(confidence.Value, "0.00") : "unknown")}";
+
         // ---- DX4: Limited tracking episodes --------------------------------------------------------------------
 
         public static string TrackingLimitedBeginLine(string notTrackingReason) =>
@@ -153,7 +157,7 @@ namespace IndoorAr
         public enum LocalizationRequestKind { Sign, MultiSet }
 
         /// <summary>Hint kind configured in the MultiSet SDK.</summary>
-        public enum LocalizationHint { Height = 1, HeightAndPosition = 2 }
+        public enum LocalizationHint { Height = 1, HeightAndPosition = 2, ElevatorExit = 3, StairLanding = 4 }
 
         /// <summary>How one request ended. Timing alone does not identify the cause of a delay.</summary>
         public enum LocalizationOutcome { Ok, GenericFailure, Rejected, Timeout, Cancelled, Superseded, Late, Ignored }
@@ -162,7 +166,7 @@ namespace IndoorAr
         /// <param name="lockWaitMs">Time queued behind the lock; null for signs.</param>
         /// <param name="sdkMs">Time the SDK call was in flight; null for signs.</param>
         /// <param name="attempt">Request ID. MultiSet IDs count across the adapter's lifetime.</param>
-        /// <param name="hint">Height (and Position) indicates SDK configuration before localization. The field is omitted when no hint was configured.</param>
+        /// <param name="hint">Hint kind configured in the SDK before localization. Omitted when no hint was configured.</param>
         public static string LocalizationRequestLine(int attempt, LocalizationRequestKind kind, long elapsedMs,
             LocalizationOutcome outcome, bool? lockBusy, long? lockWaitMs, long? sdkMs, LocalizationHint? hint = null) =>
             $"[IndoorAr] localization request attempt={attempt} kind={kind} elapsedMs={elapsedMs} outcome={outcome}"
@@ -198,6 +202,29 @@ namespace IndoorAr
 
         public static string RepinJumpLine(float shiftM, float turnDeg) =>
             $"[IndoorAr] re-pin jump shiftM={Number(shiftM, "0.00")} turnDeg={Number(turnDeg, "0.0")}";
+
+        // ---- #146: floor-change traceability -------------------------------------------------------------------
+
+        /// <summary>Stairwell chosen for a stairs route and why, never where it is.</summary>
+        public static string RouteStairwellLine(string stairwell, string reason) =>
+            $"[IndoorAr] route stairwell={Token(stairwell)} reason={Token(reason)}";
+
+        /// <summary>How far a floor tap moved and turned the map: a delta, not a position.</summary>
+        public static string FloorTapLine(string kind, float shiftM, float turnDeg) =>
+            $"[IndoorAr] floor tap kind={Token(kind)} shiftM={Number(shiftM, "0.00")} turnDeg={Number(turnDeg, "0.0")}";
+
+        /// <summary>Refinement outcome and deltas from the floor tap. Failed requests may have no pose.</summary>
+        public static string RefinementResultLine(bool accepted, float? confidence, float? shiftM, float? turnDeg, int attempt) =>
+            $"[IndoorAr] refine {(accepted ? "accepted" : "rejected")} confidence={Format(confidence, "0.00")}"
+            + $" shiftM={Format(shiftM, "0.00")} turnDeg={Format(turnDeg, "0.0")} attempt={attempt}";
+
+        public static string RefinementWrongFloorLine(LocalizationHint kind, int targetFloor, int poseFloor)
+        {
+            var exit = kind == LocalizationHint.StairLanding ? "stairs landing" : "elevator exit";
+            return $"[IndoorAr] {exit} refinement ignored target={targetFloor} pose={poseFloor}";
+        }
+
+        static string Format(float? value, string format) => value.HasValue ? Number(value.Value, format) : "unknown";
     }
 
     /// <summary>

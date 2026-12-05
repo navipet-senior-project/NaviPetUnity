@@ -270,8 +270,8 @@ namespace IndoorAr
             if (State == IndoorArState.Pinned) StartLocalizing();
         }
 
-        /// <summary>"I'm on Floor X" after an elevator ride: the floor is the user's, and the pose needs no new fix.</summary>
-        internal void OnUserElevatorExit(int floor)
+        /// <summary>"I'm on Floor X" supplies a floor fix and keeps guidance pinned during refinement.</summary>
+        internal void OnUserFloorConfirmation(int floor)
         {
             if (State is not (IndoorArState.Pinned or IndoorArState.Localizing)) return;
             Fusion.OnUserFloor(floor, PressureClock());
