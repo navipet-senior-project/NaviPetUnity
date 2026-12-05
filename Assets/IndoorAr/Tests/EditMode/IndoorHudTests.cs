@@ -1146,6 +1146,23 @@ namespace IndoorAr.Tests
             StringAssert.DoesNotContain("This is the 4th floor", view.Detail);
         }
 
+        [TestCase(IndoorArState.Pinned)]
+        [TestCase(IndoorArState.Localizing)]
+        public void ElevatorRideShowsNoFailureCardBesideThePetBubble(IndoorArState state)
+        {
+            var view = LiveDoorHud.Compose(new IndoorGuidanceFrame
+            {
+                State = state,
+                Floor = 3,
+                Leg = new IndoorGuidanceLeg
+                {
+                    StartFloor = 1, AwaitingElevatorExit = true, Connector = IndoorRoutePlan.Elevator,
+                },
+            });
+            Assert.AreNotEqual(IndoorHudState.NotFound, view.State, "the card would repeat the pet bubble and hide the buttons");
+            Assert.AreEqual("Take the elevator", view.Detail);
+        }
+
         [Test]
         public void FloorChangeRendersTheFloorSentenceOnlyOnce()
         {

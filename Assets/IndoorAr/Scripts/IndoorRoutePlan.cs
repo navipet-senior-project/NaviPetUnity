@@ -62,6 +62,7 @@ namespace IndoorAr
         internal bool UsingStairs(Vector3 camera) => _pickerStairs != null && IndoorRouteProgress.Stairs(_pickerStairs, camera).OnStairs;
         internal IndoorRouteProgress StairProgress { get; private set; }
         internal int StairLandingFloor { get; private set; }
+        internal string StairLandingDiagnostic { get; private set; }
         internal int PendingStairLandingFloor =>
             StairProgress.OnStairs && StairLandingFloor != _destinationFloor ? _destinationFloor : 0;
         public IndoorStairsLeg.Route StairsRoute { get; private set; }
@@ -80,6 +81,7 @@ namespace IndoorAr
             _stairsEntry = _elevatorEntry = null;
             StairProgress = default;
             StairLandingFloor = 0;
+            StairLandingDiagnostic = null;
             _lastStairPoints = null;
             _lastStairProgress = default;
             Route = null;
@@ -105,19 +107,35 @@ namespace IndoorAr
             FloorChange = null;
             FloorUnknown = false;
             WrongFloor = false;
+            StairLandingDiagnostic = null;
             if (session.State != IndoorArState.Pinned || session.Request.LocalizeOnly) return null;
 
             var trackingStairs = tracking && StairsRoute.Points != null;
             var onLanding = false;
+            var withinDestinationDrift = false;
+            var poseFloor = 0;
             int currentFloor;
             if (trackingStairs)
             {
                 currentFloor = StairLandingFloor > 0 ? StairLandingFloor : StartFloor;
                 onLanding = _stairs.TryMatchLanding(StairsRoute.Stairwell, cameraInMap, out var floor, out var landing);
+                poseFloor = session.PoseFloor(cameraInMap.y, _floorHeights);
+                var destinationLanding = StairsRoute.Points[^1];
+                // Allow low drift at the destination when pose height does not identify a different floor.
+                withinDestinationDrift = (poseFloor <= 0 || poseFloor == _destinationFloor)
+                    && IndoorStairsLeg.WithinLowLandingDrift(cameraInMap.y, destinationLanding.y);
+                if (!onLanding && withinDestinationDrift && IndoorStairsLeg.WithinLandingReach(cameraInMap, destinationLanding))
+                {
+                    onLanding = true;
+                    floor = _destinationFloor;
+                    landing = destinationLanding;
+                }
                 if (onLanding && floor != currentFloor)
                 {
                     currentFloor = StairLandingFloor = floor;
                     session.OnStairLanding(floor, landing);
+                    StairLandingDiagnostic = IndoorArDiagnostics.StairLandingLine(floor, StairsRoute.Stairwell,
+                        cameraInMap.y - IndoorRouteProgress.EyeHeightM - landing.y);
                 }
             }
             else currentFloor = session.CurrentFloor(cameraInMap.y, _floorHeights);
@@ -154,7 +172,10 @@ namespace IndoorAr
                 return Route = StairsRoute.Points;
             }
 
-            if (trackingStairs && !onLanding && session.PoseFloor(cameraInMap.y, _floorHeights) != currentFloor)
+            // Keep the exit route through the same low drift after the user walks beyond landing reach.
+            if (trackingStairs && !onLanding && poseFloor != currentFloor
+                && !(StairLandingFloor == _destinationFloor && withinDestinationDrift
+                    && session.CurrentFloor(cameraInMap.y, _floorHeights) == _destinationFloor))
                 return null;
             var grid = _grids.GetValueOrDefault(currentFloor);
             if (grid == null || !grid.TryApproach(cameraInMap, out _)) return null;

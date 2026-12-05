@@ -37,7 +37,8 @@ public class IndoorArDiagnosticsTests
         };
         var lines = IndoorArDiagnostics.XrInputLines("1s", devices, 1, 1, 0, 3, -1);
         lines.Add(IndoorArDiagnostics.CameraFrozenLine(true, 2100, 340));
-        lines.Add(IndoorArDiagnostics.FloorChangeLine(1, 0, IndoorArDiagnostics.EyeHeightBucket(1.7f, 1, floors)));
+        lines.Add(IndoorArDiagnostics.FloorChangeLine(1, 0, IndoorArDiagnostics.EyeHeightBucket(1.7f, 1, floors), "unknown"));
+        lines.Add(IndoorArDiagnostics.StairLandingLine(3, "A", -1f));
         lines.Add(IndoorArDiagnostics.TrackingLimitedBeginLine("Relocalizing"));
         lines.Add(IndoorArDiagnostics.TrackingLimitedEndLine(1800, true, "Relocalizing", LimitedEpisodeEnd.TrackingRestored));
         lines.Add(IndoorArDiagnostics.WaypointChurnLine(4));
@@ -64,8 +65,10 @@ public class IndoorArDiagnosticsTests
     public void LineFormatsAreStable()
     {
         Assert.AreEqual("[IndoorAr] camera frozen=true stillMs=2100 frames=340", IndoorArDiagnostics.CameraFrozenLine(true, 2100, 340));
-        Assert.AreEqual("[IndoorAr] floor change from=1 to=unknown eyeM=1.5-2.0",
-            IndoorArDiagnostics.FloorChangeLine(1, 0, "1.5-2.0"));
+        Assert.AreEqual("[IndoorAr] floor change from=1 to=unknown eyeM=1.5-2.0 source=unknown",
+            IndoorArDiagnostics.FloorChangeLine(1, 0, "1.5-2.0", "unknown"));
+        Assert.AreEqual("[IndoorAr] stair landing floor=3 stairwell=A missM=1.0-1.5",
+            IndoorArDiagnostics.StairLandingLine(3, "A", -1f));
         Assert.AreEqual("[IndoorAr] tracking limited phase=begin notTracking=Relocalizing",
             IndoorArDiagnostics.TrackingLimitedBeginLine("Relocalizing"));
         Assert.AreEqual("[IndoorAr] tracking limited phase=end durationMs=1800 relocalize=true notTracking=Relocalizing end=TrackingRestored",
