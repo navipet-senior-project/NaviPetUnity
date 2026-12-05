@@ -16,16 +16,37 @@ namespace IndoorAr
         // Give a failed or rejected exit check time to see a new frame before asking again.
         const float ElevatorExitRetryS = 3f;
 
+        internal enum Signal { AttemptStarted, Candidate, Localized, NotLocalized, TrackingLost, Cancel }
+        internal enum Action { None, Request, AllowPose, DenyPose, Accept, Reject, KeepPin, GiveUp }
+        enum Phase { Inactive, Waiting, Requested }
+
+        internal readonly struct Decision
+        {
+            internal readonly Action Kind;
+            internal readonly int AttemptId;
+            internal readonly (float? Confidence, float? ShiftM, float? TurnDeg, int Attempt) Result;
+            internal readonly (IndoorArDiagnostics.LocalizationHint Kind, int Target, int Actual)? WrongFloor;
+
+            internal Decision(Action kind, int attemptId = 0,
+                (float? Confidence, float? ShiftM, float? TurnDeg, int Attempt) result = default,
+                (IndoorArDiagnostics.LocalizationHint Kind, int Target, int Actual)? wrongFloor = null)
+            {
+                Kind = kind;
+                AttemptId = attemptId;
+                Result = result;
+                WrongFloor = wrongFloor;
+            }
+        }
+
+        Phase _phase;
         double _nextRequestAt;
         (int Floor, MultiSetHint Hint, Matrix4x4 WorldToMap, Quaternion Rotation) _tap;
         int _attemptId;
+        (float? Confidence, float? ShiftM, float? TurnDeg, int Attempt) _result;
 
-        internal bool Active { get; private set; }
-        internal bool RequestOutstanding { get; private set; }
-        internal bool KeepsPinOnTrackingLoss => Active && !RequestOutstanding;
-        internal MultiSetHint? Hint => RequestOutstanding ? _tap.Hint : null;
-        internal int AttemptId => _attemptId;
-        internal (float? Confidence, float? ShiftM, float? TurnDeg, int Attempt) Result { get; private set; }
+        internal bool Active => _phase != Phase.Inactive;
+        // The localizer reads the hint when it starts a queued request.
+        internal MultiSetHint? Hint => _phase == Phase.Requested ? _tap.Hint : null;
 
         internal void Begin(int floor, float floorY, Vector3 exit, bool stairs,
             Matrix4x4 worldToMap, Quaternion rotation, double now)
@@ -33,49 +54,77 @@ namespace IndoorAr
             var kind = stairs ? IndoorArDiagnostics.LocalizationHint.StairLanding
                 : IndoorArDiagnostics.LocalizationHint.ElevatorExit;
             _tap = (floor, new MultiSetHint(floorY, exit, ElevatorExitHintRadiusM, kind), worldToMap, rotation);
-            Active = true;
+            _phase = Phase.Waiting;
             _nextRequestAt = now;
         }
 
-        internal bool CanRequest(double now) => Active && !RequestOutstanding && now >= _nextRequestAt;
-
-        internal void OnRequestStarted() => RequestOutstanding = true;
-
-        internal void OnAttemptStarted(int attemptId)
+        internal Decision Tick(double now, bool tracking, bool online, bool fallbackAvailable)
         {
-            if (!RequestOutstanding) return;
-            _attemptId = attemptId;
-            Result = (null, null, null, Result.Attempt + 1);
+            if (_phase == Phase.Requested && !fallbackAvailable) return Retry(now);
+            if (_phase == Phase.Waiting && tracking && online && now >= _nextRequestAt)
+            {
+                _phase = Phase.Requested;
+                return new Decision(Action.Request);
+            }
+            return default;
         }
 
-        internal bool IsOutstandingAttempt(int attemptId) => RequestOutstanding && attemptId == _attemptId;
+        internal Decision On(Signal signal, int attemptId = 0, double now = 0,
+            (Vector3 CameraPosition, Vector3 CameraInMap, Quaternion Rotation, float? Confidence, int Floor) pose = default)
+        {
+            switch (signal)
+            {
+                case Signal.AttemptStarted when _phase == Phase.Requested:
+                    _attemptId = attemptId;
+                    _result = (null, null, null, _result.Attempt + 1);
+                    return default;
+                // The localizer confirms the outcome after it validates the candidate and applies an accepted pose.
+                case Signal.Candidate when _phase == Phase.Requested:
+                    return Evaluate(pose.CameraPosition, pose.CameraInMap, pose.Rotation, pose.Confidence, pose.Floor);
+                case Signal.Localized when _phase == Phase.Requested:
+                    return Finish(Action.Accept);
+                case Signal.NotLocalized when _phase == Phase.Requested && attemptId == _attemptId:
+                    return Retry(now);
+                case Signal.TrackingLost when _phase == Phase.Waiting:
+                    return new Decision(Action.KeepPin);
+                case Signal.TrackingLost when _phase == Phase.Requested:
+                case Signal.Cancel when Active:
+                    return Finish(Action.GiveUp);
+                default:
+                    return default;
+            }
+        }
 
-        internal (bool Allowed, int TargetFloor) EvaluateCandidate(Vector3 cameraPosition, Vector3 candidateCameraInMap,
+        Decision Evaluate(Vector3 cameraPosition, Vector3 candidateCameraInMap,
             Quaternion candidateRotation, float? confidence, int poseFloor)
         {
             var shiftM = Vector3.Distance(_tap.WorldToMap.MultiplyPoint3x4(cameraPosition), candidateCameraInMap);
             var turnDeg = Quaternion.Angle(_tap.Rotation, candidateRotation);
-            Result = (confidence, shiftM, turnDeg, Result.Attempt);
-            var allowed = poseFloor == _tap.Floor && confidence >= MultiSetMinConfidence
+            _result = (confidence, shiftM, turnDeg, _result.Attempt);
+            if (poseFloor != _tap.Floor)
+                return new Decision(Action.DenyPose, wrongFloor: (_tap.Hint.PositionKind, _tap.Floor, poseFloor));
+            var allowed = confidence >= MultiSetMinConfidence
                 && shiftM <= ElevatorExitMaxShiftM && turnDeg <= ElevatorExitMaxTurnDeg;
-            return (allowed, _tap.Floor);
+            return new Decision(allowed ? Action.AllowPose : Action.DenyPose);
         }
 
-        internal void Retry(double now)
+        Decision Retry(double now)
         {
+            var decision = new Decision(Action.Reject, _attemptId, _result);
             _attemptId = 0;
-            RequestOutstanding = false;
+            _phase = Phase.Waiting;
             _nextRequestAt = now + ElevatorExitRetryS;
+            return decision;
         }
 
-        internal int Clear()
+        Decision Finish(Action action)
         {
-            var attemptId = _attemptId;
+            var decision = new Decision(action, _attemptId, _result);
             _attemptId = 0;
-            Result = default;
+            _result = default;
             _tap = default;
-            Active = RequestOutstanding = false;
-            return attemptId;
+            _phase = Phase.Inactive;
+            return decision;
         }
     }
 }
