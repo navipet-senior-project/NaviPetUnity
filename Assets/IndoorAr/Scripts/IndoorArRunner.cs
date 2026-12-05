@@ -73,6 +73,9 @@ namespace IndoorAr
         int _acceptedPoseFloor;
         // Floor hint captured when MultiSet dispatches, before evidence can change in flight.
         int _dispatchedHintFloor;
+        // When an unhinted start pose was first held with no floor evidence at all; -1 while not holding.
+        double _startHoldSince = -1;
+        const double StartPoseHoldMaxS = 10;
         float _nextSignRecoveryAt;
         SignFirstLocalizer _signFirst;
         IndoorFloorArrivalAlignment _floorArrival;
@@ -235,6 +238,7 @@ namespace IndoorAr
             _session = new IndoorArSession(request, _localizer.MapCode,
                 failureHoldS: Application.isEditor ? 0f : IndoorArSession.FailureHoldS);
             _dispatchedHintFloor = 0;
+            _startHoldSince = -1;
             if (_session.State == IndoorArState.Done) return; // MAP_MISMATCH, delivered in Update
             _session.PressureSamplingStopped += StopPressureSampling;
             _session.Retrying += OnLocalizationRetry;
@@ -698,10 +702,16 @@ namespace IndoorAr
             if (!_session.WasPinned)
             {
                 var poseFloor = _session.PoseFloor(cameraInMap.y, _floorHeights);
-                if (poseFloor > 0 && poseFloor != _dispatchedHintFloor && poseFloor != _session.EvidenceFloor)
+                var evidence = _session.EvidenceFloor;
+                if (poseFloor > 0 && poseFloor != _dispatchedHintFloor && poseFloor != evidence)
                 {
-                    Diag(IndoorArDiagnostics.StartPoseHeldLine(poseFloor, confidence));
-                    return false;
+                    // With no sign or barometer floor at all, hold only briefly so a sign-less hallway still starts.
+                    if (evidence > 0 || _startHoldSince < 0) _startHoldSince = RouteClock();
+                    if (evidence > 0 || RouteClock() - _startHoldSince < StartPoseHoldMaxS)
+                    {
+                        Diag(IndoorArDiagnostics.StartPoseHeldLine(poseFloor, confidence));
+                        return false;
+                    }
                 }
             }
             return !RejectMultiSetFloorConflict(cameraInMap);

@@ -232,6 +232,41 @@ public class IndoorArRunnerTests
         Assert.AreEqual(IndoorArState.Pinned, session.State);
     }
 
+    [Test]
+    public void UnhintedStartPoseWithNoFloorEvidenceIsHeldOnlyBriefly()
+    {
+        var runner = Runner();
+        var clock = 100.0;
+        runner.RouteClock = () => clock;
+        var diagnostics = new List<string>();
+        runner.DiagnosticSink = diagnostics.Add;
+        var localizer = _host.GetComponent<RunnerFakeLocalizer>();
+        localizer.DeferAnswer = true;
+        localizer.MapSpace = new GameObject("Map origin").transform;
+        localizer.MapSpace.SetParent(_host.transform, false);
+        var candidate = new GameObject("Candidate").transform;
+        candidate.SetParent(_host.transform, false);
+        var gridJson = Resources.Load<TextAsset>("IndoorWalkGrid").text;
+        var floorOne = IndoorWalkGrid.ForFloor(gridJson, 1);
+        var floorThree = IndoorWalkGrid.ForFloor(gridJson, 3);
+        Field<Camera>(runner, "arCamera").transform.position = Vector3.up * (floorOne.FloorY + 1.5f);
+        candidate.position = Vector3.up * (floorOne.FloorY - floorThree.FloorY);
+        ((IEnumerator)Call(runner, "Start")).MoveNext();
+        var session = Field<IndoorArSession>(runner, "_session");
+        session.OnArSupport(true);
+        localizer.Authenticate();
+
+        localizer.CompleteCandidate(candidate, .71f);
+        Assert.AreEqual(IndoorArState.Localizing, session.State, "no sign or barometer floor yet: hold");
+        CollectionAssert.Contains(diagnostics, "[IndoorAr] start pose held floor=3 confidence=0.71");
+
+        clock += 11;
+        session.Tick(IndoorArSession.NoPoseRetryS);
+        Assert.AreEqual(2, localizer.AttemptCount, "the next attempt runs");
+        localizer.CompleteCandidate(candidate, .71f);
+        Assert.AreEqual(IndoorArState.Pinned, session.State, "a sign-less start still pins after the short hold");
+    }
+
     [TestCase(0.39f)]
     [TestCase(0.59f)]
     [TestCase(null)]
