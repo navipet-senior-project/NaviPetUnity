@@ -85,6 +85,8 @@ public sealed class RunnerFakeLocalizer : MonoBehaviour, IIndoorArLocalizer
 
 public class IndoorArRunnerTests
 {
+    const float SimulatedFrameS = 1f / 60f;
+
     GameObject _host;
     GameObject _pinPrefab;
     string _request;
@@ -920,6 +922,7 @@ public class IndoorArRunnerTests
     public void StartupDiagnosticIsEmittedOncePerSessionWhenGuidanceFirstShows()
     {
         var runner = Runner();
+        runner.FrameDeltaS = () => SimulatedFrameS;
         var camera = new GameObject("AR Camera").AddComponent<Camera>();
         camera.transform.SetParent(_host.transform, false);
         camera.transform.localPosition = new Vector3(-5.625f, -0.4f, 23.625f);
@@ -1869,6 +1872,7 @@ public class IndoorArRunnerTests
         var usePressure = stepFree && fromFloor == 5;
         var signFirst = stepFree && !usePressure;
         var runner = Runner(signFirst ? IndoorLocalizationMode.SignFirst : IndoorLocalizationMode.MultiSet);
+        runner.FrameDeltaS = () => SimulatedFrameS;
         var request = JsonUtility.FromJson<IndoorArRequest>(_request);
         var door = IndoorRoomIdentityMatcher.MatchSign(room, directory).Landmark.DoorPositionInMap;
         request.floor = toFloor.ToString();
@@ -2038,7 +2042,7 @@ public class IndoorArRunnerTests
             Assert.AreEqual(toFloor, session.EvidenceFloor, "the landing supersedes the earlier OCR floor");
         }
         Assert.AreEqual(1, Labels(runner).Count(t => t == IndoorHudText.CurrentFloorLine(toFloor)));
-        Assert.AreEqual(Time.unscaledDeltaTime < IndoorFloorBanner.ShowS, hudArea.Find("Floor banner") != null,
+        Assert.IsNotNull(hudArea.Find("Floor banner"),
             "the banner follows the floor change");
         if (stepFree)
         {
@@ -2992,6 +2996,8 @@ public class IndoorArRunnerTests
         exit.Inner = _host.GetComponent<RunnerFakeLocalizer>();
         exit.Inner.MapSpace = new GameObject("Map origin").transform;
         exit.Inner.MapSpace.SetParent(_host.transform, false);
+        // Synthetic pressure samples advance their own clock without waiting for the pending VPS pose.
+        exit.Runner.FrameDeltaS = () => SimulatedFrameS;
         exit.Runner.NetworkReachable = () => exit.Online;
         exit.Runner.SetSignCalibration(signsCanPose ? exit.Calibration : new IndoorSignCalibration());
         var grids = IndoorWalkGrid.LoadFloors(Resources.Load<TextAsset>("IndoorWalkGrid").text);

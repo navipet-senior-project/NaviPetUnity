@@ -109,6 +109,7 @@ namespace IndoorAr
         internal PressureRead ReadPressure { get; set; } = IndoorArPressure.TryRead;
         internal Func<string, bool> CanLoadScene { get; set; } = Application.CanStreamedLevelBeLoaded;
         internal Func<double> RouteClock { get; set; } = () => Time.realtimeSinceStartupAsDouble;
+        internal Func<float> FrameDeltaS { get; set; } = () => Time.unscaledDeltaTime;
         // Platform reachability: interface state only, so a captive portal reads as online and hits the VPS timeout.
         internal Func<bool> NetworkReachable { get; set; } = () => Application.internetReachability != NetworkReachability.NotReachable;
 
@@ -310,7 +311,7 @@ namespace IndoorAr
             if (_session.State == IndoorArState.Pinned)
             {
                 TickFloorRefinement(tracking);
-                _pinnedFor += Time.unscaledDeltaTime;
+                _pinnedFor += FrameDeltaS();
                 var cameraY = CameraInMap().y;
                 // Keep the departure pressure anchor while the tracked pose passes other storeys.
                 if (_plan.ElevatorLeg is not { AwaitingExit: true } elevator
@@ -322,8 +323,8 @@ namespace IndoorAr
                 _pinnedMapSeen = true;
             }
             else _pinnedFor = 0f;
-            _session.Tick(Time.unscaledDeltaTime);
-            _signFirst?.Tick(Time.unscaledDeltaTime);
+            _session.Tick(FrameDeltaS());
+            _signFirst?.Tick(FrameDeltaS());
             if (!_stateLogged || _loggedState != _session.State)
             {
                 _loggedState = _session.State;
@@ -781,7 +782,7 @@ namespace IndoorAr
             }
             var cameraInMap = CameraInMap();
             var route = Route(cameraInMap);
-            var pathVisible = _hud.AdvancePathVisibility(Time.unscaledDeltaTime);
+            var pathVisible = _hud.AdvancePathVisibility(FrameDeltaS());
             var currentFloor = _session.State == IndoorArState.Pinned || _session.State == IndoorArState.Arrived
                 ? _session.CurrentFloor(cameraInMap.y, _floorHeights) : 0;
             var grid = Grid(_plan.Floor);
@@ -798,7 +799,7 @@ namespace IndoorAr
                 ScanTooFast = SampleScanMotion(),
             };
             frame.ElevatorBarometerFloor = ElevatorBarometerFloor(frame.FloorTrend);
-            frame.FloorBanner = _floorBanner.Update(frame.CurrentFloor, Time.unscaledDeltaTime);
+            frame.FloorBanner = _floorBanner.Update(frame.CurrentFloor, FrameDeltaS());
             var view = LiveDoorHud.Compose(frame);
             var otherConnector = OtherConnector;
             view.SwitchConnectorLabel = LiveDoorHud.SwitchConnectorLabel(otherConnector);
@@ -909,11 +910,11 @@ namespace IndoorAr
             var tooFast = _scanPoseReady && GuidanceCue.ScanTooFast(
                 Vector3.Distance(_scanPos, pose.position),
                 Quaternion.Angle(_scanRot, pose.rotation),
-                Time.unscaledDeltaTime);
+                FrameDeltaS());
             _scanPos = pose.position;
             _scanRot = pose.rotation;
             _scanPoseReady = true;
-            _slowHoldLeft = GuidanceCue.HoldSlowScan(_slowHoldLeft, tooFast, Time.unscaledDeltaTime);
+            _slowHoldLeft = GuidanceCue.HoldSlowScan(_slowHoldLeft, tooFast, FrameDeltaS());
             return _slowHoldLeft > 0f;
         }
 
@@ -966,7 +967,7 @@ namespace IndoorAr
                 _pinFloor = currentFloor;
                 _pinMapPoint = mapPoint;
             }
-            _pin.position = IndoorHud.EasePin(_pin.position, at, ref _pinTarget, ref _pinVelocity, Time.unscaledDeltaTime);
+            _pin.position = IndoorHud.EasePin(_pin.position, at, ref _pinTarget, ref _pinVelocity, FrameDeltaS());
             _pinMotion ??= _pin.GetComponent<IndoorPinMotion>();
             if (_pinMotion != null) _pinMotion.Apply(Time.unscaledTime);
             view.WorldPin = _pin;
@@ -986,7 +987,7 @@ namespace IndoorAr
         {
             if (arCamera == null) return;
             var pose = arCamera.transform;
-            if (_frozenCamera.Observe(Time.unscaledDeltaTime, pose.position, pose.rotation, _frameCount, tracking))
+            if (_frozenCamera.Observe(FrameDeltaS(), pose.position, pose.rotation, _frameCount, tracking))
                 Diag(IndoorArDiagnostics.CameraFrozenLine(_frozenCamera.Frozen, _frozenCamera.StillMs, _frameCount));
         }
 
@@ -1027,7 +1028,7 @@ namespace IndoorAr
         {
             if (_routeBlock.Observe(view.RouteBlocked, view.RouteBlockedCause))
                 Diag(IndoorArDiagnostics.RouteBlockedLine(view.RouteBlocked, view.RouteBlockedCause));
-            if (_churn.Observe(view.RouteWaypointIndex, Time.unscaledDeltaTime, out var changesPerS))
+            if (_churn.Observe(view.RouteWaypointIndex, FrameDeltaS(), out var changesPerS))
                 Diag(IndoorArDiagnostics.WaypointChurnLine(changesPerS));
         }
 
