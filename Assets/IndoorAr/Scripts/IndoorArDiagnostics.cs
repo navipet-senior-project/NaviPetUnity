@@ -212,6 +212,13 @@ namespace IndoorAr
         /// <summary>How far a floor tap moved and turned the map: a delta, not a position.</summary>
         public static string FloorTapLine(string kind, float shiftM, float turnDeg) =>
             $"[IndoorAr] floor tap kind={Token(kind)} shiftM={Number(shiftM, "0.00")} turnDeg={Number(turnDeg, "0.0")}";
+
+        /// <summary>Refinement outcome and deltas from the floor tap. Failed requests may have no pose.</summary>
+        public static string RefinementResultLine(bool accepted, float? confidence, float? shiftM, float? turnDeg, int attempt) =>
+            $"[IndoorAr] refine {(accepted ? "accepted" : "rejected")} confidence={Format(confidence, "0.00")}"
+            + $" shiftM={Format(shiftM, "0.00")} turnDeg={Format(turnDeg, "0.0")} attempt={attempt}";
+
+        static string Format(float? value, string format) => value.HasValue ? Number(value.Value, format) : "unknown";
     }
 
     /// <summary>

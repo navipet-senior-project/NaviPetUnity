@@ -3,13 +3,11 @@ using UnityEngine;
 
 namespace IndoorAr.Editor.FlowScenarios
 {
-    /// <summary>Tracking lost in the car, tap, background exit fix fails: a full re-localization starts and the card stays.</summary>
+    /// <summary>The elevator fix retries after a failure. The finding-your-way card stays until heading is recovered.</summary>
     public sealed class S16 : FlowScenario
     {
         public override string Id => "S16";
-        public override string Spec => "#113 tracking lost in ride + background fix fails: full re-localization starts, finding-your-way card stays";
-
-        int _attempts;
+        public override string Spec => "#149 tracking lost in ride + background fix fails: retry after 3 s, finding-your-way card stays";
 
         public override IEnumerable<FlowStep> Steps()
         {
@@ -22,17 +20,20 @@ namespace IndoorAr.Editor.FlowScenarios
             yield return Tap("I'm on Floor 3");
             yield return Check("finding-your-way", new Expect { Title = LiveDoorHud.FindingWayTitle, RouteLine = false }
                 .And("exit fixes requested", "1", d => d.Localizer.ElevatorExitCalls.ToString()));
-            yield return Do("note attempts", d => _attempts = d.Localizer.AttemptCount);
             yield return LocalizeFails();
             yield return Advance(1f);
-            yield return Check("fix-fails-full-relocalization", new Expect
+            yield return Check("wait-before-retry", new Expect
             {
-                Title = LiveDoorHud.FindingWayTitle, RouteLine = false, State = IndoorArState.Localizing,
-            }.And("new full attempt", "True", d => (d.Localizer.AttemptCount > _attempts).ToString())
-             .And("exit fixes requested", "1", d => d.Localizer.ElevatorExitCalls.ToString()));
+                Title = LiveDoorHud.FindingWayTitle, RouteLine = false, State = IndoorArState.Pinned,
+            }.And("exit fixes requested", "1", d => d.Localizer.ElevatorExitCalls.ToString()));
+            yield return Advance(2f);
+            yield return Check("exit-fix-retries", new Expect
+            {
+                Title = LiveDoorHud.FindingWayTitle, RouteLine = false, State = IndoorArState.Pinned,
+            }.And("exit fixes requested", "2", d => d.Localizer.ElevatorExitCalls.ToString()));
             yield return LocalizeOn(3);
             yield return Walk(1f); // step out of the car onto the exit route (the fake pose lands ~0.6 m off the lobby pin)
-            yield return Check("full-fix-lands", new Expect
+            yield return Check("retry-fix-lands", new Expect
             {
                 NotTitle = LiveDoorHud.FindingWayTitle, RouteLine = true, RouteFloor = 3, EndPin = "door", State = IndoorArState.Pinned,
             });
