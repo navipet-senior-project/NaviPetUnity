@@ -2118,7 +2118,8 @@ public class IndoorArRunnerTests
             CollectionAssert.DoesNotContain(Labels(runner), $"I'm on Floor {toFloor}", "the landing was detected without a tap");
         }
         Assert.IsNull(Plan(runner).FloorChange);
-        Assert.AreEqual(door, pin.position);
+        var mapSpace = _host.GetComponent<RunnerFakeLocalizer>().MapSpace;
+        Assert.AreEqual(mapSpace.TransformPoint(door), pin.position);
         Assert.IsTrue(pin.gameObject.activeSelf);
         AssertGuiding(runner);
         if (scanOnStairs)
