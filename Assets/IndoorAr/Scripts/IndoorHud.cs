@@ -28,6 +28,18 @@ namespace IndoorAr
         public string SwitchConnectorLabel;
         // "I'm on Floor X" during an elevator leg; null hides it.
         public string ElevatorExitLabel;
+        internal const float ConnectorButtonHeight = 88f;
+        internal float ConnectorButtonBottom => State switch
+        {
+            IndoorHudState.Arrived => 530f,
+            IndoorHudState.NotFound => ShowRetry ? 450f : 316f,
+            _ => 206f,
+        };
+
+        // Both canvases use the same safe area and reference resolution.
+        public float ConnectorButtonsTop => SwitchConnectorLabel == null && ElevatorExitLabel == null
+            ? 0f : ConnectorButtonBottom + ConnectorButtonHeight;
+
         public string RoomText;
         public string CurrentFloorText;
         public string FloorTrendText;
@@ -304,13 +316,13 @@ namespace IndoorAr
             if (view.SwitchConnectorLabel != null)
             {
                 var button = Pill("Switch connector", view.SwitchConnectorLabel, 34, Vector2.zero,
-                    new Vector2(56f, card ? 316f : 206f), 88f);
+                    new Vector2(56f, view.ConnectorButtonBottom), IndoorHudView.ConnectorButtonHeight);
                 OnTap(button, () => SwitchConnectorRequested?.Invoke());
             }
             if (view.ElevatorExitLabel != null)
             {
                 var button = Pill("Elevator exit", view.ElevatorExitLabel, 34, new Vector2(1f, 0f),
-                    new Vector2(-48f, card ? 316f : 206f), 88f);
+                    new Vector2(-48f, view.ConnectorButtonBottom), IndoorHudView.ConnectorButtonHeight);
                 OnTap(button, () => ElevatorExitRequested?.Invoke());
             }
         }

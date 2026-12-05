@@ -294,7 +294,13 @@ namespace IndoorAr
             if (frame.StepFreeUnavailable) return IndoorHudState.NotFound;
             if (frame.State == IndoorArState.Arrived) return IndoorHudState.Arrived;
             if (frame.FindingWayAfterElevator) return IndoorHudState.NotFound;
-            if (NeedsRouteInstruction(frame)) return IndoorHudState.NotFound;
+            if (NeedsRouteInstruction(frame))
+            {
+                // A normal ride uses guidance lines, which yield to the pet when it is present.
+                if (frame.Leg.AwaitingElevatorExit && !frame.AuthFailed && !frame.LocalizationFailed)
+                    return IndoorHudState.Localized;
+                return IndoorHudState.NotFound;
+            }
             if (frame.State == IndoorArState.Pinned)
                 return frame.Leg.FloorUnknown || frame.LocalizeOnly || frame.PinnedForS < LocationFoundHoldS
                     ? IndoorHudState.Localized : IndoorHudState.Straight;
