@@ -23,6 +23,7 @@ namespace IndoorPet
         public float StairsM;
         public float ElevatorM;
         public bool StepFree;
+        public string ConnectorUsed;
     }
 
     public struct PetOutput
@@ -96,6 +97,8 @@ namespace IndoorPet
             {
                 _choice = null;
             }
+
+            if (_choice == null && input.FloorChangeNeeded && !input.StepFree) Choose(input.ConnectorUsed);
 
             var canOfferBoth = input.Phase == Phase.Guiding && input.FloorChangeNeeded && !input.StepFree && hasStairs && hasElevator;
             var showPick = canOfferBoth && _choice == null;

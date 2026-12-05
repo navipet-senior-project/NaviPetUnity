@@ -801,7 +801,7 @@ namespace IndoorAr
             var grid = Grid(_plan.Floor);
             var frame = new IndoorGuidanceFrame(_session, cameraInMap, CameraForwardInMap(), _pinnedFor, currentFloor)
             {
-                Leg = new IndoorGuidanceLeg(_plan, grid),
+                Leg = new IndoorGuidanceLeg(_plan, grid, cameraInMap),
                 CameraFrozen = _frozenCamera.Frozen,
                 PathVisible = pathVisible,
                 HasSignLocalizer = localizationMode == IndoorLocalizationMode.SignFirst,
