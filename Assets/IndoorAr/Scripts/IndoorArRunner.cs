@@ -76,8 +76,10 @@ namespace IndoorAr
         int _dispatchedHintFloor;
         // Compare both poses at the same camera position, even if the user moved between requests.
         (int Floor, Matrix4x4 WorldToMap, Quaternion Rotation)? _heldStartPose;
+        // A hinted fix confirms a held unhinted guess only if both put the camera in the same spot and heading.
         const float StartAgreementMaxShiftM = 2f;
         const float StartAgreementMaxTurnDeg = 20f;
+        // Walk 1 (Dec 5): the unhinted start pose was flipped and every later fix disagreed by 178-180°.
         const float StartFlipMinTurnDeg = 150f;
         (int Floor, Quaternion Rotation)? _startPose;
         bool _needsStartHeadingCheck;
@@ -342,7 +344,11 @@ namespace IndoorAr
                 _pinnedMapSeen = true;
                 if (tracking) TryCheckStartHeading(cameraY);
             }
-            else _pinnedFor = 0f;
+            else
+            {
+                _pinnedFor = 0f;
+                CancelStartHeadingCheck();
+            }
             _session.Tick(FrameDeltaS());
             _signFirst?.Tick(FrameDeltaS());
             if (!_stateLogged || _loggedState != _session.State)
@@ -476,8 +482,7 @@ namespace IndoorAr
             if (!_needsStartHeadingCheck || _floorRefinement.Active || !NetworkReachable()
                 || !_localizer.FallbackAvailable) return;
             _needsStartHeadingCheck = false;
-            var floor = _startPose.Value.Floor;
-            if (_session.PoseFloor(cameraY, _floorHeights) != floor
+            if (_startPose is not { Floor: var floor } || _session.PoseFloor(cameraY, _floorHeights) != floor
                 || _session.PoseConflictsWithSign(cameraY, _floorHeights)) return;
             _startHeadingAttempt = 0; // The SDK assigns the attempt ID at dispatch.
             ((IIndoorArLocalizer)localizerBehaviour).Localize();
@@ -742,8 +747,8 @@ namespace IndoorAr
             _dispatchedHintFloor = 0;
             if (_floorRefinement.Hint is { } hint) return hint;
             var floor = _session.HintFloor(out var position);
-            if (_startHeadingAttempt.HasValue && _session.State == IndoorArState.Pinned)
-                floor = _startPose.Value.Floor;
+            if (_startHeadingAttempt.HasValue && _session.State == IndoorArState.Pinned && _startPose is { } start)
+                floor = start.Floor;
             else if (floor == 0 && !_session.WasPinned && _heldStartPose is { } held)
                 floor = held.Floor;
             var grid = floor is >= IndoorFloorFusion.MinFloor and <= IndoorFloorFusion.MaxFloor ? Grid(floor) : null;
@@ -778,11 +783,11 @@ namespace IndoorAr
                 return decision.Kind == RefinementAction.AllowPose;
             }
             if (_session.State == IndoorArState.Pinned && _startHeadingAttempt.HasValue)
-                return AllowsRepin(candidateMapSpace.rotation, cameraInMap, confidence, startHeadingCheck: true);
+                return AllowsStartFlip(candidateMapSpace.rotation, cameraInMap, confidence);
             if (_session.State != IndoorArState.Localizing) return false;
             if (_elevatorExitPending && (!NetworkReachable()
                 || _session.PoseFloor(cameraInMap.y, _floorHeights) != _plan.ElevatorLeg.To)) return false;
-            if (_signRecoveryPending) return AllowsRepin(candidateMapSpace.rotation, cameraInMap, confidence);
+            if (_signRecoveryPending) return AllowsRecoveryRepin(candidateMapSpace.rotation, cameraInMap, confidence);
             if (!_session.WasPinned)
             {
                 var poseFloor = _session.PoseFloor(cameraInMap.y, _floorHeights);
@@ -817,25 +822,36 @@ namespace IndoorAr
                     && Quaternion.Angle(held.Value.Rotation, candidate.rotation) <= StartAgreementMaxTurnDeg);
         }
 
-        bool AllowsRepin(Quaternion rotation, Vector3 cameraInMap, float? confidence, bool startHeadingCheck = false)
+        // A recovery runs because a sign says the pin is wrong, so a large shift is expected; gate on confidence and floor.
+        bool AllowsRecoveryRepin(Quaternion rotation, Vector3 cameraInMap, float? confidence)
         {
-            var before = CameraInMap();
-            var currentFloor = _session.PoseFloor(before.y, _floorHeights);
-            var poseFloor = _session.PoseFloor(cameraInMap.y, _floorHeights);
+            var (currentFloor, poseFloor, shiftM, turnDeg) = RepinDelta(rotation, cameraInMap);
             var barometerFloor = _session.SettledBarometerFloor;
-            var shiftM = Vector3.Distance(before, cameraInMap);
-            var turnDeg = Quaternion.Angle(_localizer.MapSpace.rotation, rotation);
             var disagreesWithBoth = currentFloor > 0 && barometerFloor > 0
                 && poseFloor != currentFloor && poseFloor != barometerFloor;
-            var leftStartFloor = startHeadingCheck && (_dispatchedHintFloor != _startPose.Value.Floor
-                || currentFloor != _dispatchedHintFloor || poseFloor != currentFloor);
-            if (!IndoorFloorRefinement.PassesPoseGate(confidence, shiftM, turnDeg, out _)
-                || disagreesWithBoth || leftStartFloor || RejectMultiSetFloorConflict(cameraInMap))
-            {
-                Diag(IndoorArDiagnostics.RepinRejectedLine(confidence, shiftM, turnDeg, poseFloor));
-                return false;
-            }
-            return !startHeadingCheck || turnDeg > StartFlipMinTurnDeg;
+            if (confidence >= IndoorFloorRefinement.MultiSetMinConfidence && !disagreesWithBoth
+                && !RejectMultiSetFloorConflict(cameraInMap)) return true;
+            Diag(IndoorArDiagnostics.RepinRejectedLine(confidence, shiftM, turnDeg, poseFloor));
+            return false;
+        }
+
+        // Only a very sure, same-floor fix that flips the start heading replaces a pin the user is following.
+        bool AllowsStartFlip(Quaternion rotation, Vector3 cameraInMap, float? confidence)
+        {
+            var (currentFloor, poseFloor, shiftM, turnDeg) = RepinDelta(rotation, cameraInMap);
+            var sameFloor = _startPose is { } start && _dispatchedHintFloor == start.Floor
+                && currentFloor == start.Floor && poseFloor == currentFloor;
+            if (sameFloor && IndoorFloorRefinement.PassesPoseGate(confidence, shiftM, turnDeg, out _)
+                && !RejectMultiSetFloorConflict(cameraInMap)) return turnDeg > StartFlipMinTurnDeg;
+            Diag(IndoorArDiagnostics.RepinRejectedLine(confidence, shiftM, turnDeg, poseFloor));
+            return false;
+        }
+
+        (int CurrentFloor, int PoseFloor, float ShiftM, float TurnDeg) RepinDelta(Quaternion rotation, Vector3 cameraInMap)
+        {
+            var before = CameraInMap();
+            return (_session.PoseFloor(before.y, _floorHeights), _session.PoseFloor(cameraInMap.y, _floorHeights),
+                Vector3.Distance(before, cameraInMap), Quaternion.Angle(_localizer.MapSpace.rotation, rotation));
         }
 
         // Poses the map from a sign validated on this device. Logs the status and solve time, never the pose.

@@ -29,8 +29,11 @@ The first request goes out as soon as AR tracking is ready (#155). Each MultiSet
 request evaluates the current evidence. A supported floor (1–5) supplies a
 height band from the walk-grid surface minus 0.3 m to the surface plus 3.3 m.
 A confirmed directory room additionally supplies position and a 15 m radius.
-A request without usable sign or pressure evidence can go out unhinted. A
-pose that conflicts with trusted floor evidence is rejected.
+A request without usable sign or pressure evidence can go out unhinted, but
+its pose never pins alone: a hinted result on the same floor must agree within
+2 m and 20° first (#164). A pose that conflicts with trusted floor evidence is
+rejected. A sign recovery re-pin needs confidence ≥ 0.6 and cannot move to a
+floor that both the current pose and the settled barometer disagree with (#167).
 
 Localization retries stay in Unity. The HUD asks the user to point at a room
 sign while another attempt runs. Exit returns a cancellation to Flutter.

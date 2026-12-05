@@ -20,6 +20,8 @@ namespace IndoorAr
         public bool AwaitingElevatorExit;
         public bool UsingStairs;
         public bool AtElevator;
+        // The merged elevator pin sits between the two cars: anywhere in the lobby is "at the elevator" (#166).
+        public bool InElevatorLobby => AwaitingElevatorExit && AtElevator;
 
         public IndoorGuidanceLeg(IndoorRoutePlan plan, IndoorWalkGrid grid) : this(plan, grid, null) { }
 
@@ -168,8 +170,7 @@ namespace IndoorAr
             var routeBlocked = frame.State == IndoorArState.Pinned && !frame.LocalizeOnly && !following && !frame.CameraFrozen
                 && !frame.FindingWayAfterElevator;
             // The ribbon carries the route; the arrow only steps in when the ribbon is out of view.
-            // The merged elevator pin sits between the two cars: anywhere in the lobby is "at the elevator" (#166).
-            var inLobby = following && leg.AwaitingElevatorExit && leg.AtElevator;
+            var inLobby = following && leg.InElevatorLobby;
             var offRoute = following && !inLobby && !progress.HasDriftConnector && progress.OffRouteDistanceM > GuidanceCue.OffRouteM;
             var showArrow = following && !inLobby && !frame.PathVisible;
             var arrowYaw = following && !inLobby
@@ -253,7 +254,7 @@ namespace IndoorAr
                 detail = frame.SignsCanPose ? PointAtSignDetail
                     : frame.ElevatorExitOffline ? NoConnectionDetail : "Move your phone slowly across the hallway";
             }
-            else if (view.FollowingRoute && frame.Leg.AwaitingElevatorExit && frame.Leg.AtElevator)
+            else if (view.FollowingRoute && frame.Leg.InElevatorLobby)
                 title = "Take the elevator";
             else if (NeedsRouteInstruction(frame))
             {

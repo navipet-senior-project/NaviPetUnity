@@ -2709,10 +2709,11 @@ public class IndoorArRunnerTests
 
     [TestCase(.50f, 48.83f, 177.7f, 1, false)]
     [TestCase(.50f, 1f, 0f, 4, false)]
-    [TestCase(.80f, 5.1f, 0f, 4, false)]
-    [TestCase(.80f, 1f, 21f, 4, false)]
-    [TestCase(.93f, 9.8f, 177.7f, 4, true)]
-    [TestCase(.93f, 10.5f, 177.7f, 4, false)]
+    // A sign says the pin is wrong, so a confident fix may move it far: drift recovery fires beyond 8 m.
+    [TestCase(.80f, 5.1f, 0f, 4, true)]
+    [TestCase(.80f, 1f, 21f, 4, true)]
+    [TestCase(.70f, 20f, 0f, 4, true)]
+    [TestCase(.93f, 10.5f, 177.7f, 4, true)]
     [TestCase(.93f, 4.5f, 0f, 3, false)]
     [TestCase(.60f, 4.9f, 19f, 4, true)]
     public void SignRecoveryRejectsUnreliableRepinsAndKeepsTheRetry(float confidence, float shift, float turn, int floor, bool accepts)
