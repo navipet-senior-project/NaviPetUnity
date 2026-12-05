@@ -158,7 +158,7 @@ namespace IndoorAr
                         cameraInMap.y - IndoorRouteProgress.EyeHeightM - landing.y);
                 }
                 StairExitReady = atExit && !_stairExitSnapped && !_stairExitPressureConflict && barometerAgrees
-                    && poseFloor == floor && !StairProgressAt(cameraInMap).OnStairs;
+                    && (poseFloor == floor || withinDestinationDrift) && !StairProgressAt(cameraInMap).OnStairs;
             }
             else currentFloor = session.CurrentFloor(cameraInMap.y, _floorHeights);
             if (tracking && currentFloor == StartFloor && (cameraInMap - _distanceFrom).sqrMagnitude >= RerouteM * RerouteM)

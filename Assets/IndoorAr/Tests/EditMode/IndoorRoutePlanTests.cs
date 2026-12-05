@@ -238,6 +238,7 @@ public class IndoorRoutePlanTests
         Assert.IsNull(destination.FloorTrendText);
         Assert.AreSame(plan.StairsRoute.Exit, destination.RoutePoints);
         Assert.IsFalse(destination.RouteBlocked, "the exit route is usable on the arrival frame");
+        Assert.IsTrue(plan.StairExitReady, "the landing auto-snaps even with the camera drifted low");
         var exit = plan.StairsRoute.Exit.First(point => Vector2.Distance(
             new Vector2(point.x, point.z), new Vector2(landing3.x, landing3.z)) > 1.1f);
         var hallwayWithDrift = Walk(exit - Vector3.up * destinationDriftM);

@@ -75,8 +75,9 @@ namespace IndoorAr
         internal int SettledBarometerFloor => Fusion.SettledBarometerFloor(PressureClock());
         internal bool BarometerAgreesWith(int floor)
         {
-            var measured = SettledBarometerFloor;
-            return measured == 0 || measured == floor;
+            // No reading yet agrees; an anchored barometer still between storeys (0) does not.
+            if (!Fusion.Barometer.HasAnchor) return true;
+            return SettledBarometerFloor == floor;
         }
 
         /// <summary>Up or Down while pressure is moving between floors.</summary>
