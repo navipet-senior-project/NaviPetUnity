@@ -111,8 +111,15 @@ namespace IndoorAr
             return Number(low, "0.0") + "-" + Number(low + .5f, "0.0");
         }
 
-        public static string FloorChangeLine(int from, int to, string eyeBucket) =>
-            $"[IndoorAr] floor change from={FloorName(from)} to={FloorName(to)} eyeM={Token(eyeBucket)}";
+        public static string FloorChangeLine(int from, int to, string eyeBucket, string source) =>
+            $"[IndoorAr] floor change from={FloorName(from)} to={FloorName(to)} eyeM={Token(eyeBucket)} source={Token(source)}";
+
+        internal static string StairLandingLine(int floor, string stairwell, float verticalMissM)
+        {
+            var low = Mathf.Floor(Mathf.Abs(verticalMissM) / .5f) * .5f;
+            var bucket = Number(low, "0.0") + "-" + Number(low + .5f, "0.0");
+            return $"[IndoorAr] stair landing floor={FloorName(floor)} stairwell={Token(stairwell)} missM={bucket}";
+        }
 
         // ---- DX7: localization result --------------------------------------------------------------------------
 

@@ -31,6 +31,7 @@ namespace IndoorAr
         public bool Provisional { get; private set; }
         /// <summary>True while the sign-ranked floor comes from an "I'm on Floor X" tap, not a read sign.</summary>
         public bool UserFloor { get; private set; }
+        internal bool LandingFix { get; private set; }
 
         /// <summary>
         /// A confirmed sign. Confirms or corrects a provisional floor and anchors the barometer here (keeping a good
@@ -48,6 +49,7 @@ namespace IndoorAr
             _anchorFloor = floor;
             Provisional = false;
             UserFloor = false;
+            LandingFix = false;
         }
 
         /// <summary>An "I'm on Floor X" tap: a fresh fix ranked like a sign, with no position.</summary>
@@ -60,6 +62,7 @@ namespace IndoorAr
         internal void OnStairLanding(int floor, Vector3 positionInMap, double nowS)
         {
             OnSign(floor, positionInMap, nowS);
+            LandingFix = true;
             _landingNeedsAnchor = !Barometer.HasAnchor;
         }
 

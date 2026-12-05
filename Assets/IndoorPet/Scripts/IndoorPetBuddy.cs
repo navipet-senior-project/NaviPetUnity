@@ -283,6 +283,7 @@ namespace IndoorPet
                 StairsM = view.StairsApproachM,
                 ElevatorM = view.ElevatorApproachM,
                 StepFree = view.StepFree,
+                ConnectorUsed = view.ConnectorUsed,
             };
         }
     }

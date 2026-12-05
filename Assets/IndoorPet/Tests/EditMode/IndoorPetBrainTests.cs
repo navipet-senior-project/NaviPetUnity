@@ -97,6 +97,19 @@ namespace IndoorPet.Tests
             Assert.That(output.ShowSwitch, Is.False);
         }
 
+        [Test]
+        public void PickerUpdatesDistancesAsTheUserWalks()
+        {
+            var brain = new IndoorPetBrain();
+            var input = FloorChange();
+            Assert.That(brain.Step(input, 0f).PickStairsLabel, Is.EqualTo("Stairs · 28 ft"));
+            input.StairsM = 3f;
+            input.ElevatorM = 12f;
+            var output = brain.Step(input, 0f);
+            Assert.That(output.PickStairsLabel, Is.EqualTo("Stairs · 10 ft"));
+            Assert.That(output.PickElevatorLabel, Is.EqualTo("Elevator · 39 ft"));
+        }
+
         [TestCase(true, 8.5f, 24f, true)]
         [TestCase(true, float.NaN, 24f, false)]
         [TestCase(true, 8.5f, float.NaN, false)]
@@ -143,6 +156,26 @@ namespace IndoorPet.Tests
 
             brain.SwitchConnector();
             Assert.That(brain.Step(input, 0f).ConnectorChoice, Is.EqualTo("elevator"));
+        }
+
+        [TestCase("stairs", "Switch to elevator")]
+        [TestCase("elevator", "Switch to stairs")]
+        public void UsingAConnectorCountsAsChoosingItAndHidesThePicker(string used, string switchLabel)
+        {
+            var brain = new IndoorPetBrain();
+            var input = FloorChange();
+            Assert.That(brain.Step(input, 0f).ShowPick, Is.True);
+
+            input.ConnectorUsed = used;
+            var output = brain.Step(input, 0f);
+
+            Assert.That(output.ShowPick, Is.False);
+            Assert.That(output.ConnectorChoice, Is.EqualTo(used));
+            Assert.That(output.BubbleTitle, Is.EqualTo(input.Title));
+            Assert.That(output.SwitchLabel, Is.EqualTo(switchLabel));
+
+            input.ConnectorUsed = null;
+            Assert.That(brain.Step(input, 0f).ConnectorChoice, Is.EqualTo(used));
         }
 
         [TestCase(false, false)]

@@ -317,7 +317,6 @@ namespace IndoorAr
                 if (_plan.ElevatorLeg is not { AwaitingExit: true } elevator
                     || _session.PoseFloor(cameraY, _floorHeights) == elevator.From)
                     _session.OnTrackedPose(cameraY, _floorHeights);
-                NoteFloor(cameraY);
                 _lastPinnedMapPosition = _localizer.MapSpace.position;
                 _lastPinnedMapRotation = _localizer.MapSpace.rotation;
                 _pinnedMapSeen = true;
@@ -782,13 +781,14 @@ namespace IndoorAr
             }
             var cameraInMap = CameraInMap();
             var route = Route(cameraInMap);
+            if (_session.State == IndoorArState.Pinned) NoteFloor(cameraInMap.y);
             var pathVisible = _hud.AdvancePathVisibility(FrameDeltaS());
             var currentFloor = _session.State == IndoorArState.Pinned || _session.State == IndoorArState.Arrived
                 ? _session.CurrentFloor(cameraInMap.y, _floorHeights) : 0;
             var grid = Grid(_plan.Floor);
             var frame = new IndoorGuidanceFrame(_session, cameraInMap, CameraForwardInMap(), _pinnedFor, currentFloor)
             {
-                Leg = new IndoorGuidanceLeg(_plan, grid),
+                Leg = new IndoorGuidanceLeg(_plan, grid, cameraInMap),
                 CameraFrozen = _frozenCamera.Frozen,
                 PathVisible = pathVisible,
                 HasSignLocalizer = localizationMode == IndoorLocalizationMode.SignFirst,
@@ -875,6 +875,7 @@ namespace IndoorAr
             var planned = _plan.StartFloor > 0;
             var tracking = ARSession.state == ARSessionState.SessionTracking;
             _plan.Update(_session, cameraInMap, tracking);
+            if (_plan.StairLandingDiagnostic is { } landingDiagnostic) Diag(landingDiagnostic);
             var trackedFloor = _session.State == IndoorArState.Pinned && tracking
                 ? _session.PoseFloor(cameraInMap.y, _floorHeights) : 0;
             _floorArrival.Observe(_plan.StartFloor, trackedFloor, _plan.IsArrivalHallway(trackedFloor),
@@ -995,8 +996,16 @@ namespace IndoorAr
         void NoteFloor(float cameraY)
         {
             var floor = _session.CurrentFloor(cameraY, _floorHeights);
-            if (_floorTransitions.Observe(floor, out var from))
-                Diag(IndoorArDiagnostics.FloorChangeLine(from, floor, IndoorArDiagnostics.EyeHeightBucket(cameraY, floor, _floorHeights)));
+            if (!_floorTransitions.Observe(floor, out var from)) return;
+            var fusion = _session.Fusion;
+            var now = _session.PressureClock();
+            string source;
+            if (floor == 0) source = "unknown";
+            else if (fusion.SignValid(now))
+                source = fusion.LandingFix ? "landing" : fusion.UserFloor ? "user" : "sign";
+            else source = fusion.SettledBarometerFloor(now) == floor ? "barometer" : "pose";
+            Diag(IndoorArDiagnostics.FloorChangeLine(from, floor,
+                IndoorArDiagnostics.EyeHeightBucket(cameraY, floor, _floorHeights), source));
         }
 
         // DX4: how long tracking stayed Limited after a pin, and whether the session went back to localizing.
