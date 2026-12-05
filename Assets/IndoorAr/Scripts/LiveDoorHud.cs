@@ -18,10 +18,14 @@ namespace IndoorAr
         public IndoorRouteProgress StairProgress;
         public string Connector;
         public bool AwaitingElevatorExit;
+        public bool UsingStairs;
 
-        public IndoorGuidanceLeg(IndoorRoutePlan plan, IndoorWalkGrid grid)
+        public IndoorGuidanceLeg(IndoorRoutePlan plan, IndoorWalkGrid grid) : this(plan, grid, Vector3.zero) { }
+
+        public IndoorGuidanceLeg(IndoorRoutePlan plan, IndoorWalkGrid grid, Vector3 camera)
         {
             Points = plan.Route;
+            UsingStairs = plan.UsingStairs(camera);
             StairsApproachM = plan.StairsApproachM;
             ElevatorApproachM = plan.ElevatorApproachM;
             Grid = grid;
@@ -188,6 +192,10 @@ namespace IndoorAr
                 RouteWaypointIndex = following ? progress.WaypointIndex : -1,
                 RouteBlockedCause = routeBlocked ? cause : IndoorRouteBlockedCause.None,
                 FloorChange = following ? leg.FloorChange : null,
+                ConnectorUsed = leg.UsingStairs || leg.StairLandingFloor > 0 && leg.StairLandingFloor != leg.StartFloor
+                    ? IndoorRoutePlan.Stairs
+                    : leg.Connector == IndoorRoutePlan.Elevator && frame.ElevatorBarometerFloor > 0
+                        && frame.ElevatorBarometerFloor != leg.StartFloor ? IndoorRoutePlan.Elevator : null,
                 DistanceM = following ? progress.RemainingDistanceM : double.NaN,
                 ShowRetry = frame.LocalizationFailed,
             };
