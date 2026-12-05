@@ -9,7 +9,7 @@ namespace IndoorAr
     public enum IndoorHudState { Scanning, NotFound, Localized, Straight, Arrived }
 
     // The agreed visible states, for the editor preview and its screenshots.
-    public enum IndoorHudPreview { Scanning, LocationFound, DirectionToRoom, OffScreenDirection, WrongFloor, LocalizationFailure, Arrival, FloorChanged, ChangingFloors, LookAtSigns }
+    public enum IndoorHudPreview { Scanning, LocationFound, DirectionToRoom, OffScreenDirection, WrongFloor, LocalizationFailure, Arrival, FloorChanged, ChangingFloors }
 
     // Composers supply finished copy. The scene adapter attaches the pin.
     public sealed class IndoorHudView
@@ -78,12 +78,10 @@ namespace IndoorAr
                 case IndoorHudPreview.LocalizationFailure: view.State = IndoorHudState.NotFound; view.LabelAnchor = null; break;
                 case IndoorHudPreview.FloorChanged: view.State = IndoorHudState.Straight; view.CurrentFloor = floor; break;
                 case IndoorHudPreview.ChangingFloors: view.State = IndoorHudState.Straight; view.WrongFloor = true; view.FloorTrend = IndoorFloorTrend.Up; view.LabelAnchor = null; break;
-                case IndoorHudPreview.LookAtSigns: view.State = IndoorHudState.Scanning; view.LabelAnchor = null; break;
                 default: view.State = IndoorHudState.Arrived; view.CurrentFloor = floor; break;
             }
             view.PinLabel = view.Destination;
-            IndoorHudText.Apply(view, preview == IndoorHudPreview.LookAtSigns ? LiveDoorHud.LookAtSignsTitle : null,
-                floorBanner: preview == IndoorHudPreview.FloorChanged);
+            IndoorHudText.Apply(view, floorBanner: preview == IndoorHudPreview.FloorChanged);
             return view;
         }
     }

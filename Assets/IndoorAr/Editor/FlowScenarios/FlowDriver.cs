@@ -125,7 +125,6 @@ namespace IndoorAr.Editor.FlowScenarios
             Session.OnArSupport(true);
             Localizer.DeferAnswer = start.DeferFirstFix;
             Localizer.Authenticate();
-            Session.Tick(IndoorFloorFusion.FirstFixWaitS);
             Update();
             if (start.DeferFirstFix) return;
             if (Session.State != IndoorArState.Pinned)

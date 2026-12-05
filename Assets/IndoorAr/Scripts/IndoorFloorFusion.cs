@@ -10,8 +10,6 @@ namespace IndoorAr
     /// </summary>
     public sealed class IndoorFloorFusion
     {
-        /// <summary>How long the first MultiSet request waits for a sign before it goes out unhinted.</summary>
-        public const float FirstFixWaitS = 5f;
         /// <summary>Hint radius around a directory sign: a sign is readable from a few metres, plus map error.</summary>
         public const int SignHintRadiusM = 15;
         /// <summary>Floors the building has; hints outside this range are never sent.</summary>

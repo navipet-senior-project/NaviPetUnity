@@ -85,6 +85,8 @@ public sealed class RunnerFakeLocalizer : MonoBehaviour, IIndoorArLocalizer
 
 public class IndoorArRunnerTests
 {
+    const float SimulatedFrameS = 1f / 60f;
+
     GameObject _host;
     GameObject _pinPrefab;
     string _request;
@@ -861,10 +863,12 @@ public class IndoorArRunnerTests
         LogAssert.NoUnexpectedReceived();
     }
 
-    [Test]
-    public void LocalizationQueryWaitsForArTracking()
+    [TestCase(false)]
+    [TestCase(true)]
+    public void FirstMultiSetRequestStartsOnFirstTrackingReadyFrame(bool hasOcr)
     {
         SetArState.Invoke(null, new object[] { UnityEngine.XR.ARFoundation.ARSessionState.SessionInitializing });
+        if (hasOcr) _host.AddComponent<IndoorRoomMlKitOcr>().Configure(null, new TextAsset(VecDirectory));
         var runner = Runner();
         var localizer = _host.GetComponent<RunnerFakeLocalizer>();
         localizer.DeferAnswer = true;
@@ -874,10 +878,12 @@ public class IndoorArRunnerTests
         session.OnAuthenticated();
         Call(runner, "Update");
         Assert.AreEqual(IndoorArState.Localizing, session.State);
-        Assert.AreEqual(0, localizer.AttemptCount, "MultiSet never answers a frame sent before tracking");
+        Assert.AreEqual(0, localizer.AttemptCount, "no request before tracking");
 
         SetArState.Invoke(null, new object[] { UnityEngine.XR.ARFoundation.ARSessionState.SessionTracking });
         Call(runner, "Update");
+        Assert.AreEqual(1, localizer.AttemptCount, "the first tracking-ready frame starts the request");
+        Assert.IsNull(localizer.LastHint);
         Call(runner, "Update");
         Assert.AreEqual(1, localizer.AttemptCount, "one query, not one per frame");
     }
@@ -910,6 +916,49 @@ public class IndoorArRunnerTests
             LogAssert.NoUnexpectedReceived();
         }
         finally { state.Invoke(null, new object[] { previous }); }
+    }
+
+    [Test]
+    public void StartupDiagnosticIsEmittedOncePerSessionWhenGuidanceFirstShows()
+    {
+        var runner = Runner();
+        runner.FrameDeltaS = () => SimulatedFrameS;
+        var camera = new GameObject("AR Camera").AddComponent<Camera>();
+        camera.transform.SetParent(_host.transform, false);
+        camera.transform.localPosition = new Vector3(-5.625f, -0.4f, 23.625f);
+        var localizer = _host.GetComponent<RunnerFakeLocalizer>();
+        runner.Configure(localizer, _pinPrefab, camera);
+        var starts = new List<string>();
+        runner.DiagnosticSink = line =>
+        {
+            if (line.StartsWith("[IndoorAr] start kind=", StringComparison.Ordinal)) starts.Add(line);
+        };
+        var pinnedFor = typeof(IndoorArRunner).GetField("_pinnedFor", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.IsTrue(((IEnumerator)Call(runner, "Start")).MoveNext());
+
+        // Replace the first session before it gets a path, then show guidance on two warm launches.
+        for (var launch = 0; launch <= 2; launch++)
+        {
+            if (launch > 0)
+            {
+                IndoorArBridge.EditorRequestJson += " ";
+                Call(runner, "Update");
+            }
+            var session = Field<IndoorArSession>(runner, "_session");
+            session.OnArSupport(true);
+            localizer.Authenticate();
+            Call(runner, "Update");
+            Assert.AreEqual(IndoorArState.Pinned, session.State);
+            Assert.AreEqual(Math.Max(0, launch - 1), starts.Count, "a pose alone does not show guidance");
+            if (launch == 0) continue;
+
+            pinnedFor.SetValue(runner, LiveDoorHud.LocationFoundHoldS);
+            Call(runner, "Update");
+            Assert.AreEqual(launch, starts.Count);
+            StringAssert.IsMatch(@"^\[IndoorAr\] start kind=fresh firstPathMs=[0-9]+$", starts.Last());
+            Call(runner, "Update");
+            Assert.AreEqual(launch, starts.Count, "steady guidance does not repeat the line");
+        }
     }
 
     [Test]
@@ -1119,7 +1168,6 @@ public class IndoorArRunnerTests
         var session = Field<IndoorArSession>(runner, "_session");
         session.OnArSupport(true);
         localizer.Authenticate();
-        session.Tick(IndoorFloorFusion.FirstFixWaitS);
         localizer.CompleteLocalized(.73f);
         Call(runner, "Update");
         Assert.AreEqual(IndoorArState.Pinned, session.State);
@@ -1824,6 +1872,7 @@ public class IndoorArRunnerTests
         var usePressure = stepFree && fromFloor == 5;
         var signFirst = stepFree && !usePressure;
         var runner = Runner(signFirst ? IndoorLocalizationMode.SignFirst : IndoorLocalizationMode.MultiSet);
+        runner.FrameDeltaS = () => SimulatedFrameS;
         var request = JsonUtility.FromJson<IndoorArRequest>(_request);
         var door = IndoorRoomIdentityMatcher.MatchSign(room, directory).Landmark.DoorPositionInMap;
         request.floor = toFloor.ToString();
@@ -1849,7 +1898,6 @@ public class IndoorArRunnerTests
         var session = Field<IndoorArSession>(runner, "_session");
         session.OnArSupport(true);
         Field<IIndoorArLocalizer>(runner, "_localizer").Authenticate();
-        session.Tick(IndoorFloorFusion.FirstFixWaitS); // no sign in view: the first request goes out unhinted
         if (signFirst) Field<SignFirstLocalizer>(runner, "_signFirst").Tick(SignFirstLocalizer.HoldS);
         double clock = 0;
         if (usePressure)
@@ -1994,7 +2042,7 @@ public class IndoorArRunnerTests
             Assert.AreEqual(toFloor, session.EvidenceFloor, "the landing supersedes the earlier OCR floor");
         }
         Assert.AreEqual(1, Labels(runner).Count(t => t == IndoorHudText.CurrentFloorLine(toFloor)));
-        Assert.AreEqual(Time.unscaledDeltaTime < IndoorFloorBanner.ShowS, hudArea.Find("Floor banner") != null,
+        Assert.IsNotNull(hudArea.Find("Floor banner"),
             "the banner follows the floor change");
         if (stepFree)
         {
@@ -2195,7 +2243,6 @@ public class IndoorArRunnerTests
         var session = Field<IndoorArSession>(runner, "_session");
         session.OnArSupport(true);
         localizer.Authenticate();
-        session.Tick(IndoorFloorFusion.FirstFixWaitS);
         Assert.AreEqual(IndoorArState.Pinned, session.State);
         Call(runner, "UpdateHud");
         return (runner, camera, grid);
@@ -2367,7 +2414,6 @@ public class IndoorArRunnerTests
         var session = Field<IndoorArSession>(runner, "_session");
         session.OnArSupport(true);
         localizer.Authenticate();
-        session.Tick(IndoorFloorFusion.FirstFixWaitS);
         localizer.CompleteLocalized(.73f);
         Call(runner, "Update");
         Assert.AreEqual(IndoorArState.Pinned, session.State);
@@ -2950,6 +2996,8 @@ public class IndoorArRunnerTests
         exit.Inner = _host.GetComponent<RunnerFakeLocalizer>();
         exit.Inner.MapSpace = new GameObject("Map origin").transform;
         exit.Inner.MapSpace.SetParent(_host.transform, false);
+        // Synthetic pressure samples advance their own clock without waiting for the pending VPS pose.
+        exit.Runner.FrameDeltaS = () => SimulatedFrameS;
         exit.Runner.NetworkReachable = () => exit.Online;
         exit.Runner.SetSignCalibration(signsCanPose ? exit.Calibration : new IndoorSignCalibration());
         var grids = IndoorWalkGrid.LoadFloors(Resources.Load<TextAsset>("IndoorWalkGrid").text);
@@ -2965,7 +3013,6 @@ public class IndoorArRunnerTests
         exit.Session.OnArSupport(true);
         Field<IIndoorArLocalizer>(exit.Runner, "_localizer").Authenticate();
         exit.Signs = Field<SignFirstLocalizer>(exit.Runner, "_signFirst");
-        exit.Session.Tick(IndoorFloorFusion.FirstFixWaitS);
         exit.Signs?.Tick(SignFirstLocalizer.HoldS);
         Assert.AreEqual(IndoorArState.Pinned, exit.Session.State);
         Call(exit.Runner, "UpdateHud");

@@ -54,7 +54,6 @@ namespace IndoorAr
         public bool LocalizeOnly;
         public bool StepFree;
         public bool HasDoor;
-        public bool AwaitingSign;
         public bool LocalizationFailed;
         public bool AuthFailed;
         public bool StepFreeUnavailable;
@@ -88,7 +87,6 @@ namespace IndoorAr
             LocalizeOnly = session.Request.LocalizeOnly;
             StepFree = session.Request.stepFree;
             HasDoor = session.Request.position != null;
-            AwaitingSign = session.AwaitingSign;
             LocalizationFailed = session.LocalizationFailed;
             AuthFailed = LiveDoorHud.AuthFailed(session);
             StepFreeUnavailable = LiveDoorHud.StepFreeUnavailable(session);
@@ -112,7 +110,6 @@ namespace IndoorAr
         public const string CameraFrozenTitle = "Camera stopped updating";
         public const string CameraFrozenDetail = "Close AR and open it again to restart.";
 
-        public const string LookAtSignsTitle = "Look around at room signs";
         public const string PointAtSignDetail = "Point camera at a room sign";
         public const string FindingWayTitle = "Step out of the elevator";
         public const string FindingWayDetail = "Finding your way…";
@@ -232,10 +229,9 @@ namespace IndoorAr
             }
             else if (view.State == IndoorHudState.Scanning)
             {
-                if (frame.AwaitingSign) title = LookAtSignsTitle;
                 if (view.WrongFloor) detail = view.Destination + " is on Floor " + view.Floor;
                 if (frame.HasSignLocalizer && frame.SignRoom == null) detail ??= "Point the camera at room signs as you walk";
-                if (slowScan && !frame.AwaitingSign) title = detail = null;
+                if (slowScan) title = detail = null;
             }
             else if (frame.ElevatorExitPending && !frame.LocalizationFailed && !atDeparture)
             {

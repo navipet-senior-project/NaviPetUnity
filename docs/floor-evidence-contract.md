@@ -25,7 +25,7 @@ storey change or a second, distinct plate on the same floor before it can
 reset the route or supply a MultiSet hint (#109). Repeated reads of the same
 plate still count as one plate.
 
-The first request can wait up to five seconds for sign evidence. Each MultiSet
+The first request goes out as soon as AR tracking is ready (#155). Each MultiSet
 request evaluates the current evidence. A supported floor (1–5) supplies a
 height band from the walk-grid surface minus 0.3 m to the surface plus 3.3 m.
 A confirmed directory room additionally supplies position and a 15 m radius.

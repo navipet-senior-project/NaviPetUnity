@@ -111,7 +111,7 @@ Trust order, highest first. A lower source never overrides a higher one.
 | 2 | Barometer storey offset from the last anchor (sign or provisional fix) | Settled, anchor ≤ 20 min old |
 | 3 | MultiSet pose height (`CurrentFloor(cameraY, floorHeights)`) | While tracked |
 
-- **First fix.** For up to 5 s the HUD says "Look around at room signs". If a sign is confirmed in that time, the first MultiSet request is hinted. Otherwise the request goes unhinted, its floor is **provisional**, and the barometer anchors to it. The next sign confirms the floor, or corrects it and triggers a hinted relocalization.
+- **First fix.** The first MultiSet request goes out on the first tracking-ready frame (#155). It is hinted only if a sign was already confirmed. Otherwise the request goes unhinted, its floor is **provisional**, and the barometer anchors to it. The next sign confirms the floor, or corrects it and triggers a hinted relocalization.
 - **Conflict.** A MultiSet pose on a floor contradicted by a higher-ranked source is rejected and retried with the hint.
 - **Mid-travel.** When the barometer is unsettled and no sign is fresh, the request is sent unhinted.
 
