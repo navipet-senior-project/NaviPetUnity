@@ -23,6 +23,52 @@ namespace IndoorPet
             Assert.That(input.Detail, Is.EqualTo("15 ft"));
         }
 
+        [TestCase(IndoorHudState.Straight, true, false)]
+        [TestCase(IndoorHudState.Localized, false, false)]
+        [TestCase(IndoorHudState.NotFound, false, false)]
+        [TestCase(IndoorHudState.NotFound, false, true)]
+        public void FloorButtonsClearThePetAndAnyFailureCard(IndoorHudState state, bool pick, bool retry)
+        {
+            var root = new GameObject("HUD layout test");
+            try
+            {
+                var view = new IndoorHudView
+                {
+                    State = state, ShowRetry = retry, SwitchConnectorLabel = "Use stairs",
+                    ElevatorExitLabel = "I'm on Floor 3",
+                };
+                var hud = root.AddComponent<IndoorHud>();
+                hud.Initialize(root.AddComponent<Camera>());
+                hud.Show(view);
+                var bubble = root.AddComponent<PetBubble>();
+                bubble.Build(_ => { });
+                bubble.Bind(new PetOutput { ShowPick = pick });
+                Canvas.ForceUpdateCanvases();
+                bubble.Place(new Rect(0, 0, 1080, 1920), new Vector2(1080, 1920), null,
+                    IndoorPetBuddy.BottomClearance(view, pick), 1f);
+                var bubbleBottom = root.transform.Find("Pet overlay/Safe area/Speech bubble").GetComponent<RectTransform>().anchoredPosition.y;
+                var safe = root.transform.Find("HUD Canvas/Safe area");
+                var card = safe.Find("Failure card") as RectTransform;
+                foreach (var button in safe.GetComponentsInChildren<UnityEngine.UI.Button>())
+                {
+                    if (button.name != "Switch connector" && button.name != "Elevator exit" && button.name != "Here") continue;
+                    var rect = (RectTransform)button.transform;
+                    var top = rect.anchoredPosition.y + rect.rect.height;
+                    Assert.That(top, Is.LessThan(bubbleBottom), button.name);
+                    if (pick)
+                    {
+                        var choices = (RectTransform)root.transform.Find("Pet overlay/Safe area/Connector choices");
+                        Assert.That(top, Is.LessThan(choices.anchoredPosition.y), button.name);
+                    }
+                    if (card != null) Assert.That(rect.anchoredPosition.y, Is.GreaterThan(card.offsetMax.y), button.name);
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
         [Test]
         public void MapsDownstairsConnectorAndTurn()
         {

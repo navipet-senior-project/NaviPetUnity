@@ -67,7 +67,7 @@ public class IndoorArDiagnosticsTests
         Assert.AreEqual("[IndoorAr] camera frozen=true stillMs=2100 frames=340", IndoorArDiagnostics.CameraFrozenLine(true, 2100, 340));
         Assert.AreEqual("[IndoorAr] floor change from=1 to=unknown eyeM=1.5-2.0 source=unknown",
             IndoorArDiagnostics.FloorChangeLine(1, 0, "1.5-2.0", "unknown"));
-        Assert.AreEqual("[IndoorAr] stair landing floor=3 stairwell=A missM=1.0-1.5",
+        Assert.AreEqual("[IndoorAr] stair landing floor=3 stairwell=A missM=1.0-1.5 side=below",
             IndoorArDiagnostics.StairLandingLine(3, "A", -1f));
         Assert.AreEqual("[IndoorAr] tracking limited phase=begin notTracking=Relocalizing",
             IndoorArDiagnostics.TrackingLimitedBeginLine("Relocalizing"));

@@ -71,6 +71,12 @@ namespace IndoorAr
         (int Floor, string Room, float SeenAt) _recoverySign;
         (int Floor, string Plate) _conflictingPlate;
         int _acceptedPoseFloor;
+        // Floor hint captured when MultiSet dispatches, before evidence can change in flight.
+        int _dispatchedHintFloor;
+        // When an unhinted start pose was first held with no floor evidence at all; -1 while not holding.
+        double _startHoldSince = -1;
+        // Sign-first OCR corrects a wrong-floor start in ~4-6 s (Dec 5); 10 s covers that without stalling sign-less starts.
+        const double StartPoseHoldMaxS = 10;
         float _nextSignRecoveryAt;
         SignFirstLocalizer _signFirst;
         IndoorFloorArrivalAlignment _floorArrival;
@@ -234,6 +240,8 @@ namespace IndoorAr
             if (!Application.isEditor && ArSessionLifecycle.LoaderActive) ArXrInputProbe.Probe();
             _session = new IndoorArSession(request, _localizer.MapCode,
                 failureHoldS: Application.isEditor ? 0f : IndoorArSession.FailureHoldS);
+            _dispatchedHintFloor = 0;
+            _startHoldSince = -1;
             if (_session.State == IndoorArState.Done) return; // MAP_MISMATCH, delivered in Update
             _session.PressureSamplingStopped += StopPressureSampling;
             _session.Retrying += OnLocalizationRetry;
@@ -660,9 +668,11 @@ namespace IndoorAr
         MultiSetHint? FloorHint()
         {
             if (_session == null) return null;
+            _dispatchedHintFloor = 0;
             if (_floorRefinement.Hint is { } hint) return hint;
             var floor = _session.HintFloor(out var position);
             var grid = floor is >= IndoorFloorFusion.MinFloor and <= IndoorFloorFusion.MaxFloor ? Grid(floor) : null;
+            _dispatchedHintFloor = grid == null ? 0 : floor;
             return grid == null ? null : new MultiSetHint(grid.FloorY, position);
         }
 
@@ -693,6 +703,22 @@ namespace IndoorAr
             if (_session.State != IndoorArState.Localizing) return false;
             if (_elevatorExitPending && (!NetworkReachable()
                 || _session.PoseFloor(cameraInMap.y, _floorHeights) != _plan.ElevatorLeg.To)) return false;
+            if (!_session.WasPinned)
+            {
+                var poseFloor = _session.PoseFloor(cameraInMap.y, _floorHeights);
+                var evidence = _session.EvidenceFloor;
+                if (poseFloor > 0 && poseFloor != _dispatchedHintFloor && poseFloor != evidence)
+                {
+                    // With no sign or barometer floor at all, hold only briefly so a sign-less hallway still starts.
+                    if (evidence > 0 || _startHoldSince < 0) _startHoldSince = RouteClock();
+                    if (evidence > 0 || RouteClock() - _startHoldSince < StartPoseHoldMaxS)
+                    {
+                        Diag(IndoorArDiagnostics.StartPoseHeldLine(poseFloor, confidence));
+                        return false;
+                    }
+                }
+                else _startHoldSince = -1;
+            }
             return !RejectMultiSetFloorConflict(cameraInMap);
         }
 
@@ -784,7 +810,7 @@ namespace IndoorAr
             }
             var cameraInMap = CameraInMap();
             var route = Route(ref cameraInMap);
-            if (_session.State == IndoorArState.Pinned) NoteFloor(cameraInMap.y);
+            if (_session.State is IndoorArState.Pinned or IndoorArState.Arrived) NoteFloor(cameraInMap.y);
             var pathVisible = _hud.AdvancePathVisibility(FrameDeltaS());
             var currentFloor = _session.State == IndoorArState.Pinned || _session.State == IndoorArState.Arrived
                 ? _session.CurrentFloor(cameraInMap.y, _floorHeights) : 0;

@@ -118,7 +118,9 @@ namespace IndoorAr
         {
             var low = Mathf.Floor(Mathf.Abs(verticalMissM) / .5f) * .5f;
             var bucket = Number(low, "0.0") + "-" + Number(low + .5f, "0.0");
-            return $"[IndoorAr] stair landing floor={FloorName(floor)} stairwell={Token(stairwell)} missM={bucket}";
+            // Sign kept apart from the bucket: the low-drift landing match only covers misses below the landing.
+            var side = verticalMissM < 0f ? "below" : "above";
+            return $"[IndoorAr] stair landing floor={FloorName(floor)} stairwell={Token(stairwell)} missM={bucket} side={side}";
         }
 
         // ---- DX7: localization result --------------------------------------------------------------------------
@@ -152,6 +154,9 @@ namespace IndoorAr
         /// <summary>A first pose below the start-up confidence floor. The session stays localizing and retries.</summary>
         public static string StartPoseRejectedLine(float? confidence) =>
             $"[IndoorAr] start pose rejected confidence={(confidence.HasValue ? Number(confidence.Value, "0.00") : "unknown")}";
+
+        internal static string StartPoseHeldLine(int floor, float? confidence) =>
+            $"[IndoorAr] start pose held floor={FloorName(floor)} confidence={(confidence.HasValue ? Number(confidence.Value, "0.00") : "unknown")}";
 
         // ---- DX4: Limited tracking episodes --------------------------------------------------------------------
 

@@ -19,13 +19,15 @@ namespace IndoorAr
         public string Connector;
         public bool AwaitingElevatorExit;
         public bool UsingStairs;
+        public bool AtElevator;
 
-        public IndoorGuidanceLeg(IndoorRoutePlan plan, IndoorWalkGrid grid) : this(plan, grid, Vector3.zero) { }
+        public IndoorGuidanceLeg(IndoorRoutePlan plan, IndoorWalkGrid grid) : this(plan, grid, null) { }
 
-        public IndoorGuidanceLeg(IndoorRoutePlan plan, IndoorWalkGrid grid, Vector3 camera)
+        public IndoorGuidanceLeg(IndoorRoutePlan plan, IndoorWalkGrid grid, Vector3? camera)
         {
             Points = plan.Route;
-            UsingStairs = plan.UsingStairs(camera);
+            UsingStairs = camera is { } onStairs && plan.UsingStairs(onStairs);
+            AtElevator = camera is { } atElevator && plan.AtElevator(atElevator);
             StairsApproachM = plan.StairsApproachM;
             ElevatorApproachM = plan.ElevatorApproachM;
             Grid = grid;
@@ -195,7 +197,9 @@ namespace IndoorAr
                 ConnectorUsed = leg.UsingStairs || leg.StairLandingFloor > 0 && leg.StairLandingFloor != leg.StartFloor
                     ? IndoorRoutePlan.Stairs
                     : leg.Connector == IndoorRoutePlan.Elevator && frame.ElevatorBarometerFloor > 0
-                        && frame.ElevatorBarometerFloor != leg.StartFloor ? IndoorRoutePlan.Elevator : null,
+                        && frame.ElevatorBarometerFloor != leg.StartFloor
+                    // A stairs plan has no elevator leg: moving pressure at the elevator door means a ride.
+                    || leg.AtElevator && frame.FloorTrend != IndoorFloorTrend.None ? IndoorRoutePlan.Elevator : null,
                 DistanceM = following ? progress.RemainingDistanceM : double.NaN,
                 ShowRetry = frame.LocalizationFailed,
             };
@@ -302,7 +306,13 @@ namespace IndoorAr
             if (frame.StepFreeUnavailable) return IndoorHudState.NotFound;
             if (frame.State == IndoorArState.Arrived) return IndoorHudState.Arrived;
             if (frame.FindingWayAfterElevator) return IndoorHudState.NotFound;
-            if (NeedsRouteInstruction(frame)) return IndoorHudState.NotFound;
+            if (NeedsRouteInstruction(frame))
+            {
+                // A normal ride uses guidance lines, which yield to the pet when it is present.
+                if (frame.Leg.AwaitingElevatorExit && !frame.AuthFailed && !frame.LocalizationFailed)
+                    return IndoorHudState.Localized;
+                return IndoorHudState.NotFound;
+            }
             if (frame.State == IndoorArState.Pinned)
                 return frame.Leg.FloorUnknown || frame.LocalizeOnly || frame.PinnedForS < LocationFoundHoldS
                     ? IndoorHudState.Localized : IndoorHudState.Straight;
