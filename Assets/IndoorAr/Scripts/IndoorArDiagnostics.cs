@@ -157,7 +157,7 @@ namespace IndoorAr
         public enum LocalizationRequestKind { Sign, MultiSet }
 
         /// <summary>Hint kind configured in the MultiSet SDK.</summary>
-        public enum LocalizationHint { Height = 1, HeightAndPosition = 2, ElevatorExit = 3 }
+        public enum LocalizationHint { Height = 1, HeightAndPosition = 2, ElevatorExit = 3, StairLanding = 4 }
 
         /// <summary>How one request ended. Timing alone does not identify the cause of a delay.</summary>
         public enum LocalizationOutcome { Ok, GenericFailure, Rejected, Timeout, Cancelled, Superseded, Late, Ignored }

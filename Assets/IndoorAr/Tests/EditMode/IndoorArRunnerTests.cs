@@ -1900,6 +1900,7 @@ public class IndoorArRunnerTests
             camera.transform.position = (stairs.Points[1] + stairs.Points[2]) * .5f + Vector3.up * 1.6f;
             Call(runner, "UpdateHud");
             Assert.AreSame(stairs.Points, Plan(runner).Route, "the cached three-dimensional flight is active");
+            CollectionAssert.Contains(Labels(runner), $"I'm on Floor {toFloor}");
             if (scanOnStairs)
             {
                 var started = Field<float>(runner, "_sessionStarted");
@@ -1978,7 +1979,10 @@ public class IndoorArRunnerTests
         }
         Assert.IsNotNull(Plan(runner).Route);
         if (selected.Type == "stairs")
+        {
             Assert.AreSame(stairs.Exit, Plan(runner).Route, "the destination hallway was planned at launch");
+            CollectionAssert.DoesNotContain(Labels(runner), $"I'm on Floor {toFloor}", "the landing was detected without a tap");
+        }
         Assert.IsNull(Plan(runner).FloorChange);
         Assert.AreEqual(door, pin.position);
         Assert.IsTrue(pin.gameObject.activeSelf);
@@ -2483,6 +2487,70 @@ public class IndoorArRunnerTests
         var (down, _, _) = StartConnectorRoute(3);
         Assert.AreEqual(1, Plan(down).ElevatorLeg?.To);
         return (down, Field<IndoorArSession>(down, "_session"), _host.GetComponent<RunnerFakeLocalizer>(), 1);
+    }
+
+    [Test]
+    public void StairsFloorTapShowsTheExitRouteAndRefinesAtTheChosenLanding()
+    {
+        const string floorButton = "I'm on Floor 5";
+        var diagnostics = new List<string>();
+        var (runner, camera, _) = StartConnectorRoute(floor: 3, destinationFloor: 5, destinationRoom: "VEC523",
+            startConnector: "VECstairsF3A", diagnostics: diagnostics.Add);
+        var plan = Plan(runner);
+        var stairs = plan.StairsRoute;
+        var landing = stairs.Points[^1];
+        var localizer = _host.GetComponent<RunnerFakeLocalizer>();
+        var map = localizer.MapSpace;
+        double now = 0;
+        runner.RouteClock = () => now;
+        runner.NetworkReachable = () => true;
+        localizer.DeferAnswer = true;
+
+        CollectionAssert.Contains(Labels(runner), floorButton, "the button is available from the stairs approach");
+        camera.position = (stairs.Points[1] + stairs.Points[2]) * .5f + Vector3.up * 1.5f;
+        Call(runner, "UpdateHud");
+        Assert.AreSame(stairs.Points, plan.Route);
+        CollectionAssert.Contains(Labels(runner), floorButton, "the button stays available on the stairs");
+        var heading = camera.forward;
+
+        TapConnector(runner, floorButton);
+
+        Assert.That(Vector3.Distance(map.InverseTransformPoint(camera.position), landing + Vector3.up * 1.6f),
+            Is.LessThan(.01f), "the camera stands at the selected landing");
+        Assert.AreEqual(heading, map.InverseTransformDirection(camera.forward));
+        Assert.AreSame(stairs.Exit, plan.Route, "the exit route is ready before the double-check answers");
+        CollectionAssert.DoesNotContain(Labels(runner), floorButton);
+        Assert.That(diagnostics, Has.Some.Matches<string>(line =>
+            line.StartsWith("[IndoorAr] floor tap kind=stairs shiftM=") && line.Contains(" turnDeg=")));
+
+        Assert.AreEqual(1, localizer.ElevatorExitCalls);
+        var hint = localizer.LastHint;
+        Assert.AreEqual(landing, hint?.Position);
+        Assert.AreEqual(5, hint?.PositionRadiusM);
+        Assert.AreEqual(plan.DestinationGrid.FloorY - .3f, hint?.MinY);
+        Assert.AreEqual(plan.DestinationGrid.FloorY + 3.3f, hint?.MaxY);
+        Assert.AreEqual(IndoorArDiagnostics.LocalizationHint.StairLanding, hint?.PositionKind);
+
+        var tapPosition = map.position;
+        var candidate = new GameObject("VPS candidate").transform;
+        candidate.SetParent(_host.transform, false);
+        candidate.SetPositionAndRotation(tapPosition + Vector3.right * .1f, map.rotation);
+        localizer.CompleteCandidate(candidate, .46f);
+        Assert.AreEqual(tapPosition, map.position, "a weak pose leaves the tap placement in place");
+        now = 2.99;
+        Call(runner, "Update");
+        Assert.AreEqual(1, localizer.ElevatorExitCalls);
+        now = 3;
+        Call(runner, "Update");
+        Assert.AreEqual(2, localizer.ElevatorExitCalls);
+        Assert.AreEqual(hint, localizer.LastHint);
+        Assert.AreSame(stairs.Exit, plan.Route);
+        localizer.CompleteCandidate(candidate, .6f);
+        Assert.AreEqual(candidate.position, map.position);
+        now = 30;
+        Call(runner, "Update");
+        Assert.AreEqual(2, localizer.ElevatorExitCalls);
+        Assert.AreSame(stairs.Exit, plan.Route);
     }
 
     [TestCase(true)]

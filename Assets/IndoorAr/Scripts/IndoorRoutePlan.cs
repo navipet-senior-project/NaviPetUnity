@@ -58,12 +58,16 @@ namespace IndoorAr
         public float ElevatorApproachM { get; private set; } = float.NaN;
         internal IndoorRouteProgress StairProgress { get; private set; }
         internal int StairLandingFloor { get; private set; }
+        internal int PendingStairLandingFloor =>
+            StairsRoute.Points != null && StairLandingFloor != _destinationFloor ? _destinationFloor : 0;
         public IndoorStairsLeg.Route StairsRoute { get; private set; }
         public IndoorElevatorLeg ElevatorLeg { get; private set; }
         /// <summary>Directory marker of the stairs or elevator the plan leads to.</summary>
         public Vector3 ConnectorPosition { get; private set; }
         // Test seam: the same-floor hallway leg.
         internal Vector3[] Hallway { get; set; }
+
+        internal void ConfirmStairLanding() => StairLandingFloor = _destinationFloor;
 
         public void Reset()
         {

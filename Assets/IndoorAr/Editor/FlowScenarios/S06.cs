@@ -22,7 +22,7 @@ namespace IndoorAr.Editor.FlowScenarios
             yield return Check("stairs-offer-elevator", new Expect
             {
                 Connector = "stairs", RouteFloor = 1, RouteLine = true,
-                Buttons = new[] { "Use elevator" }, NoButtons = new[] { "Use stairs", "I'm on Floor 3" },
+                Buttons = new[] { "Use elevator", "I'm on Floor 3" }, NoButtons = new[] { "Use stairs" },
             }.And("ends at a floor 1 stairwell", "True", d => d.NamePoint(d.Plan.ConnectorPosition, d.Plan.Route != null)
                 .StartsWith("VECstairsF1", System.StringComparison.Ordinal).ToString()));
             yield return Walk(1f);

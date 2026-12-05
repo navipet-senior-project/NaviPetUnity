@@ -352,7 +352,7 @@ namespace IndoorAr
             _hud.ExitRequested += OnHudExit;
             _hud.HereRequested += OnHudHere;
             _hud.SwitchConnectorRequested += OnSwitchConnector;
-            _hud.ElevatorExitRequested += OnHudElevatorExit;
+            _hud.ElevatorExitRequested += OnHudFloorConfirmation;
             _hud.DoneRequested += OnHudDone;
             _hud.RetryRequested += OnHudRetry;
             if (EventSystem.current == null)
@@ -689,7 +689,7 @@ namespace IndoorAr
             var cameraInMap = candidateMapSpace.InverseTransformPoint(arCamera.transform.position);
             if (_refiningElevatorExit && _elevatorExitRequestOutstanding && _session.State == IndoorArState.Pinned)
             {
-                var (targetFloor, _, tapPosition, tapRotation) = _elevatorExitTap;
+                var (targetFloor, hint, tapPosition, tapRotation) = _elevatorExitTap;
                 MapShifted(tapPosition, tapRotation, candidateMapSpace.position, candidateMapSpace.rotation,
                     out var shiftM, out var turnDeg);
                 _elevatorExitAttempt.Confidence = confidence;
@@ -698,7 +698,8 @@ namespace IndoorAr
                 var poseFloor = _session.PoseFloor(cameraInMap.y, _floorHeights);
                 if (poseFloor == targetFloor)
                     return confident && shiftM <= ElevatorExitMaxShiftM && turnDeg <= ElevatorExitMaxTurnDeg;
-                Debug.Log($"[IndoorAr] elevator exit refinement ignored target={targetFloor} pose={poseFloor}");
+                var exit = hint.PositionKind == IndoorArDiagnostics.LocalizationHint.StairLanding ? "stairs landing" : "elevator exit";
+                Debug.Log($"[IndoorAr] {exit} refinement ignored target={targetFloor} pose={poseFloor}");
                 return false;
             }
             if (_session.State != IndoorArState.Localizing) return false;
@@ -816,9 +817,8 @@ namespace IndoorAr
             var view = LiveDoorHud.Compose(frame);
             var otherConnector = OtherConnector;
             view.SwitchConnectorLabel = LiveDoorHud.SwitchConnectorLabel(otherConnector);
-            view.ElevatorExitLabel = _plan.ElevatorLeg is { AwaitingExit: true } leg
-                && _session.State is IndoorArState.Pinned or IndoorArState.Localizing
-                ? LiveDoorHud.ElevatorExitLabel(leg.To) : null;
+            var confirmationFloor = FloorConfirmationTarget;
+            view.ElevatorExitLabel = confirmationFloor > 0 ? LiveDoorHud.ElevatorExitLabel(confirmationFloor) : null;
             if (otherConnector is { } connector && Time.unscaledTime < _connectorFailureUntil)
                 view.Detail = LiveDoorHud.ConnectorUnavailableDetail(connector);
             NoteRoute(view);
@@ -1080,44 +1080,55 @@ namespace IndoorAr
             _mapWatched = true;
         }
 
-        // "I'm on Floor X": show the exit route at the lobby pin while a fresh pose refines it.
-        void OnHudElevatorExit()
+        int FloorConfirmationTarget => _session.State is IndoorArState.Pinned or IndoorArState.Localizing
+            ? _plan.ElevatorLeg is { AwaitingExit: true } elevator ? elevator.To : _plan.PendingStairLandingFloor
+            : 0;
+
+        // "I'm on Floor X": show the exit route while a fresh pose refines it.
+        void OnHudFloorConfirmation()
         {
-            if (_plan?.ElevatorLeg is not { AwaitingExit: true } elevator
-                || _session.State is not (IndoorArState.Pinned or IndoorArState.Localizing)) return;
-            var barometer = _session.Fusion.SettledBarometerFloor(_session.PressureClock());
-            if (barometer > 0 && barometer != elevator.To)
-                Debug.Log($"[IndoorAr] elevator exit tap floor={elevator.To} barometer={barometer}");
-            if (_session.State == IndoorArState.Localizing)
+            var targetFloor = FloorConfirmationTarget;
+            if (targetFloor == 0) return;
+            var elevator = _plan.ElevatorLeg;
+            var stairs = elevator == null;
+            var exit = elevator?.ExitMarker ?? _plan.StairsRoute.Points[^1];
+            if (stairs) _plan.ConfirmStairLanding();
+            else
             {
-                // A request started before the tap may carry a sign hint or no hint.
-                _localizer.DropQueuedFallback();
-                _elevatorExitRequestOutstanding = false;
+                var barometer = _session.Fusion.SettledBarometerFloor(_session.PressureClock());
+                if (barometer > 0 && barometer != targetFloor)
+                    Debug.Log($"[IndoorAr] elevator exit tap floor={targetFloor} barometer={barometer}");
+                elevator.ConfirmExit();
             }
-            elevator.ConfirmExit();
+            if (_session.State == IndoorArState.Localizing || _refiningElevatorExit)
+            {
+                // A request started before this tap may carry a different hint.
+                _localizer.DropQueuedFallback();
+                ClearElevatorExitRefinement();
+            }
             _elevatorExitPending = false;
             _refiningElevatorExit = true;
             _nextElevatorExitRefinementAt = RouteClock();
-            _session.OnUserElevatorExit(elevator.To);
+            _session.OnUserFloorConfirmation(targetFloor);
             _conflictingPlate = default;
             _pinnedFor = Mathf.Max(_pinnedFor, LiveDoorHud.LocationFoundHoldS); // the user knows where they are
-            // Keep the eye height and heading; move the map so the camera stands at the lobby pin on floor X.
+            // A pose on a flight cannot give an eye height relative to a floor.
             var cameraInMap = CameraInMap();
             var poseFloor = _session.PoseFloor(cameraInMap.y, _floorHeights);
-            var eye = poseFloor > 0 && Grid(poseFloor) is { } from
+            var eye = !stairs && poseFloor > 0 && Grid(poseFloor) is { } from
                 ? cameraInMap.y - from.FloorY : IndoorRouteProgress.EyeHeightM;
             var map = _localizer.MapSpace;
             var wasPosition = map.position;
             var wasRotation = map.rotation;
-            var exitY = Grid(elevator.To).FloorY;
-            map.position += arCamera.transform.position - map.TransformPoint(
-                new Vector3(elevator.ExitMarker.x, exitY + eye, elevator.ExitMarker.z));
-            var hint = new MultiSetHint(exitY, elevator.ExitMarker, ElevatorExitHintRadiusM,
-                IndoorArDiagnostics.LocalizationHint.ElevatorExit);
-            _elevatorExitTap = (elevator.To, hint, map.position, map.rotation);
-            Diag(IndoorArDiagnostics.FloorTapLine("elevator", Vector3.Distance(wasPosition, map.position),
-                Quaternion.Angle(wasRotation, map.rotation)));
-            _acceptedPoseFloor = elevator.To;
+            var floorY = Grid(targetFloor).FloorY;
+            var exitY = stairs ? exit.y : floorY;
+            map.position += arCamera.transform.position - map.TransformPoint(new Vector3(exit.x, exitY + eye, exit.z));
+            var hintKind = stairs ? IndoorArDiagnostics.LocalizationHint.StairLanding : IndoorArDiagnostics.LocalizationHint.ElevatorExit;
+            var hint = new MultiSetHint(floorY, exit, ElevatorExitHintRadiusM, hintKind);
+            _elevatorExitTap = (targetFloor, hint, map.position, map.rotation);
+            Diag(IndoorArDiagnostics.FloorTapLine(stairs ? IndoorRoutePlan.Stairs : IndoorRoutePlan.Elevator,
+                Vector3.Distance(wasPosition, map.position), Quaternion.Angle(wasRotation, map.rotation)));
+            _acceptedPoseFloor = targetFloor;
             UpdateHud();
             TryStartElevatorExitRefinement(ARSession.state == ARSessionState.SessionTracking);
         }
@@ -1237,7 +1248,7 @@ namespace IndoorAr
                 _hud.ExitRequested -= OnHudExit;
                 _hud.HereRequested -= OnHudHere;
                 _hud.SwitchConnectorRequested -= OnSwitchConnector;
-                _hud.ElevatorExitRequested -= OnHudElevatorExit;
+                _hud.ElevatorExitRequested -= OnHudFloorConfirmation;
                 _hud.DoneRequested -= OnHudDone;
                 _hud.RetryRequested -= OnHudRetry;
             }
