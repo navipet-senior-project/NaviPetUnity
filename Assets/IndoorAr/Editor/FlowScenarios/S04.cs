@@ -24,6 +24,7 @@ namespace IndoorAr.Editor.FlowScenarios
                 State = IndoorArState.Localizing, Title = "Couldn't find your position",
                 Buttons = new[] { "Try again", "Back to map" }, RouteFloor = 0, RouteLine = false,
             });
+            yield return Plate("VEC120");
             yield return Do("remember attempt count", d => attempts = d.Localizer.AttemptCount);
             yield return Tap("Try again");
             yield return Check("retry-starts-new-attempt", new Expect
@@ -31,7 +32,6 @@ namespace IndoorAr.Editor.FlowScenarios
                 State = IndoorArState.Localizing, NotTitle = "Couldn't find your position",
                 NoButtons = new[] { "Try again" }, RouteLine = false,
             }.And("new localization attempts", "1", d => (d.Localizer.AttemptCount - attempts).ToString()));
-            yield return Plate("VEC120");
             yield return LocalizeOn(1);
             yield return Advance(LiveDoorHud.LocationFoundHoldS + .1f);
             yield return TurnToRoute();

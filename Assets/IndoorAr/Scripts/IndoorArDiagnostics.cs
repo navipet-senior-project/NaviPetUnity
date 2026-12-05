@@ -158,6 +158,9 @@ namespace IndoorAr
         internal static string StartPoseHeldLine(int floor, float? confidence) =>
             $"[IndoorAr] start pose held floor={FloorName(floor)} confidence={(confidence.HasValue ? Number(confidence.Value, "0.00") : "unknown")}";
 
+        internal static string StartPoseTurnLine(string source, float turnDeg) =>
+            $"[IndoorAr] start pose comparison source={Token(source)} turnDeg={Number(turnDeg, "0.0")}";
+
         // ---- DX4: Limited tracking episodes --------------------------------------------------------------------
 
         public static string TrackingLimitedBeginLine(string notTrackingReason) =>

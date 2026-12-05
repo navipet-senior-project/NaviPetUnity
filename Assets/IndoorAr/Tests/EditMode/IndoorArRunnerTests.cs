@@ -234,39 +234,127 @@ public class IndoorArRunnerTests
         Assert.AreEqual(IndoorArState.Pinned, session.State);
     }
 
-    [Test]
-    public void UnhintedStartPoseWithNoFloorEvidenceIsHeldOnlyBriefly()
+    [TestCase("sign")]
+    [TestCase("barometer")]
+    [TestCase("user")]
+    public void FirstMultiSetRequestHintsTheKnownStartFloor(string source)
     {
         var runner = Runner();
-        var clock = 100.0;
-        runner.RouteClock = () => clock;
+        var localizer = _host.GetComponent<RunnerFakeLocalizer>();
+        localizer.DeferAnswer = true;
+        ((IEnumerator)Call(runner, "Start")).MoveNext();
+        var session = Field<IndoorArSession>(runner, "_session");
+        var grid = IndoorWalkGrid.ForFloor(Resources.Load<TextAsset>("IndoorWalkGrid").text, 4);
+        var position = grid.CenterOf(0, 0);
+        double now = 0;
+        session.PressureClock = () => now;
+        if (source == "sign") session.OnSignFloor(4, position);
+        if (source == "user") session.Fusion.OnUserFloor(4, now);
+        if (source == "barometer")
+        {
+            for (; now <= 10; now++) session.OnPressure(1000f, now);
+            session.Fusion.OnPoseFix(4, now);
+            Assert.AreEqual(4, session.SettledBarometerFloor);
+        }
+
+        session.OnArSupport(true);
+        localizer.Authenticate();
+
+        Assert.AreEqual(1, localizer.AttemptCount);
+        Assert.AreEqual(grid.FloorY - .3f, localizer.LastHint?.MinY);
+        Assert.AreEqual(grid.FloorY + 3.3f, localizer.LastHint?.MaxY);
+        Assert.AreEqual(source == "sign" ? position : (Vector3?)null, localizer.LastHint?.Position);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void UnhintedStartCannotPinEvenIfItsFloorIsConfirmedInFlight(bool signDuringRequest)
+    {
+        var (_, session, localizer, candidate) = StartWithDeferredMultiSet();
+        if (signDuringRequest) session.OnSignFloor(4);
+
+        localizer.CompleteCandidate(candidate, .71f);
+        session.Tick(IndoorArSession.NoPoseRetryS);
+        Assert.AreEqual(IndoorArState.Localizing, session.State);
+        Assert.IsFalse(session.WasPinned);
+        Assert.AreEqual(Quaternion.identity, localizer.MapSpace.rotation);
+        Assert.AreEqual(2, localizer.AttemptCount);
+    }
+
+    [TestCase(1.9f, 19f, 4, true)]
+    [TestCase(2.1f, 0f, 4, false)]
+    [TestCase(0f, 21f, 4, false)]
+    [TestCase(0f, 0f, 3, false)]
+    public void UnhintedStartNeedsAHintedMatchOnTheSameFloor(float shift, float turn, int floor, bool pins)
+    {
+        var (runner, session, localizer, candidate) = StartWithDeferredMultiSet();
+        var floors = Field<(int Floor, float Y)[]>(runner, "_floorHeights");
+        var floorFourY = floors.Single(f => f.Floor == 4).Y;
+        Assert.IsNull(localizer.LastHint);
+        localizer.CompleteCandidate(candidate, .71f);
+        Assert.IsFalse(session.WasPinned);
+
+        session.Tick(IndoorArSession.NoPoseRetryS);
+        Assert.AreEqual(2, localizer.AttemptCount);
+        Assert.AreEqual(floorFourY - .3f, localizer.LastHint?.MinY);
+        var camera = Field<Camera>(runner, "arCamera").transform;
+        var candidateCamera = new Vector3(shift, floors.Single(f => f.Floor == floor).Y + 1.5f, 0f);
+        candidate.rotation = Quaternion.Euler(0f, turn, 0f);
+        candidate.position = camera.position - candidate.rotation * candidateCamera;
+
+        localizer.CompleteCandidate(candidate, .76f);
+
+        Assert.AreEqual(pins ? IndoorArState.Pinned : IndoorArState.Localizing, session.State);
+        Assert.AreEqual(pins ? candidate.position : Vector3.zero, localizer.MapSpace.position);
+    }
+
+    [TestCase(.93f, 178f, 4, true)]
+    [TestCase(.89f, 178f, 4, false)]
+    [TestCase(.93f, 150f, 4, false)]
+    [TestCase(.93f, 178f, 3, false)]
+    public void HintedStartHeadingCheckRepinsOnlyAConfidentFlipOnTheSameFloor(float confidence, float turn, int floor, bool repins)
+    {
+        var (runner, session, localizer, candidate) = StartWithDeferredMultiSet(knownFloor: true);
         var diagnostics = new List<string>();
         runner.DiagnosticSink = diagnostics.Add;
+        localizer.CompleteCandidate(candidate, .64f);
+        Assert.AreEqual(IndoorArState.Pinned, session.State);
+        Call(runner, "Update");
+        Assert.AreEqual(2, localizer.AttemptCount);
+        var floors = Field<(int Floor, float Y)[]>(runner, "_floorHeights");
+        Assert.AreEqual(floors.Single(f => f.Floor == 4).Y - .3f, localizer.LastHint?.MinY);
+        var camera = Field<Camera>(runner, "arCamera").transform;
+        candidate.rotation = Quaternion.Euler(0f, turn, 0f);
+        candidate.position = camera.position - candidate.rotation * new Vector3(1f, floors.Single(f => f.Floor == floor).Y + 1.5f, 0f);
+
+        localizer.CompleteCandidate(candidate, confidence);
+
+        Assert.AreEqual(IndoorArState.Pinned, session.State);
+        Assert.AreEqual(repins ? candidate.rotation : Quaternion.identity, localizer.MapSpace.rotation);
+        Assert.That(diagnostics, Has.Some.Contains($"source=MultiSet turnDeg={turn:0.0}"));
+        Assert.That(diagnostics.Any(line => line.StartsWith("[IndoorAr] re-pin jump ")), Is.EqualTo(repins));
+    }
+
+    (IndoorArRunner Runner, IndoorArSession Session, RunnerFakeLocalizer Localizer, Transform Candidate)
+        StartWithDeferredMultiSet(bool knownFloor = false)
+    {
+        var runner = Runner();
+        runner.NetworkReachable = () => true;
         var localizer = _host.GetComponent<RunnerFakeLocalizer>();
         localizer.DeferAnswer = true;
         localizer.MapSpace = new GameObject("Map origin").transform;
         localizer.MapSpace.SetParent(_host.transform, false);
         var candidate = new GameObject("Candidate").transform;
         candidate.SetParent(_host.transform, false);
-        var gridJson = Resources.Load<TextAsset>("IndoorWalkGrid").text;
-        var floorOne = IndoorWalkGrid.ForFloor(gridJson, 1);
-        var floorThree = IndoorWalkGrid.ForFloor(gridJson, 3);
-        Field<Camera>(runner, "arCamera").transform.position = Vector3.up * (floorOne.FloorY + 1.5f);
-        candidate.position = Vector3.up * (floorOne.FloorY - floorThree.FloorY);
+        var grid = IndoorWalkGrid.ForFloor(Resources.Load<TextAsset>("IndoorWalkGrid").text, 4);
+        Field<Camera>(runner, "arCamera").transform.position = Vector3.up * (grid.FloorY + 1.5f);
+        localizer.MapSpace.position = candidate.position = Vector3.zero;
         ((IEnumerator)Call(runner, "Start")).MoveNext();
         var session = Field<IndoorArSession>(runner, "_session");
+        if (knownFloor) session.OnSignFloor(4);
         session.OnArSupport(true);
         localizer.Authenticate();
-
-        localizer.CompleteCandidate(candidate, .71f);
-        Assert.AreEqual(IndoorArState.Localizing, session.State, "no sign or barometer floor yet: hold");
-        CollectionAssert.Contains(diagnostics, "[IndoorAr] start pose held floor=3 confidence=0.71");
-
-        clock += 11;
-        session.Tick(IndoorArSession.NoPoseRetryS);
-        Assert.AreEqual(2, localizer.AttemptCount, "the next attempt runs");
-        localizer.CompleteCandidate(candidate, .71f);
-        Assert.AreEqual(IndoorArState.Pinned, session.State, "a sign-less start still pins after the short hold");
+        return (runner, session, localizer, candidate);
     }
 
     [TestCase(0.39f)]
@@ -299,10 +387,10 @@ public class IndoorArRunnerTests
         Assert.AreEqual(mapBefore, localizer.MapSpace.position, "a weak start pose does not move the map");
         Assert.AreEqual(IndoorArState.Localizing, session.State, "a weak start pose does not pin");
         Assert.IsFalse(session.WasPinned);
+        session.OnSignFloor(1);
         session.Tick(IndoorArSession.NoPoseRetryS);
         Assert.AreEqual(2, localizer.AttemptCount, "the next attempt runs");
 
-        session.OnSignFloor(1);
         candidate.position = Vector3.up * .3f;
         localizer.CompleteCandidate(candidate, .6f);
         Assert.AreEqual(IndoorArState.Pinned, session.State, "a confident start pose pins");

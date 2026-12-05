@@ -73,10 +73,14 @@ namespace IndoorAr
         int _acceptedPoseFloor;
         // Floor hint captured when MultiSet dispatches, before evidence can change in flight.
         int _dispatchedHintFloor;
-        // When an unhinted start pose was first held with no floor evidence at all; -1 while not holding.
-        double _startHoldSince = -1;
-        // Sign-first OCR corrects a wrong-floor start in ~4-6 s (Dec 5); 10 s covers that without stalling sign-less starts.
-        const double StartPoseHoldMaxS = 10;
+        // Compare both poses at the same camera position, even if the user moved between requests.
+        (int Floor, Matrix4x4 WorldToMap, Quaternion Rotation)? _heldStartPose;
+        const float StartAgreementMaxShiftM = 2f;
+        const float StartAgreementMaxTurnDeg = 20f;
+        const float StartFlipMinTurnDeg = 150f;
+        (int Floor, Quaternion Rotation)? _startPose;
+        bool _needsStartHeadingCheck;
+        int? _startHeadingAttempt;
         float _nextSignRecoveryAt;
         SignFirstLocalizer _signFirst;
         IndoorFloorArrivalAlignment _floorArrival;
@@ -241,7 +245,10 @@ namespace IndoorAr
             _session = new IndoorArSession(request, _localizer.MapCode,
                 failureHoldS: Application.isEditor ? 0f : IndoorArSession.FailureHoldS);
             _dispatchedHintFloor = 0;
-            _startHoldSince = -1;
+            _heldStartPose = null;
+            _startPose = null;
+            _needsStartHeadingCheck = false;
+            _startHeadingAttempt = null;
             if (_session.State == IndoorArState.Done) return; // MAP_MISMATCH, delivered in Update
             _session.PressureSamplingStopped += StopPressureSampling;
             _session.Retrying += OnLocalizationRetry;
@@ -331,6 +338,7 @@ namespace IndoorAr
                 _lastPinnedMapPosition = _localizer.MapSpace.position;
                 _lastPinnedMapRotation = _localizer.MapSpace.rotation;
                 _pinnedMapSeen = true;
+                if (tracking) TryCheckStartHeading(cameraY);
             }
             else _pinnedFor = 0f;
             _session.Tick(FrameDeltaS());
@@ -375,6 +383,7 @@ namespace IndoorAr
 
         void RequestLocalization()
         {
+            CancelStartHeadingCheck();
             CancelElevatorExitRefinement();
             _elevatorExitPending |= NeedsElevatorExitFix();
             if (_elevatorExitPending && !NetworkReachable())
@@ -460,8 +469,34 @@ namespace IndoorAr
             LogBaseline();
         }
 
+        void TryCheckStartHeading(float cameraY)
+        {
+            if (!_needsStartHeadingCheck || _floorRefinement.Active || !NetworkReachable()
+                || !_localizer.FallbackAvailable) return;
+            _needsStartHeadingCheck = false;
+            var floor = _startPose.Value.Floor;
+            if (_session.PoseFloor(cameraY, _floorHeights) != floor
+                || _session.PoseConflictsWithSign(cameraY, _floorHeights)) return;
+            _startHeadingAttempt = 0; // The SDK assigns the attempt ID at dispatch.
+            ((IIndoorArLocalizer)localizerBehaviour).Localize();
+        }
+
+        void CancelStartHeadingCheck()
+        {
+            _needsStartHeadingCheck = false;
+            if (!_startHeadingAttempt.HasValue) return;
+            _startHeadingAttempt = null;
+            _localizer.DropQueuedFallback();
+        }
+
         void OnAttemptStarted(int attemptId)
         {
+            if (_startHeadingAttempt.HasValue)
+            {
+                _startHeadingAttempt = attemptId;
+                _session.OnAttemptStarted(background: true);
+                return;
+            }
             _sessionAttempts.Add(attemptId);
             _floorRefinement.On(RefinementSignal.AttemptStarted, attemptId);
             _session?.OnAttemptStarted(background: _floorRefinement.Active);
@@ -469,6 +504,11 @@ namespace IndoorAr
 
         void OnNotLocalized(int attemptId)
         {
+            if (_startHeadingAttempt == attemptId)
+            {
+                _startHeadingAttempt = null;
+                return;
+            }
             if (_floorRefinement.Active && ApplyFloorRefinement(
                 _floorRefinement.On(RefinementSignal.NotLocalized, attemptId, RouteClock()))) return;
             if (!_sessionAttempts.Remove(attemptId)) return;
@@ -483,7 +523,19 @@ namespace IndoorAr
                 && ApplyFloorRefinement(_floorRefinement.On(RefinementSignal.Localized), confidence)) return;
             var fromSigns = _signFirst?.FromSigns == true;
             var cameraInMap = CameraInMap();
-            if (fromSigns) LogLocalizationResult(cameraInMap.y, "unavailable", confidence);
+            if (fromSigns)
+            {
+                LogLocalizationResult(cameraInMap.y, "unavailable", confidence);
+                NoteStartPoseTurn(_localizer.MapSpace.rotation, "sign");
+            }
+            else if (_startHeadingAttempt.HasValue && _session.State == IndoorArState.Pinned)
+            {
+                _startHeadingAttempt = null;
+                _session.OnLocalized(confidence, background: true);
+                ResetRoutePlan();
+                NoteRepin();
+                return;
+            }
             else
             {
                 if (_session.ElevatorExitOffline) return;
@@ -508,14 +560,26 @@ namespace IndoorAr
                 NoteRepin();
             }
             if (!wasPinned && _session.WasPinned)
-                _baseline?.NotePoseAccepted(NowMs(), _signFirst != null && _signFirst.FromSigns);
+            {
+                _heldStartPose = null;
+                _startPose = (_acceptedPoseFloor, _localizer.MapSpace.rotation);
+                _needsStartHeadingCheck = !fromSigns && _dispatchedHintFloor > 0;
+                _baseline?.NotePoseAccepted(NowMs(), fromSigns);
+            }
             LogBaseline();
         }
 
         void OnMultiSetCandidateLocalized(Transform candidate, string mapHash, float? confidence)
         {
-            if (_session != null && arCamera != null)
-                LogLocalizationResult(candidate.InverseTransformPoint(arCamera.transform.position).y, mapHash, confidence);
+            if (_session == null || arCamera == null) return;
+            LogLocalizationResult(candidate.InverseTransformPoint(arCamera.transform.position).y, mapHash, confidence);
+            NoteStartPoseTurn(candidate.rotation, "MultiSet");
+        }
+
+        void NoteStartPoseTurn(Quaternion rotation, string source)
+        {
+            if (_startPose is { } start)
+                Diag(IndoorArDiagnostics.StartPoseTurnLine(source, Quaternion.Angle(start.Rotation, rotation)));
         }
 
         void LogLocalizationResult(float poseY, string mapHash, float? confidence)
@@ -672,6 +736,10 @@ namespace IndoorAr
             _dispatchedHintFloor = 0;
             if (_floorRefinement.Hint is { } hint) return hint;
             var floor = _session.HintFloor(out var position);
+            if (_startHeadingAttempt.HasValue && _session.State == IndoorArState.Pinned)
+                floor = _startPose.Value.Floor;
+            else if (floor == 0 && !_session.WasPinned && _heldStartPose is { } held)
+                floor = held.Floor;
             var grid = floor is >= IndoorFloorFusion.MinFloor and <= IndoorFloorFusion.MaxFloor ? Grid(floor) : null;
             _dispatchedHintFloor = grid == null ? 0 : floor;
             return grid == null ? null : new MultiSetHint(grid.FloorY, position);
@@ -682,6 +750,8 @@ namespace IndoorAr
         bool IsCandidateMultiSetPoseAllowed(Transform candidateMapSpace)
         {
             if (_session == null || arCamera == null) return false;
+            if (localizerBehaviour is MultiSetLocalizer multiSet && !multiSet.FloorHintSent)
+                _dispatchedHintFloor = 0;
             var confidence = _localizer.LastConfidence;
             var confident = confidence >= IndoorFloorRefinement.MultiSetMinConfidence;
             // The first fix has no prior map to jump-check, so a weak answer must not move the map at all.
@@ -701,26 +771,55 @@ namespace IndoorAr
                     Diag(IndoorArDiagnostics.RefinementWrongFloorLine(wrongFloor.Kind, wrongFloor.Target, wrongFloor.Actual));
                 return decision.Kind == RefinementAction.AllowPose;
             }
+            if (_session.State == IndoorArState.Pinned && _startHeadingAttempt.HasValue)
+                return IsStartHeadingCorrection(candidateMapSpace.rotation, cameraInMap, confidence);
             if (_session.State != IndoorArState.Localizing) return false;
             if (_elevatorExitPending && (!NetworkReachable()
                 || _session.PoseFloor(cameraInMap.y, _floorHeights) != _plan.ElevatorLeg.To)) return false;
             if (!_session.WasPinned)
             {
                 var poseFloor = _session.PoseFloor(cameraInMap.y, _floorHeights);
-                var evidence = _session.EvidenceFloor;
-                if (poseFloor > 0 && poseFloor != _dispatchedHintFloor && poseFloor != evidence)
+                if (poseFloor > 0 && !ConfirmsStartPose(candidateMapSpace, cameraPosition, cameraInMap, poseFloor))
                 {
-                    // With no sign or barometer floor at all, hold only briefly so a sign-less hallway still starts.
-                    if (evidence > 0 || _startHoldSince < 0) _startHoldSince = RouteClock();
-                    if (evidence > 0 || RouteClock() - _startHoldSince < StartPoseHoldMaxS)
-                    {
-                        Diag(IndoorArDiagnostics.StartPoseHeldLine(poseFloor, confidence));
-                        return false;
-                    }
+                    Diag(IndoorArDiagnostics.StartPoseHeldLine(poseFloor, confidence));
+                    return false;
                 }
-                else _startHoldSince = -1;
             }
             return !RejectMultiSetFloorConflict(cameraInMap);
+        }
+
+        bool ConfirmsStartPose(Transform candidate, Vector3 cameraPosition, Vector3 cameraInMap, int floor)
+        {
+            if (_dispatchedHintFloor == 0)
+            {
+                var evidence = _session.EvidenceFloor;
+                if (evidence == 0 || evidence == floor)
+                    _heldStartPose = (floor, candidate.worldToLocalMatrix, candidate.rotation);
+                return false;
+            }
+            if (_dispatchedHintFloor != floor)
+            {
+                _heldStartPose = null;
+                return false;
+            }
+            var held = _heldStartPose;
+            _heldStartPose = null;
+            // A real floor source can supersede a guess on another floor.
+            return held == null || held.Value.Floor != floor
+                || (Vector3.Distance(held.Value.WorldToMap.MultiplyPoint3x4(cameraPosition), cameraInMap) <= StartAgreementMaxShiftM
+                    && Quaternion.Angle(held.Value.Rotation, candidate.rotation) <= StartAgreementMaxTurnDeg);
+        }
+
+        bool IsStartHeadingCorrection(Quaternion rotation, Vector3 cameraInMap, float? confidence)
+        {
+            var before = CameraInMap();
+            var floor = _startPose.Value.Floor;
+            return floor == _dispatchedHintFloor
+                && floor == _session.PoseFloor(before.y, _floorHeights)
+                && floor == _session.PoseFloor(cameraInMap.y, _floorHeights)
+                && IndoorFloorRefinement.CanOverridePoseGate(confidence, Vector3.Distance(before, cameraInMap))
+                && Quaternion.Angle(_localizer.MapSpace.rotation, rotation) > StartFlipMinTurnDeg
+                && !RejectMultiSetFloorConflict(cameraInMap);
         }
 
         // Poses the map from a sign validated on this device. Logs the status and solve time, never the pose.
@@ -1150,6 +1249,7 @@ namespace IndoorAr
 
         void SnapFloorExit(int targetFloor, bool automatic)
         {
+            CancelStartHeadingCheck();
             var elevator = _plan.ElevatorLeg;
             var stairs = elevator == null;
             var exit = elevator?.ExitMarker ?? _plan.StairsRoute.Points[^1];

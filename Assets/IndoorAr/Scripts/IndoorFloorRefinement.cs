@@ -103,6 +103,9 @@ namespace IndoorAr
             }
         }
 
+        internal static bool CanOverridePoseGate(float? confidence, float shiftM) =>
+            confidence >= ElevatorExitOverrideConfidence && shiftM <= ElevatorExitOverrideMaxShiftM;
+
         Decision Evaluate(Vector3 cameraPosition, Vector3 candidateCameraInMap,
             Quaternion candidateRotation, float? confidence, int poseFloor)
         {
@@ -113,7 +116,7 @@ namespace IndoorAr
                 return new Decision(Action.DenyPose, wrongFloor: (_tap.Hint.PositionKind, _tap.Floor, poseFloor));
             var gate = confidence >= MultiSetMinConfidence
                 && shiftM <= ElevatorExitMaxShiftM && turnDeg <= ElevatorExitMaxTurnDeg;
-            _override = !gate && confidence >= ElevatorExitOverrideConfidence && shiftM <= ElevatorExitOverrideMaxShiftM;
+            _override = !gate && CanOverridePoseGate(confidence, shiftM);
             return new Decision(gate || _override ? Action.AllowPose : Action.DenyPose);
         }
 
