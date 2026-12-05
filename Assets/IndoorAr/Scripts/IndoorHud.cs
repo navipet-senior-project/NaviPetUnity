@@ -50,6 +50,7 @@ namespace IndoorAr
         public IndoorRouteBlockedCause RouteBlockedCause;
         // "stairs" or "elevator": the route on a wrong floor ends there, not at the door.
         public string FloorChange;
+        public string ConnectorUsed;
         public Vector3[] RoutePoints;
         public float StairsApproachM = float.NaN;
         public float ElevatorApproachM = float.NaN;

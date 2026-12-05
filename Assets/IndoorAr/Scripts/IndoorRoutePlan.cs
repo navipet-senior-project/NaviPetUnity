@@ -25,6 +25,9 @@ namespace IndoorAr
         readonly IndoorConnectorPreference _preference;
         readonly IndoorArPath.OffRouteTracker _offRoute = new IndoorArPath.OffRouteTracker();
         Vector3 _routeFrom;
+        Vector3[] _pickerStairs;
+        Vector3? _stairsEntry, _elevatorEntry;
+        Vector3 _distanceFrom;
         bool _routeTried;
         Vector3[] _lastStairPoints;
         Vector3 _lastStairCamera;
@@ -56,6 +59,7 @@ namespace IndoorAr
         public string FloorChange { get; private set; }
         public float StairsApproachM { get; private set; } = float.NaN;
         public float ElevatorApproachM { get; private set; } = float.NaN;
+        internal bool UsingStairs(Vector3 camera) => _pickerStairs != null && IndoorRouteProgress.Stairs(_pickerStairs, camera).OnStairs;
         internal IndoorRouteProgress StairProgress { get; private set; }
         internal int StairLandingFloor { get; private set; }
         internal string StairLandingDiagnostic { get; private set; }
@@ -73,6 +77,8 @@ namespace IndoorAr
         public void Reset()
         {
             StairsRoute = default;
+            _pickerStairs = null;
+            _stairsEntry = _elevatorEntry = null;
             StairProgress = default;
             StairLandingFloor = 0;
             StairLandingDiagnostic = null;
@@ -133,6 +139,18 @@ namespace IndoorAr
                 }
             }
             else currentFloor = session.CurrentFloor(cameraInMap.y, _floorHeights);
+            if (tracking && currentFloor == StartFloor && (cameraInMap - _distanceFrom).sqrMagnitude >= RerouteM * RerouteM)
+            {
+                var approachGrid = _grids.GetValueOrDefault(currentFloor);
+                if (approachGrid != null)
+                {
+                    if (_stairsEntry is { } stairsEntry && approachGrid.TryCentredRoute(cameraInMap, stairsEntry, out var stairsPath))
+                        StairsApproachM = IndoorWalkGrid.LengthM(stairsPath);
+                    if (_elevatorEntry is { } elevatorEntry && approachGrid.TryCentredRoute(cameraInMap, elevatorEntry, out var elevatorPath))
+                        ElevatorApproachM = IndoorWalkGrid.LengthM(elevatorPath);
+                    _distanceFrom = cameraInMap;
+                }
+            }
             var floorChanged = currentFloor != Floor;
             Floor = currentFloor;
             WrongFloor = session.IsWrongFloor(currentFloor);
@@ -260,6 +278,10 @@ namespace IndoorAr
             var stepFree = session.Request.stepFree;
             var hasStairs = !stepFree && _stairs != null && _stairs.TryPlan(here, _destinationFloor, cameraInMap,
                 destination, hereGrid, DestinationGrid, out stairs);
+            _pickerStairs = hasStairs ? stairs.Points : null;
+            _stairsEntry = hasStairs ? stairs.Points[0] : (Vector3?)null;
+            _elevatorEntry = elevator != null ? elevator.EntryMarker : (Vector3?)null;
+            _distanceFrom = cameraInMap;
             StairsApproachM = hasStairs ? IndoorWalkGrid.LengthM(stairs.Approach) : float.NaN;
             ElevatorApproachM = elevator != null ? IndoorWalkGrid.LengthM(elevator.Approach) : float.NaN;
 
