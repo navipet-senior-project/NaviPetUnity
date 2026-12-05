@@ -2117,13 +2117,23 @@ public class IndoorArRunnerTests
         Assert.IsNull(position);
     }
 
-    (IndoorArRunner Runner, Transform Camera, IndoorWalkGrid Grid) StartConnectorRoute(int floor = 3, bool stepFree = false)
+    (IndoorArRunner Runner, Transform Camera, IndoorWalkGrid Grid) StartConnectorRoute(int floor = 3, bool stepFree = false,
+        int destinationFloor = 0, string destinationRoom = null, string startConnector = null, Action<string> diagnostics = null)
     {
         var request = JsonUtility.FromJson<IndoorArRequest>(_request);
         request.stepFree = stepFree;
+        if (destinationFloor > 0)
+        {
+            var door = DoorOf(destinationRoom);
+            request.floor = destinationFloor.ToString();
+            request.room = destinationRoom.Substring(3);
+            request.doorKey = destinationRoom;
+            request.position = new IndoorArVector3 { x = door.x, y = door.y, z = door.z };
+        }
         IndoorArBridge.EditorRequestJson = JsonUtility.ToJson(request);
         _host.AddComponent<IndoorRoomMlKitOcr>().Configure(null, new TextAsset(VecDirectory));
         var runner = Runner();
+        runner.DiagnosticSink = diagnostics;
         var localizer = _host.GetComponent<RunnerFakeLocalizer>();
         localizer.MapSpace = new GameObject("Map origin").transform;
         localizer.MapSpace.SetParent(_host.transform, false);
@@ -2131,7 +2141,8 @@ public class IndoorArRunnerTests
         camera.SetParent(_host.transform, false);
         runner.Configure(localizer, _pinPrefab, camera.GetComponent<Camera>());
         var grid = IndoorWalkGrid.ForFloor(Resources.Load<TextAsset>("IndoorWalkGrid").text, floor);
-        var lobby = IndoorRoomIdentityMatcher.FloorConnectors(VecDirectory, floor).Single(c => c.Id == $"VECelev{floor}");
+        var lobby = IndoorRoomIdentityMatcher.FloorConnectors(VecDirectory, floor)
+            .Single(c => c.Id == (startConnector ?? $"VECelev{floor}"));
         Assert.IsTrue(grid.TryApproach(lobby.PositionInMap, out var start));
         camera.position = start + Vector3.up * 1.5f;
         ((IEnumerator)Call(runner, "Start")).MoveNext();
@@ -2223,6 +2234,41 @@ public class IndoorArRunnerTests
         Assert.IsNull(Plan(runner).StairsRoute.Points);
         Frame(2.1d);
         Assert.AreSame(replacement, Plan(runner).Route);
+    }
+
+    [Test]
+    public void StairsRouteLogsTheStairwellOnPlanAndOnDriftReplan()
+    {
+        var diagnostics = new List<string>();
+        var (runner, camera, grid) = StartConnectorRoute(floor: 3, destinationFloor: 5, destinationRoom: "VEC523",
+            startConnector: "VECstairsF3A", diagnostics: diagnostics.Add);
+        var stairs = Plan(runner).StairsRoute;
+        Assert.IsNotNull(stairs.Points, "floor 3 to 5 goes by the stairs");
+        var planLine = IndoorArDiagnostics.RouteStairwellLine(stairs.Stairwell, "plan");
+        CollectionAssert.Contains(diagnostics, planLine);
+
+        // Pin the stairs preference so the drift replan must pick them too.
+        TapConnector(runner, "Use elevator");
+        TapConnector(runner, "Use stairs");
+        Assert.AreEqual(2, diagnostics.FindAll(line => line == planLine).Count, "each stairs plan names the stairwell");
+
+        double clock = 0;
+        runner.RouteClock = () => clock;
+        Assert.IsTrue(grid.TryApproach(DoorOf("VEC330"), out var drift));
+        Assert.Greater(Vector3.Distance(stairs.Approach[0], drift), 4f);
+        camera.position = drift + Vector3.up * 1.5f;
+        clock = 0;
+        Call(runner, "Update");
+        clock = 1.9;
+        Call(runner, "Update");
+        Assert.IsFalse(diagnostics.Contains(IndoorArDiagnostics.RouteStairwellLine(stairs.Stairwell, "drift-replan")),
+            "the replan waits out the drift hold");
+        clock = 2.1;
+        Call(runner, "Update");
+
+        var replanned = Plan(runner).StairsRoute;
+        Assert.IsNotNull(replanned.Points, "the drift replan keeps the stairs");
+        CollectionAssert.Contains(diagnostics, IndoorArDiagnostics.RouteStairwellLine(replanned.Stairwell, "drift-replan"));
     }
 
     [TestCase("stairs")]
@@ -2515,6 +2561,27 @@ public class IndoorArRunnerTests
         var ribbon = Field<IndoorRoutePath>(runner, "_path").Root.GetComponent<MeshRenderer>();
         Assert.IsTrue(ribbon.enabled && ribbon.gameObject.activeInHierarchy, "the exit route is still drawn");
         Assert.AreEqual(1, localizer.ElevatorExitCalls);
+    }
+
+    [Test]
+    public void FloorTapLogsHowFarItMovedAndTurnedTheMap()
+    {
+        var (runner, _, localizer, _) = RideToVec330(1);
+        var diagnostics = new List<string>();
+        runner.DiagnosticSink = diagnostics.Add;
+        localizer.DeferAnswer = true;
+        Call(runner, "UpdateHud");
+        var map = localizer.MapSpace;
+        var before = map.position;
+        var beforeRotation = map.rotation;
+
+        TapConnector(runner, "I'm on Floor 3");
+
+        var line = diagnostics.Find(l => l.StartsWith("[IndoorAr] floor tap "));
+        Assert.IsNotNull(line, "the tap logs its map shift");
+        Assert.AreEqual(IndoorArDiagnostics.FloorTapLine("elevator",
+            Vector3.Distance(before, map.position), Quaternion.Angle(beforeRotation, map.rotation)), line);
+        StringAssert.StartsWith("[IndoorAr] floor tap kind=elevator shiftM=", line);
     }
 
     [Test]

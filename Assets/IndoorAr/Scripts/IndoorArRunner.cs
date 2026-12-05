@@ -826,6 +826,8 @@ namespace IndoorAr
                 return;
             }
             ResetRoutePlan(candidate);
+            if (candidate.StairsRoute.Points != null)
+                Diag(IndoorArDiagnostics.RouteStairwellLine(candidate.StairsRoute.Stairwell, "plan"));
         }
 
         void ResetRoutePlan(IndoorRoutePlan replacement = null)
@@ -848,10 +850,20 @@ namespace IndoorAr
                 arCamera.transform.position, RouteClock());
             var replacement = _plan.ReplanAfterDrift(_session, cameraInMap,
                 trackedFloor > 0 && trackedFloor == _plan.Floor && !_frozenCamera.Frozen && !FindingWayAfterElevator, RouteClock());
-            if (replacement != _plan) ResetRoutePlan(replacement);
-            if (!planned && _plan.StartFloor > 0 && !Application.isEditor)
-                Debug.Log($"[IndoorAr] route planned from={_plan.StartFloor} destination={_session.Request.floor} connector="
-                    + (_plan.ElevatorLeg != null ? IndoorRoutePlan.Elevator : _plan.StairsRoute.Points != null ? IndoorRoutePlan.Stairs : "door"));
+            if (replacement != _plan)
+            {
+                ResetRoutePlan(replacement);
+                if (_plan.StairsRoute.Points != null)
+                    Diag(IndoorArDiagnostics.RouteStairwellLine(_plan.StairsRoute.Stairwell, "drift-replan"));
+            }
+            if (!planned && _plan.StartFloor > 0)
+            {
+                if (!Application.isEditor)
+                    Debug.Log($"[IndoorAr] route planned from={_plan.StartFloor} destination={_session.Request.floor} connector="
+                        + (_plan.ElevatorLeg != null ? IndoorRoutePlan.Elevator : _plan.StairsRoute.Points != null ? IndoorRoutePlan.Stairs : "door"));
+                if (_plan.StairsRoute.Points != null)
+                    Diag(IndoorArDiagnostics.RouteStairwellLine(_plan.StairsRoute.Stairwell, "plan"));
+            }
             return _plan.Route;
         }
 
@@ -1049,8 +1061,12 @@ namespace IndoorAr
             var eye = poseFloor > 0 && Grid(poseFloor) is { } from
                 ? cameraInMap.y - from.FloorY : IndoorRouteProgress.EyeHeightM;
             var map = _localizer.MapSpace;
+            var wasPosition = map.position;
+            var wasRotation = map.rotation;
             map.position += arCamera.transform.position - map.TransformPoint(
                 new Vector3(elevator.ExitMarker.x, Grid(elevator.To).FloorY + eye, elevator.ExitMarker.z));
+            Diag(IndoorArDiagnostics.FloorTapLine("elevator", Vector3.Distance(wasPosition, map.position),
+                Quaternion.Angle(wasRotation, map.rotation)));
             _acceptedPoseFloor = elevator.To;
             UpdateHud();
             TryStartElevatorExitRefinement(ARSession.state == ARSessionState.SessionTracking);

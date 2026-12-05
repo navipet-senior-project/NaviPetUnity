@@ -198,6 +198,16 @@ namespace IndoorAr
 
         public static string RepinJumpLine(float shiftM, float turnDeg) =>
             $"[IndoorAr] re-pin jump shiftM={Number(shiftM, "0.00")} turnDeg={Number(turnDeg, "0.0")}";
+
+        // ---- #146: floor-change traceability -------------------------------------------------------------------
+
+        /// <summary>Stairwell chosen for a stairs route and why, never where it is.</summary>
+        public static string RouteStairwellLine(string stairwell, string reason) =>
+            $"[IndoorAr] route stairwell={Token(stairwell)} reason={Token(reason)}";
+
+        /// <summary>How far a floor tap moved and turned the map: a delta, not a position.</summary>
+        public static string FloorTapLine(string kind, float shiftM, float turnDeg) =>
+            $"[IndoorAr] floor tap kind={Token(kind)} shiftM={Number(shiftM, "0.00")} turnDeg={Number(turnDeg, "0.0")}";
     }
 
     /// <summary>
