@@ -71,6 +71,8 @@ namespace IndoorAr
         (int Floor, string Room, float SeenAt) _recoverySign;
         (int Floor, string Plate) _conflictingPlate;
         int _acceptedPoseFloor;
+        // Floor hint captured when MultiSet dispatches, before evidence can change in flight.
+        int _dispatchedHintFloor;
         float _nextSignRecoveryAt;
         SignFirstLocalizer _signFirst;
         IndoorFloorArrivalAlignment _floorArrival;
@@ -232,6 +234,7 @@ namespace IndoorAr
             if (!Application.isEditor && ArSessionLifecycle.LoaderActive) ArXrInputProbe.Probe();
             _session = new IndoorArSession(request, _localizer.MapCode,
                 failureHoldS: Application.isEditor ? 0f : IndoorArSession.FailureHoldS);
+            _dispatchedHintFloor = 0;
             if (_session.State == IndoorArState.Done) return; // MAP_MISMATCH, delivered in Update
             _session.PressureSamplingStopped += StopPressureSampling;
             _session.Retrying += OnLocalizationRetry;
@@ -661,6 +664,7 @@ namespace IndoorAr
             if (_floorRefinement.Hint is { } hint) return hint;
             var floor = _session.HintFloor(out var position);
             var grid = floor is >= IndoorFloorFusion.MinFloor and <= IndoorFloorFusion.MaxFloor ? Grid(floor) : null;
+            _dispatchedHintFloor = grid == null ? 0 : floor;
             return grid == null ? null : new MultiSetHint(grid.FloorY, position);
         }
 
@@ -691,6 +695,15 @@ namespace IndoorAr
             if (_session.State != IndoorArState.Localizing) return false;
             if (_elevatorExitPending && (!NetworkReachable()
                 || _session.PoseFloor(cameraInMap.y, _floorHeights) != _plan.ElevatorLeg.To)) return false;
+            if (!_session.WasPinned)
+            {
+                var poseFloor = _session.PoseFloor(cameraInMap.y, _floorHeights);
+                if (poseFloor > 0 && poseFloor != _dispatchedHintFloor && poseFloor != _session.EvidenceFloor)
+                {
+                    Diag(IndoorArDiagnostics.StartPoseHeldLine(poseFloor, confidence));
+                    return false;
+                }
+            }
             return !RejectMultiSetFloorConflict(cameraInMap);
         }
 

@@ -185,25 +185,50 @@ public class IndoorArRunnerTests
         Assert.AreEqual((2, 1), (starts, stops));
     }
 
-    [Test]
-    public void TheDestinationFloorDoesNotHintOrVetoTheFirstPose()
+    [TestCase(false)]
+    [TestCase(true)]
+    public void UnhintedFloorThreePoseWaitsForMatchingFloorEvidence(bool floorOneSignBeforeAnswer)
     {
         var runner = Runner();
+        var diagnostics = new List<string>();
+        runner.DiagnosticSink = diagnostics.Add;
         var localizer = _host.GetComponent<RunnerFakeLocalizer>();
         localizer.DeferAnswer = true;
-        var grid = IndoorWalkGrid.ForFloor(Resources.Load<TextAsset>("IndoorWalkGrid").text, 2);
-        Field<Camera>(runner, "arCamera").transform.position = Vector3.up * (grid.FloorY + 1.5f);
         localizer.MapSpace = new GameObject("Map origin").transform;
         localizer.MapSpace.SetParent(_host.transform, false);
+        var candidate = new GameObject("Candidate").transform;
+        candidate.SetParent(_host.transform, false);
+        var gridJson = Resources.Load<TextAsset>("IndoorWalkGrid").text;
+        var floorOne = IndoorWalkGrid.ForFloor(gridJson, 1);
+        var floorThree = IndoorWalkGrid.ForFloor(gridJson, 3);
+        Field<Camera>(runner, "arCamera").transform.position = Vector3.up * (floorOne.FloorY + 1.5f);
+        candidate.position = Vector3.up * (floorOne.FloorY - floorThree.FloorY);
+        var mapBefore = localizer.MapSpace.position;
         ((IEnumerator)Call(runner, "Start")).MoveNext();
         var session = Field<IndoorArSession>(runner, "_session");
         session.OnArSupport(true);
         localizer.Authenticate();
+        Assert.AreEqual(1, localizer.AttemptCount);
+        Assert.IsNull(localizer.LastHint, "destination floor does not hint the first request");
+        if (floorOneSignBeforeAnswer) session.OnSignFloor(1);
 
-        Assert.IsNull(localizer.HintProvider(), "the destination is on floor 1");
-        localizer.LastConfidence = .73f;
-        Assert.IsTrue(localizer.CandidatePoseValidator(localizer.MapSpace), "a valid first pose can be on floor 2");
-        localizer.CompleteLocalized(.73f);
+        localizer.CompleteCandidate(candidate, .71f);
+        Call(runner, "UpdateHud");
+
+        Assert.AreEqual(IndoorArState.Localizing, session.State);
+        Assert.IsFalse(session.WasPinned);
+        Assert.AreEqual(mapBefore, localizer.MapSpace.position);
+        Assert.IsNull(Plan(runner).Route);
+        AssertPath(runner, false);
+        CollectionAssert.DoesNotContain(Labels(runner), IndoorHudText.CurrentFloorLine(3));
+        CollectionAssert.Contains(diagnostics, "[IndoorAr] start pose held floor=3 confidence=0.71");
+
+        if (!floorOneSignBeforeAnswer) session.OnSignFloor(1);
+        session.OnSignInView();
+        Assert.AreEqual(2, localizer.AttemptCount);
+        Assert.AreEqual(floorOne.FloorY - .3f, localizer.LastHint?.MinY);
+        candidate.position = Vector3.zero;
+        localizer.CompleteCandidate(candidate, .76f);
         Assert.AreEqual(IndoorArState.Pinned, session.State);
     }
 
@@ -240,6 +265,7 @@ public class IndoorArRunnerTests
         session.Tick(IndoorArSession.NoPoseRetryS);
         Assert.AreEqual(2, localizer.AttemptCount, "the next attempt runs");
 
+        session.OnSignFloor(1);
         candidate.position = Vector3.up * .3f;
         localizer.CompleteCandidate(candidate, .6f);
         Assert.AreEqual(IndoorArState.Pinned, session.State, "a confident start pose pins");
@@ -1478,6 +1504,9 @@ public class IndoorArRunnerTests
             Assert.IsTrue(start.MoveNext());
             var session = Field<IndoorArSession>(runner, "_session");
             var signFirst = Field<SignFirstLocalizer>(runner, "_signFirst");
+            double pressureTime = 0;
+            session.PressureClock = () => pressureTime;
+            session.OnSignFloor(1);
             session.OnArSupport(true);
             session.OnAuthenticated();
             // MultiSet's own authentication lands behind the sign hold.
@@ -1488,6 +1517,9 @@ public class IndoorArRunnerTests
             LogAssert.Expect(LogType.Log, "Localization not supported in Unity Editor. Using simulation data to test localization.");
             LogAssert.Expect(LogType.Error, "SimulationDataManager not found in scene!");
             TickSignFallbackWithoutEditorFailure(signFirst, localizer, manager);
+            // The dispatched hint still corroborates the initial fix after live sign evidence expires.
+            pressureTime = IndoorFloorBarometer.MaxAnchorAgeS + 1;
+            Assert.AreEqual(0, session.EvidenceFloor);
             localizer.SdkMapSpace.SetPositionAndRotation(new Vector3(2f, 0f, 3f), Quaternion.identity);
             camera.transform.position = localizer.SdkMapSpace.TransformPoint(0f, floor1Y + 1.5f, 0f);
             LogAssert.Expect(LogType.Log, new Regex("\\[IndoorAr\\] localization request attempt=\\d+ kind=MultiSet .*outcome=Ok"));
