@@ -19,7 +19,7 @@ namespace IndoorAr
 
         Func<Transform, bool> CandidatePoseValidator { set; }
         /// <summary>Confidence of the candidate now offered to CandidatePoseValidator; null when the answer had none.</summary>
-        float? LastConfidence => null;
+        float? LastConfidence { get; }
         Func<MultiSetHint?> HintProvider { set; }
         bool FallbackAvailable { get; }
         string FallbackStatus { get; }

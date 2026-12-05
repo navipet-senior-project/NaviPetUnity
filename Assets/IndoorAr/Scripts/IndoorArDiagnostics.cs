@@ -218,6 +218,12 @@ namespace IndoorAr
             $"[IndoorAr] refine {(accepted ? "accepted" : "rejected")} confidence={Format(confidence, "0.00")}"
             + $" shiftM={Format(shiftM, "0.00")} turnDeg={Format(turnDeg, "0.0")} attempt={attempt}";
 
+        public static string RefinementWrongFloorLine(LocalizationHint kind, int targetFloor, int poseFloor)
+        {
+            var exit = kind == LocalizationHint.StairLanding ? "stairs landing" : "elevator exit";
+            return $"[IndoorAr] {exit} refinement ignored target={targetFloor} pose={poseFloor}";
+        }
+
         static string Format(float? value, string format) => value.HasValue ? Number(value.Value, format) : "unknown";
     }
 

@@ -59,7 +59,7 @@ namespace IndoorAr
         internal IndoorRouteProgress StairProgress { get; private set; }
         internal int StairLandingFloor { get; private set; }
         internal int PendingStairLandingFloor =>
-            StairsRoute.Points != null && StairLandingFloor != _destinationFloor ? _destinationFloor : 0;
+            StairProgress.OnStairs && StairLandingFloor != _destinationFloor ? _destinationFloor : 0;
         public IndoorStairsLeg.Route StairsRoute { get; private set; }
         public IndoorElevatorLeg ElevatorLeg { get; private set; }
         /// <summary>Directory marker of the stairs or elevator the plan leads to.</summary>

@@ -112,6 +112,7 @@ namespace IndoorAr.Editor.FlowScenarios
             pinPrefab.transform.SetParent(Host.transform, false);
             Runner.Configure(Localizer, pinPrefab, Camera);
             Runner.SetLocalizationMode(IndoorLocalizationMode.MultiSet);
+            Runner.DiagnosticSink = Logs.Add;
             Runner.NetworkReachable = () => _online;
             _online = true;
             Clock = 0;
