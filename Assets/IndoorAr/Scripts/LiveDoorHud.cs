@@ -168,9 +168,11 @@ namespace IndoorAr
             var routeBlocked = frame.State == IndoorArState.Pinned && !frame.LocalizeOnly && !following && !frame.CameraFrozen
                 && !frame.FindingWayAfterElevator;
             // The ribbon carries the route; the arrow only steps in when the ribbon is out of view.
-            var offRoute = following && !progress.HasDriftConnector && progress.OffRouteDistanceM > GuidanceCue.OffRouteM;
-            var showArrow = following && !frame.PathVisible;
-            var arrowYaw = following
+            // The merged elevator pin sits between the two cars: anywhere in the lobby is "at the elevator" (#166).
+            var inLobby = following && leg.AwaitingElevatorExit && leg.AtElevator;
+            var offRoute = following && !inLobby && !progress.HasDriftConnector && progress.OffRouteDistanceM > GuidanceCue.OffRouteM;
+            var showArrow = following && !inLobby && !frame.PathVisible;
+            var arrowYaw = following && !inLobby
                 ? GuidanceCue.ArrowYawDegrees(frame.Forward, frame.Camera, offRoute || progress.HasDriftConnector ? progress.Foot : progress.NextTarget) : 0f;
             var view = new IndoorHudView
             {
@@ -251,6 +253,8 @@ namespace IndoorAr
                 detail = frame.SignsCanPose ? PointAtSignDetail
                     : frame.ElevatorExitOffline ? NoConnectionDetail : "Move your phone slowly across the hallway";
             }
+            else if (view.FollowingRoute && frame.Leg.AwaitingElevatorExit && frame.Leg.AtElevator)
+                title = "Take the elevator";
             else if (NeedsRouteInstruction(frame))
             {
                 var leg = frame.Leg;

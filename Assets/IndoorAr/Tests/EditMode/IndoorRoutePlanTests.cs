@@ -113,6 +113,20 @@ public class IndoorRoutePlanTests
             grids, heights, "1", () => elevatorAvailable ? directory : null, preference);
     }
 
+    [TestCase("VECelev3A")]
+    [TestCase("VECelev3B")]
+    public void EitherCarDoorIsAtTheMergedElevator(string door)
+    {
+        var plan = FloorChangePlan(out _, out var start);
+        plan.Update(Pinned(Vec119(false)), start);
+        var directory = System.IO.File.ReadAllText(
+            System.IO.Path.Combine(Application.dataPath, "IndoorNavigation/Data/vec_floors12345.json"));
+        var car = IndoorRoomIdentityMatcher.FloorConnectors(directory, 3).Single(c => c.Id == door);
+
+        Assert.AreEqual(IndoorRoutePlan.Elevator, plan.FloorChange);
+        Assert.IsTrue(plan.AtElevator(car.PositionInMap + Vector3.up * 1.5f));
+    }
+
     [TestCase(IndoorConnectorPreference.Automatic, false, IndoorRoutePlan.Elevator)]
     [TestCase(IndoorConnectorPreference.Stairs, false, IndoorRoutePlan.Stairs)]
     [TestCase(IndoorConnectorPreference.Stairs, true, IndoorRoutePlan.Elevator)]
