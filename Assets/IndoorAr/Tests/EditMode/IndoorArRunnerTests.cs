@@ -917,6 +917,48 @@ public class IndoorArRunnerTests
     }
 
     [Test]
+    public void StartupDiagnosticIsEmittedOncePerSessionWhenGuidanceFirstShows()
+    {
+        var runner = Runner();
+        var camera = new GameObject("AR Camera").AddComponent<Camera>();
+        camera.transform.SetParent(_host.transform, false);
+        camera.transform.localPosition = new Vector3(-5.625f, -0.4f, 23.625f);
+        var localizer = _host.GetComponent<RunnerFakeLocalizer>();
+        runner.Configure(localizer, _pinPrefab, camera);
+        var starts = new List<string>();
+        runner.DiagnosticSink = line =>
+        {
+            if (line.StartsWith("[IndoorAr] start kind=", StringComparison.Ordinal)) starts.Add(line);
+        };
+        var pinnedFor = typeof(IndoorArRunner).GetField("_pinnedFor", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.IsTrue(((IEnumerator)Call(runner, "Start")).MoveNext());
+
+        // Replace the first session before it gets a path, then show guidance on two warm launches.
+        for (var launch = 0; launch <= 2; launch++)
+        {
+            if (launch > 0)
+            {
+                IndoorArBridge.EditorRequestJson += " ";
+                Call(runner, "Update");
+            }
+            var session = Field<IndoorArSession>(runner, "_session");
+            session.OnArSupport(true);
+            localizer.Authenticate();
+            Call(runner, "Update");
+            Assert.AreEqual(IndoorArState.Pinned, session.State);
+            Assert.AreEqual(Math.Max(0, launch - 1), starts.Count, "a pose alone does not show guidance");
+            if (launch == 0) continue;
+
+            pinnedFor.SetValue(runner, LiveDoorHud.LocationFoundHoldS);
+            Call(runner, "Update");
+            Assert.AreEqual(launch, starts.Count);
+            StringAssert.IsMatch(@"^\[IndoorAr\] start kind=fresh firstPathMs=[0-9]+$", starts.Last());
+            Call(runner, "Update");
+            Assert.AreEqual(launch, starts.Count, "steady guidance does not repeat the line");
+        }
+    }
+
+    [Test]
     public void BaselineHooksRecordStartupPoseArrowRetryAndTrackingLoss()
     {
         var state = typeof(UnityEngine.XR.ARFoundation.ARSession).GetProperty("state").GetSetMethod(true);

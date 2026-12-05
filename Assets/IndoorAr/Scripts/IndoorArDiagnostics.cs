@@ -139,6 +139,9 @@ namespace IndoorAr
                 + $" confidence={(confidence.HasValue ? Number(confidence.Value, "0.00") : "unknown")}";
         }
 
+        public static string StartLine(long firstPathMs) =>
+            "[IndoorAr] start kind=fresh firstPathMs=" + firstPathMs.ToString(CultureInfo.InvariantCulture);
+
         /// <summary>A first pose below the start-up confidence floor. The session stays localizing and retries.</summary>
         public static string StartPoseRejectedLine(float? confidence) =>
             $"[IndoorAr] start pose rejected confidence={(confidence.HasValue ? Number(confidence.Value, "0.00") : "unknown")}";

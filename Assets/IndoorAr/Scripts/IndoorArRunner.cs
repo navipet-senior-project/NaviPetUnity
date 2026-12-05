@@ -241,7 +241,7 @@ namespace IndoorAr
             ResetRoutePlan(CreateRoutePlan(IndoorConnectorPreference.Automatic));
             _baseline = new IndoorArBaseline();
             _baselineLog = null;
-            _baseline.NoteSessionOpened(NowMs());
+            _baseline.NoteSessionOpened((long)(_sessionStarted * 1000f));
             AttachHud();
             _session.LocalizeRequested += RequestLocalization;
             _session.FallbackStopped += StopMultiSetFallback;
@@ -814,12 +814,13 @@ namespace IndoorAr
                 _scanPoseReady = false;
                 _slowHoldLeft = 0f;
             }
-            if (view.State == IndoorHudState.Straight && !view.RouteBlocked)
+            _hud.Show(view, _path);
+            if (view.State == IndoorHudState.Straight && !view.RouteBlocked && _baseline is { ArrowShownMs: null } baseline)
             {
-                _baseline?.NoteArrowShown(NowMs());
+                baseline.NoteArrowShown(NowMs());
+                Diag(IndoorArDiagnostics.StartLine(baseline.ArrowShownMs.Value));
                 LogBaseline();
             }
-            _hud.Show(view, _path);
         }
 
         int ElevatorBarometerFloor(IndoorFloorTrend trend)
