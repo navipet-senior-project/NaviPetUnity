@@ -446,7 +446,8 @@ namespace IndoorAr
         void LogFloorRefinement(IndoorFloorRefinement.Decision decision)
         {
             var (confidence, shiftM, turnDeg, attempt) = decision.Result;
-            Diag(IndoorArDiagnostics.RefinementResultLine(decision.Kind == RefinementAction.Accept, confidence, shiftM, turnDeg, attempt));
+            Diag(IndoorArDiagnostics.RefinementResultLine(decision.Kind == RefinementAction.Accept, confidence, shiftM, turnDeg, attempt,
+                decision.Override));
         }
 
         void StartLocalization(bool elevatorExit)

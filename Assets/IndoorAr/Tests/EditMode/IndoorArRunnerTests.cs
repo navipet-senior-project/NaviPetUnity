@@ -2996,7 +2996,7 @@ public class IndoorArRunnerTests
         if (candidateFloor == 2)
             CollectionAssert.Contains(diagnostics, "[IndoorAr] elevator exit refinement ignored target=3 pose=2");
         else
-            CollectionAssert.Contains(diagnostics, "[IndoorAr] refine accepted confidence=0.80 shiftM=0.50 turnDeg=0.0 attempt=1");
+            CollectionAssert.Contains(diagnostics, "[IndoorAr] refine accepted confidence=0.80 shiftM=0.50 turnDeg=0.0 attempt=1 reason=gate");
         var cameraInMap = map.InverseTransformPoint(camera.position);
         Assert.IsTrue(plan.DestinationGrid.TryNextWaypoint(route, cameraInMap, LiveDoorHud.RouteLookAheadM, out var target));
         camera.LookAt(map.TransformPoint(target));

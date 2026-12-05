@@ -13,6 +13,10 @@ namespace IndoorAr
         const float ElevatorExitMaxShiftM = 5f;
         // Reject turns that could point guidance down the wrong hallway.
         const float ElevatorExitMaxTurnDeg = 20f;
+        // A very sure match may fix a heading the tap kept wrong (Walk 1: 0.93 at 180°), so it skips the turn gate.
+        internal const float ElevatorExitOverrideConfidence = .9f;
+        // The override still keeps the pose near the lobby the user confirmed.
+        const float ElevatorExitOverrideMaxShiftM = 10f;
         // Give a failed or rejected exit check time to see a new frame before asking again.
         const float ElevatorExitRetryS = 3f;
 
@@ -26,15 +30,18 @@ namespace IndoorAr
             internal readonly int AttemptId;
             internal readonly (float? Confidence, float? ShiftM, float? TurnDeg, int Attempt) Result;
             internal readonly (IndoorArDiagnostics.LocalizationHint Kind, int Target, int Actual)? WrongFloor;
+            internal readonly bool Override;
 
             internal Decision(Action kind, int attemptId = 0,
                 (float? Confidence, float? ShiftM, float? TurnDeg, int Attempt) result = default,
-                (IndoorArDiagnostics.LocalizationHint Kind, int Target, int Actual)? wrongFloor = null)
+                (IndoorArDiagnostics.LocalizationHint Kind, int Target, int Actual)? wrongFloor = null,
+                bool @override = false)
             {
                 Kind = kind;
                 AttemptId = attemptId;
                 Result = result;
                 WrongFloor = wrongFloor;
+                Override = @override;
             }
         }
 
@@ -43,6 +50,7 @@ namespace IndoorAr
         (int Floor, MultiSetHint Hint, Matrix4x4 WorldToMap, Quaternion Rotation) _tap;
         int _attemptId;
         (float? Confidence, float? ShiftM, float? TurnDeg, int Attempt) _result;
+        bool _override;
 
         internal bool Active => _phase != Phase.Inactive;
         // The localizer reads the hint when it starts a queued request.
@@ -103,9 +111,10 @@ namespace IndoorAr
             _result = (confidence, shiftM, turnDeg, _result.Attempt);
             if (poseFloor != _tap.Floor)
                 return new Decision(Action.DenyPose, wrongFloor: (_tap.Hint.PositionKind, _tap.Floor, poseFloor));
-            var allowed = confidence >= MultiSetMinConfidence
+            var gate = confidence >= MultiSetMinConfidence
                 && shiftM <= ElevatorExitMaxShiftM && turnDeg <= ElevatorExitMaxTurnDeg;
-            return new Decision(allowed ? Action.AllowPose : Action.DenyPose);
+            _override = !gate && confidence >= ElevatorExitOverrideConfidence && shiftM <= ElevatorExitOverrideMaxShiftM;
+            return new Decision(gate || _override ? Action.AllowPose : Action.DenyPose);
         }
 
         Decision Retry(double now)
@@ -119,9 +128,10 @@ namespace IndoorAr
 
         Decision Finish(Action action)
         {
-            var decision = new Decision(action, _attemptId, _result);
+            var decision = new Decision(action, _attemptId, _result, @override: _override);
             _attemptId = 0;
             _result = default;
+            _override = false;
             _tap = default;
             _phase = Phase.Inactive;
             return decision;

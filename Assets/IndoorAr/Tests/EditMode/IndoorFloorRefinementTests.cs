@@ -28,6 +28,8 @@ public class IndoorFloorRefinementTests
     [TestCase(.8f, 27f, 87f)]
     [TestCase(.8f, 27f, 0f)]
     [TestCase(.8f, .5f, 87f)]
+    [TestCase(.93f, 12f, 180f)]
+    [TestCase(.46f, 27f, 87f)]
     public void RejectsAnUnreliablePose(float? confidence, float shiftM, float turnDeg)
     {
         var refinement = Begin();
@@ -80,6 +82,21 @@ public class IndoorFloorRefinementTests
         Assert.That(localized.Result.TurnDeg, Is.EqualTo(10f).Within(.01f));
     }
 
+    [Test]
+    public void AcceptsAVerySurePoseThatFlipsTheTapHeading()
+    {
+        var refinement = Begin();
+        StartAttempt(refinement);
+
+        var candidate = refinement.On(RefinementSignal.Candidate, pose: (Vector3.zero, Vector3.right * 5.38f,
+            Quaternion.AngleAxis(180f, Vector3.up), .93f, Floor));
+        Assert.AreEqual(RefinementAction.AllowPose, candidate.Kind);
+
+        var localized = refinement.On(RefinementSignal.Localized);
+        Assert.AreEqual(RefinementAction.Accept, localized.Kind);
+        Assert.IsTrue(localized.Override);
+    }
+
     [TestCase(false)]
     [TestCase(true)]
     public void RetriesThreeSecondsAfterFailureWithTheSameHint(bool fallbackUnavailable)
@@ -120,6 +137,7 @@ public class IndoorFloorRefinementTests
         var localized = refinement.On(RefinementSignal.Localized);
 
         Assert.AreEqual(RefinementAction.Accept, localized.Kind);
+        Assert.IsFalse(localized.Override);
         Assert.AreEqual(AttemptId, localized.AttemptId);
         Assert.AreEqual(RefinementAction.None, refinement.Tick(60, true, true, true).Kind);
     }

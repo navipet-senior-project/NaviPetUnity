@@ -229,9 +229,11 @@ namespace IndoorAr
             $"[IndoorAr] floor {(automatic ? "auto-snap" : "tap")} kind={Token(kind)} shiftM={Number(shiftM, "0.00")} turnDeg={Number(turnDeg, "0.0")}";
 
         /// <summary>Refinement outcome and deltas from the floor tap. Failed requests may have no pose.</summary>
-        public static string RefinementResultLine(bool accepted, float? confidence, float? shiftM, float? turnDeg, int attempt) =>
+        public static string RefinementResultLine(bool accepted, float? confidence, float? shiftM, float? turnDeg, int attempt,
+            bool @override = false) =>
             $"[IndoorAr] refine {(accepted ? "accepted" : "rejected")} confidence={Format(confidence, "0.00")}"
-            + $" shiftM={Format(shiftM, "0.00")} turnDeg={Format(turnDeg, "0.0")} attempt={attempt}";
+            + $" shiftM={Format(shiftM, "0.00")} turnDeg={Format(turnDeg, "0.0")} attempt={attempt}"
+            + (accepted ? $" reason={(@override ? "override" : "gate")}" : "");
 
         public static string RefinementWrongFloorLine(LocalizationHint kind, int targetFloor, int poseFloor)
         {
