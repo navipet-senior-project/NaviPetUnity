@@ -1796,6 +1796,8 @@ public class IndoorArRunnerTests
             var camera = new GameObject("AR camera").AddComponent<Camera>();
             camera.transform.SetParent(_host.transform, false);
             var runner = _host.AddComponent<IndoorArRunner>();
+            var diagnostics = new List<string>();
+            runner.DiagnosticSink = diagnostics.Add;
             runner.Configure(localizer, _pinPrefab, camera);
             runner.SetLocalizationMode(IndoorLocalizationMode.MultiSet);
             Assert.IsTrue(((IEnumerator)Call(runner, "Start")).MoveNext());
@@ -1820,6 +1822,9 @@ public class IndoorArRunnerTests
             for (; clock < 30; clock++) session.OnPressure(999.53f, clock);
             Assert.IsNull(session.FloorSign, "the settled one-storey pressure change supersedes the sign");
 
+            Call(runner, "Update");
+            Assert.That(diagnostics, Does.Contain("[IndoorAr] floor change from=1 to=2 eyeM=1.5-2.0 source=barometer"));
+
             state.Invoke(null, new object[] { UnityEngine.XR.ARFoundation.ARSessionState.SessionInitializing });
             Call(runner, "Update");
             Assert.AreEqual(IndoorArState.Localizing, session.State);
@@ -1832,6 +1837,10 @@ public class IndoorArRunnerTests
             LogAssert.Expect(LogType.Log, "[IndoorAr] floor conflict sign=1 pose=2");
             Assert.IsFalse((bool)Call(runner, "IsCandidateMultiSetPoseAllowed", candidate),
                 "a sign read after the climb is fresh floor evidence");
+            session.OnLocalized();
+            Call(runner, "UpdateHud");
+            Assert.IsTrue(diagnostics.Any(line => line.StartsWith("[IndoorAr] floor change from=2 to=1 ")
+                && line.EndsWith(" source=sign")));
         }
         finally { state.Invoke(null, new object[] { previous }); }
     }
@@ -1873,6 +1882,8 @@ public class IndoorArRunnerTests
         var signFirst = stepFree && !usePressure;
         var runner = Runner(signFirst ? IndoorLocalizationMode.SignFirst : IndoorLocalizationMode.MultiSet);
         runner.FrameDeltaS = () => SimulatedFrameS;
+        var diagnostics = new List<string>();
+        runner.DiagnosticSink = diagnostics.Add;
         var request = JsonUtility.FromJson<IndoorArRequest>(_request);
         var door = IndoorRoomIdentityMatcher.MatchSign(room, directory).Landmark.DoorPositionInMap;
         request.floor = toFloor.ToString();
@@ -2044,6 +2055,14 @@ public class IndoorArRunnerTests
         Assert.AreEqual(1, Labels(runner).Count(t => t == IndoorHudText.CurrentFloorLine(toFloor)));
         Assert.IsNotNull(hudArea.Find("Floor banner"),
             "the banner follows the floor change");
+        if (selected.Type == "stairs")
+        {
+            Call(runner, "UpdateHud");
+            Assert.That(diagnostics.Where(line => line.StartsWith("[IndoorAr] stair landing ")),
+                Is.EqualTo(new[] { $"[IndoorAr] stair landing floor={toFloor} stairwell={stairs.Stairwell} missM=0.0-0.5" }));
+            Assert.IsTrue(diagnostics.Any(line => line.StartsWith("[IndoorAr] floor change ")
+                && line.Contains($" to={toFloor} ") && line.EndsWith(" source=landing")));
+        }
         if (stepFree)
         {
             Call(runner, "OnHudHere");
