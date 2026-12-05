@@ -121,6 +121,17 @@ namespace IndoorAr
             return true;
         }
 
+        // Connector exits can be reached before the full steady window is available.
+        internal bool TryRecentChange(double nowS, out double deltaHpa)
+        {
+            deltaHpa = 0;
+            if (!HasFreshAnchor(nowS) || _window.Count == 0) return false;
+            var (capturedAtS, hpa) = _window[^1];
+            if (capturedAtS > nowS || nowS - capturedAtS > MaxSampleGapS) return false;
+            deltaHpa = hpa - _baseline.Value;
+            return true;
+        }
+
         /// <summary>
         /// Returns a signed offset only when the settled pressure change fits exactly one storey count.
         /// Positive is up (pressure falls going up).

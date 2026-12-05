@@ -75,6 +75,7 @@ namespace IndoorAr
         int _dispatchedHintFloor;
         // When an unhinted start pose was first held with no floor evidence at all; -1 while not holding.
         double _startHoldSince = -1;
+        bool _startHoldRetried;
         // Sign-first OCR corrects a wrong-floor start in ~4-6 s (Dec 5); 10 s covers that without stalling sign-less starts.
         const double StartPoseHoldMaxS = 10;
         float _nextSignRecoveryAt;
@@ -242,6 +243,7 @@ namespace IndoorAr
                 failureHoldS: Application.isEditor ? 0f : IndoorArSession.FailureHoldS);
             _dispatchedHintFloor = 0;
             _startHoldSince = -1;
+            _startHoldRetried = false;
             if (_session.State == IndoorArState.Done) return; // MAP_MISMATCH, delivered in Update
             _session.PressureSamplingStopped += StopPressureSampling;
             _session.Retrying += OnLocalizationRetry;
@@ -333,6 +335,13 @@ namespace IndoorAr
                 _pinnedMapSeen = true;
             }
             else _pinnedFor = 0f;
+            if (!_startHoldRetried && _startHoldSince >= 0 && !_session.WasPinned
+                && _session.State == IndoorArState.Localizing && RouteClock() - _startHoldSince >= StartPoseHoldMaxS
+                && _session.EvidenceFloor == 0)
+            {
+                _startHoldRetried = true;
+                _session.RetryLocalizationAttempt();
+            }
             _session.Tick(FrameDeltaS());
             _signFirst?.Tick(FrameDeltaS());
             if (!_stateLogged || _loggedState != _session.State)
@@ -507,7 +516,10 @@ namespace IndoorAr
                 NoteRepin();
             }
             if (!wasPinned && _session.WasPinned)
+            {
+                _startHoldSince = -1;
                 _baseline?.NotePoseAccepted(NowMs(), _signFirst != null && _signFirst.FromSigns);
+            }
             LogBaseline();
         }
 
@@ -710,14 +722,13 @@ namespace IndoorAr
                 if (poseFloor > 0 && poseFloor != _dispatchedHintFloor && poseFloor != evidence)
                 {
                     // With no sign or barometer floor at all, hold only briefly so a sign-less hallway still starts.
-                    if (evidence > 0 || _startHoldSince < 0) _startHoldSince = RouteClock();
+                    if (evidence == 0 && _startHoldSince < 0) _startHoldSince = RouteClock();
                     if (evidence > 0 || RouteClock() - _startHoldSince < StartPoseHoldMaxS)
                     {
                         Diag(IndoorArDiagnostics.StartPoseHeldLine(poseFloor, confidence));
                         return false;
                     }
                 }
-                else _startHoldSince = -1;
             }
             return !RejectMultiSetFloorConflict(cameraInMap);
         }
@@ -832,7 +843,7 @@ namespace IndoorAr
             var view = LiveDoorHud.Compose(frame);
             var otherConnector = OtherConnector;
             view.SwitchConnectorLabel = LiveDoorHud.SwitchConnectorLabel(otherConnector);
-            var confirmationFloor = FloorConfirmationTarget;
+            var confirmationFloor = FloorConfirmationTarget(cameraInMap);
             view.ElevatorExitLabel = confirmationFloor > 0 ? LiveDoorHud.ElevatorExitLabel(confirmationFloor) : null;
             if (otherConnector is { } connector && Time.unscaledTime < _connectorFailureUntil)
                 view.Detail = LiveDoorHud.ConnectorUnavailableDetail(connector);
@@ -903,13 +914,13 @@ namespace IndoorAr
         {
             var planned = _plan.StartFloor > 0;
             var tracking = ARSession.state == ARSessionState.SessionTracking;
-            _plan.Update(_session, cameraInMap, tracking);
+            _plan.Update(_session, cameraInMap, tracking, _hud.ConnectorPicked);
             if (_plan.StairLandingDiagnostic is { } landingDiagnostic) Diag(landingDiagnostic);
             if (_plan.StairExitReady)
             {
                 SnapFloorExit(_plan.StairLandingFloor, automatic: true);
                 cameraInMap = CameraInMap();
-                _plan.Update(_session, cameraInMap, tracking);
+                _plan.Update(_session, cameraInMap, tracking, _hud.ConnectorPicked);
             }
             var trackedFloor = _session.State == IndoorArState.Pinned && tracking
                 ? _session.PoseFloor(cameraInMap.y, _floorHeights) : 0;
@@ -1114,8 +1125,8 @@ namespace IndoorAr
             _mapWatched = true;
         }
 
-        int FloorConfirmationTarget => _session.State is IndoorArState.Pinned or IndoorArState.Localizing
-            ? _plan.ElevatorLeg is { AwaitingExit: true } elevator ? elevator.To : _plan.PendingStairLandingFloor
+        int FloorConfirmationTarget(Vector3 cameraInMap) => _session.State is IndoorArState.Pinned or IndoorArState.Localizing
+            ? _plan.ElevatorLeg is { AwaitingExit: true } elevator ? elevator.To : _plan.PendingStairLandingFloor(cameraInMap)
             : 0;
 
         void TryAutoSnapElevatorExit()
@@ -1126,7 +1137,7 @@ namespace IndoorAr
 
             var camera = CameraInMap();
             if (_session.PoseFloor(camera.y, _floorHeights) != elevator.To
-                || !_session.BarometerAgreesWith(elevator.To)) return;
+                || _session.ConnectorPressureConflictsWith(elevator.To)) return;
 
             var exit = elevator.ExitMarker;
             var offset = new Vector2(camera.x - exit.x, camera.z - exit.z);
@@ -1140,7 +1151,7 @@ namespace IndoorAr
         // "I'm on Floor X": show the exit route while a fresh pose refines it.
         void OnHudFloorConfirmation()
         {
-            var targetFloor = FloorConfirmationTarget;
+            var targetFloor = FloorConfirmationTarget(CameraInMap());
             if (targetFloor == 0) return;
             SnapFloorExit(targetFloor, automatic: false);
             UpdateHud();

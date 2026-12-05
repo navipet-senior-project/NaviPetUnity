@@ -127,6 +127,7 @@ namespace IndoorPet
                 wave |= _output.Wave;
             }
 
+            _hud.ConnectorPicked = _output.ConnectorChoice != null;
             if (_output.ConnectorChoice is { } choice && choice != oldChoice && _view.FloorChange != null
                 && choice != _view.FloorChange && !_awaitingSwitch)
             {
