@@ -57,6 +57,7 @@ namespace IndoorAr
         public Transform MapSpace => _inner.MapSpace;
         public string MapCode => _inner.MapCode;
         public string LastMapHash => _inner.LastMapHash;
+        public float? LastConfidence => _inner.LastConfidence;
         public bool SignsCanPose { get; }
         public bool FallbackAvailable => !_fallbackStopped && !_innerAuthFailed && _inner.FallbackAvailable;
         public string FallbackStatus => _fallbackStopped ? "unavailable: session stopped fallback"

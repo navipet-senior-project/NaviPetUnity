@@ -79,6 +79,8 @@ namespace IndoorAr
         IndoorRoutePlan _plan;
         // Limit the exit check to frames near the lobby pin.
         const int ElevatorExitHintRadiusM = 5;
+        // The first fix has no prior map to jump-check, so a weak answer would pin the wrong floor outright.
+        const float StartPoseMinConfidence = .6f;
         bool _elevatorExitPending;
         bool _elevatorExitRequestOutstanding;
         bool _refiningElevatorExit;
@@ -647,6 +649,12 @@ namespace IndoorAr
         bool IsCandidateMultiSetPoseAllowed(Transform candidateMapSpace)
         {
             if (_session == null || arCamera == null) return false;
+            // The first fix has no prior map to jump-check, so a weak answer must not move the map at all.
+            if (IsWeakStartCandidate())
+            {
+                Debug.Log(IndoorArDiagnostics.StartPoseRejectedLine(_localizer.LastConfidence));
+                return false;
+            }
             var cameraInMap = candidateMapSpace.InverseTransformPoint(arCamera.transform.position);
             if (_refiningElevatorExit && _elevatorExitRequestOutstanding && _session.State == IndoorArState.Pinned
                 && _plan.ElevatorLeg is { } exit)
@@ -661,6 +669,13 @@ namespace IndoorAr
             if (_elevatorExitPending && (!NetworkReachable()
                 || _session.PoseFloor(cameraInMap.y, _floorHeights) != _plan.ElevatorLeg.To)) return false;
             return !RejectMultiSetFloorConflict(cameraInMap);
+        }
+
+        // Start-up poses are accepted only at or above the confidence floor; a missing answer counts as weak.
+        bool IsWeakStartCandidate()
+        {
+            if (_session.WasPinned || _session.State != IndoorArState.Localizing) return false;
+            return _localizer.LastConfidence is not { } confidence || confidence < StartPoseMinConfidence;
         }
 
         // Poses the map from a sign validated on this device. Logs the status and solve time, never the pose.

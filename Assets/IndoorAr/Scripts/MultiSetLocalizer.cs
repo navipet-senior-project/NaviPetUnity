@@ -127,6 +127,7 @@ namespace IndoorAr
         public event Action<float?> Localized;
         public event Action<int> NotLocalized;
         public Func<Transform, bool> CandidatePoseValidator { get; set; }
+        public float? LastConfidence { get; private set; }
         /// <summary>Asked at the start of every request; null means send no hint.</summary>
         public Func<MultiSetHint?> HintProvider { get; set; }
         public event Action<Transform, string, float?> CandidateLocalized;
@@ -370,6 +371,7 @@ namespace IndoorAr
         void CompleteLocalizedPose(int attemptId, float? confidence, LocalizationSuccessResponse result)
         {
             LastMapHash = IndoorArDiagnostics.MapHash(result == null ? null : MapCodesOf(result));
+            LastConfidence = confidence;
             CandidateLocalized?.Invoke(sdkMapSpace, LastMapHash, confidence);
             if (CandidatePoseValidator == null || !CandidatePoseValidator(sdkMapSpace))
             {

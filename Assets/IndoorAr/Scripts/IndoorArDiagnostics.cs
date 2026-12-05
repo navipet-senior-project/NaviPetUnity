@@ -139,6 +139,10 @@ namespace IndoorAr
                 + $" confidence={(confidence.HasValue ? Number(confidence.Value, "0.00") : "unknown")}";
         }
 
+        /// <summary>A first pose below the start-up confidence floor. The session stays localizing and retries.</summary>
+        public static string StartPoseRejectedLine(float? confidence) =>
+            $"[IndoorAr] start pose rejected confidence={(confidence.HasValue ? Number(confidence.Value, "0.00") : "unknown")}";
+
         // ---- DX4: Limited tracking episodes --------------------------------------------------------------------
 
         public static string TrackingLimitedBeginLine(string notTrackingReason) =>

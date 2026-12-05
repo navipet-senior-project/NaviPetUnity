@@ -23,6 +23,7 @@ public sealed class RunnerFakeLocalizer : MonoBehaviour, IIndoorArLocalizer
     public event Action<Transform, string, float?> CandidateLocalized;
     public Func<Transform, bool> CandidatePoseValidator { get; set; }
     public Func<MultiSetHint?> HintProvider { get; set; }
+    public float? LastConfidence { get; set; }
     public bool FallbackAvailable { get; set; } = true;
     public string FallbackStatus => FallbackAvailable ? "available" : "unavailable";
     public int AbandonCalls { get; private set; }
@@ -58,8 +59,9 @@ public sealed class RunnerFakeLocalizer : MonoBehaviour, IIndoorArLocalizer
         Localized?.Invoke(confidence);
     }
 
-    public void CompleteCandidate(Transform candidate, float confidence)
+    public void CompleteCandidate(Transform candidate, float? confidence)
     {
+        LastConfidence = confidence;
         CandidateLocalized?.Invoke(candidate, "unavailable", confidence);
         if (CandidatePoseValidator?.Invoke(candidate) != true)
         {
@@ -197,9 +199,47 @@ public class IndoorArRunnerTests
         localizer.Authenticate();
 
         Assert.IsNull(localizer.HintProvider(), "the destination is on floor 1");
+        localizer.LastConfidence = .73f;
         Assert.IsTrue(localizer.CandidatePoseValidator(localizer.MapSpace), "a valid first pose can be on floor 2");
         localizer.CompleteLocalized(.73f);
         Assert.AreEqual(IndoorArState.Pinned, session.State);
+    }
+
+    [TestCase(0.39f)]
+    [TestCase(0.59f)]
+    [TestCase(null)]
+    public void WeakStartPoseIsRejectedWithoutMovingTheMapAndRetried(float? confidence)
+    {
+        var runner = Runner();
+        var localizer = _host.GetComponent<RunnerFakeLocalizer>();
+        localizer.DeferAnswer = true;
+        localizer.MapSpace = new GameObject("Map origin").transform;
+        localizer.MapSpace.SetParent(_host.transform, false);
+        var floor = IndoorWalkGrid.ForFloor(Resources.Load<TextAsset>("IndoorWalkGrid").text, 1);
+        Field<Camera>(runner, "arCamera").transform.position = Vector3.up * (floor.FloorY + 1.5f);
+        ((IEnumerator)Call(runner, "Start")).MoveNext();
+        var session = Field<IndoorArSession>(runner, "_session");
+        session.OnArSupport(true);
+        localizer.Authenticate();
+        Assert.AreEqual(1, localizer.AttemptCount);
+        var candidate = new GameObject("Candidate").transform;
+        candidate.SetParent(_host.transform, false);
+        candidate.position = Vector3.up * 5f;
+        var mapBefore = localizer.MapSpace.position;
+
+        LogAssert.Expect(LogType.Log, new Regex("\\[IndoorAr\\] start pose rejected confidence="));
+        localizer.CompleteCandidate(candidate, confidence);
+
+        Assert.AreEqual(mapBefore, localizer.MapSpace.position, "a weak start pose does not move the map");
+        Assert.AreEqual(IndoorArState.Localizing, session.State, "a weak start pose does not pin");
+        Assert.IsFalse(session.WasPinned);
+        session.Tick(IndoorArSession.NoPoseRetryS);
+        Assert.AreEqual(2, localizer.AttemptCount, "the next attempt runs");
+
+        candidate.position = Vector3.up * .3f;
+        localizer.CompleteCandidate(candidate, .6f);
+        Assert.AreEqual(IndoorArState.Pinned, session.State, "a confident start pose pins");
+        Assert.AreEqual(candidate.position, localizer.MapSpace.position, "a confident start pose is applied");
     }
 
     [Test]
