@@ -861,10 +861,12 @@ public class IndoorArRunnerTests
         LogAssert.NoUnexpectedReceived();
     }
 
-    [Test]
-    public void LocalizationQueryWaitsForArTracking()
+    [TestCase(false)]
+    [TestCase(true)]
+    public void FirstMultiSetRequestStartsOnFirstTrackingReadyFrame(bool hasOcr)
     {
         SetArState.Invoke(null, new object[] { UnityEngine.XR.ARFoundation.ARSessionState.SessionInitializing });
+        if (hasOcr) _host.AddComponent<IndoorRoomMlKitOcr>().Configure(null, new TextAsset(VecDirectory));
         var runner = Runner();
         var localizer = _host.GetComponent<RunnerFakeLocalizer>();
         localizer.DeferAnswer = true;
@@ -874,10 +876,12 @@ public class IndoorArRunnerTests
         session.OnAuthenticated();
         Call(runner, "Update");
         Assert.AreEqual(IndoorArState.Localizing, session.State);
-        Assert.AreEqual(0, localizer.AttemptCount, "MultiSet never answers a frame sent before tracking");
+        Assert.AreEqual(0, localizer.AttemptCount, "no request before tracking");
 
         SetArState.Invoke(null, new object[] { UnityEngine.XR.ARFoundation.ARSessionState.SessionTracking });
         Call(runner, "Update");
+        Assert.AreEqual(1, localizer.AttemptCount, "the first tracking-ready frame starts the request");
+        Assert.IsNull(localizer.LastHint);
         Call(runner, "Update");
         Assert.AreEqual(1, localizer.AttemptCount, "one query, not one per frame");
     }
@@ -1119,7 +1123,6 @@ public class IndoorArRunnerTests
         var session = Field<IndoorArSession>(runner, "_session");
         session.OnArSupport(true);
         localizer.Authenticate();
-        session.Tick(IndoorFloorFusion.FirstFixWaitS);
         localizer.CompleteLocalized(.73f);
         Call(runner, "Update");
         Assert.AreEqual(IndoorArState.Pinned, session.State);
@@ -1849,7 +1852,6 @@ public class IndoorArRunnerTests
         var session = Field<IndoorArSession>(runner, "_session");
         session.OnArSupport(true);
         Field<IIndoorArLocalizer>(runner, "_localizer").Authenticate();
-        session.Tick(IndoorFloorFusion.FirstFixWaitS); // no sign in view: the first request goes out unhinted
         if (signFirst) Field<SignFirstLocalizer>(runner, "_signFirst").Tick(SignFirstLocalizer.HoldS);
         double clock = 0;
         if (usePressure)
@@ -2195,7 +2197,6 @@ public class IndoorArRunnerTests
         var session = Field<IndoorArSession>(runner, "_session");
         session.OnArSupport(true);
         localizer.Authenticate();
-        session.Tick(IndoorFloorFusion.FirstFixWaitS);
         Assert.AreEqual(IndoorArState.Pinned, session.State);
         Call(runner, "UpdateHud");
         return (runner, camera, grid);
@@ -2367,7 +2368,6 @@ public class IndoorArRunnerTests
         var session = Field<IndoorArSession>(runner, "_session");
         session.OnArSupport(true);
         localizer.Authenticate();
-        session.Tick(IndoorFloorFusion.FirstFixWaitS);
         localizer.CompleteLocalized(.73f);
         Call(runner, "Update");
         Assert.AreEqual(IndoorArState.Pinned, session.State);
@@ -2965,7 +2965,6 @@ public class IndoorArRunnerTests
         exit.Session.OnArSupport(true);
         Field<IIndoorArLocalizer>(exit.Runner, "_localizer").Authenticate();
         exit.Signs = Field<SignFirstLocalizer>(exit.Runner, "_signFirst");
-        exit.Session.Tick(IndoorFloorFusion.FirstFixWaitS);
         exit.Signs?.Tick(SignFirstLocalizer.HoldS);
         Assert.AreEqual(IndoorArState.Pinned, exit.Session.State);
         Call(exit.Runner, "UpdateHud");

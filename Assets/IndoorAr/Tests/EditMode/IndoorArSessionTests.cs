@@ -654,11 +654,11 @@ public class IndoorArSessionTests
         public int Requests;
     }
 
-    Fixture Started(float firstFixWaitS = 0f)
+    Fixture Started()
     {
         _clock = 0;
         var f = new Fixture();
-        f.Session = new IndoorArSession(Vec119(), MapCode, firstFixWaitS: firstFixWaitS) { PressureClock = () => _clock };
+        f.Session = new IndoorArSession(Vec119(), MapCode) { PressureClock = () => _clock };
         f.Session.LocalizeRequested += () => f.Requests++;
         f.Session.OnArSupport(true);
         f.Session.OnAuthenticated();
@@ -770,28 +770,25 @@ public class IndoorArSessionTests
     }
 
     [Test]
-    public void FirstRequestWaitsForASignThenGoesOutHinted()
+    public void SignReadDuringTheFirstRequestHintsTheRetry()
     {
-        var f = Started(IndoorFloorFusion.FirstFixWaitS);
-        Assert.AreEqual(0, f.Requests);
-        Assert.IsTrue(f.Session.AwaitingSign);
-        f.Session.Tick(2f);
+        var f = Started();
+        Assert.AreEqual(1, f.Requests);
+        Assert.AreEqual((0, (Vector3?)null), Hint(f.Session));
+        f.Session.OnAttemptStarted();
         f.Session.OnSignFloor(4, DoorAt);
         Assert.AreEqual(1, f.Requests);
-        Assert.IsFalse(f.Session.AwaitingSign);
+        f.Session.OnNotLocalized();
+        f.Session.Tick(IndoorArSession.NoPoseRetryS);
+        Assert.AreEqual(2, f.Requests);
         Assert.AreEqual((4, (Vector3?)DoorAt), Hint(f.Session));
     }
 
     [Test]
-    public void FirstRequestGoesOutUnhintedAfterFiveSecondsAndItsFloorIsProvisional()
+    public void FirstFixWithoutFloorEvidenceIsProvisional()
     {
-        var f = Started(IndoorFloorFusion.FirstFixWaitS);
+        var f = Started();
         Pressure(f.Session, 0f, 15f);
-        f.Session.Tick(4.9f);
-        Assert.AreEqual(0, f.Requests);
-        f.Session.Tick(0.2f);
-        Assert.AreEqual(1, f.Requests);
-        Assert.AreEqual((0, (Vector3?)null), Hint(f.Session));
         Pin(f.Session, 2);
         Assert.IsTrue(f.Session.Fusion.Provisional);
         Assert.AreEqual(2, f.Session.CurrentFloor(CameraOn(2), VecFloors));

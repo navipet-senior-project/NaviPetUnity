@@ -229,8 +229,7 @@ namespace IndoorAr
                 return;
             }
             if (!Application.isEditor && ArSessionLifecycle.LoaderActive) ArXrInputProbe.Probe();
-            var signWaitS = signLocalization && (_mlKitOcr != null || _iosOcr != null) ? IndoorFloorFusion.FirstFixWaitS : 0f;
-            _session = new IndoorArSession(request, _localizer.MapCode, signWaitS,
+            _session = new IndoorArSession(request, _localizer.MapCode,
                 failureHoldS: Application.isEditor ? 0f : IndoorArSession.FailureHoldS);
             if (_session.State == IndoorArState.Done) return; // MAP_MISMATCH, delivered in Update
             _session.PressureSamplingStopped += StopPressureSampling;

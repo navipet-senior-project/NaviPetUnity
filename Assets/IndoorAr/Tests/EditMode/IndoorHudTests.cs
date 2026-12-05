@@ -120,11 +120,9 @@ namespace IndoorAr.Tests
         {
             var request = new IndoorArRequest { mapCode = "VEC", frame = IndoorArContract.Frame };
             double now = 0;
-            var session = new IndoorArSession(request, "VEC", firstFixWaitS: 5f) { PressureClock = () => now };
+            var session = new IndoorArSession(request, "VEC") { PressureClock = () => now };
             session.OnArSupport(true);
             session.OnAuthenticated();
-            var prompt = LiveDoorHud.Compose(new IndoorGuidanceFrame(session, Vector3.zero, Vector3.forward, 0f));
-            Assert.AreEqual(LiveDoorHud.LookAtSignsTitle, prompt.Title);
             session.OnSignFloor(3);
             var fromSign = LiveDoorHud.Compose(new IndoorGuidanceFrame(session, Vector3.zero, Vector3.forward, 0f));
             Assert.AreEqual(3, fromSign.CurrentFloor);
@@ -181,7 +179,6 @@ namespace IndoorAr.Tests
                 { IndoorHudPreview.Arrival, IndoorHudState.Arrived },
                 { IndoorHudPreview.FloorChanged, IndoorHudState.Straight },
                 { IndoorHudPreview.ChangingFloors, IndoorHudState.Straight },
-                { IndoorHudPreview.LookAtSigns, IndoorHudState.Scanning },
             };
             foreach (IndoorHudPreview preview in System.Enum.GetValues(typeof(IndoorHudPreview)))
             {
@@ -210,7 +207,6 @@ namespace IndoorAr.Tests
                 { IndoorHudPreview.Arrival, "You've arrived" },
                 { IndoorHudPreview.FloorChanged, "VEC 119 is ahead" },
                 { IndoorHudPreview.ChangingFloors, "VEC 119 is on Floor 1" },
-                { IndoorHudPreview.LookAtSigns, LiveDoorHud.LookAtSignsTitle },
             };
             var cameraObject = new GameObject("Camera", typeof(Camera));
             var root = new GameObject("HUD");

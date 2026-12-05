@@ -31,18 +31,12 @@ namespace IndoorAr
         bool _noPose;
         float? _confidence;
         float _arrivalDistance;
-        readonly float _firstFixWaitS;
-        // Time left before the first request goes out unhinted; 0 when not waiting for a sign.
-        float _signWaitS;
         bool _pressureStopped;
 
-        /// <param name="firstFixWaitS">How long the first request waits for a sign; 0 without OCR.</param>
         /// <param name="failureHoldS">Time to show a terminal failure card before delivering the result.</param>
-        public IndoorArSession(IndoorArRequest request, string buildMapCode,
-            float firstFixWaitS = 0f, float failureHoldS = 0f)
+        public IndoorArSession(IndoorArRequest request, string buildMapCode, float failureHoldS = 0f)
         {
             Request = request;
-            _firstFixWaitS = firstFixWaitS;
             _failureHoldS = failureHoldS;
             if (!IndoorArContract.CheckMap(request, buildMapCode)) FinishError(IndoorArContract.MapMismatch);
         }
@@ -77,8 +71,6 @@ namespace IndoorAr
             SignRoom != null && Fusion.SignFloor == SignRoom.Floor && Fusion.SignValid(PressureClock()) ? SignRoom : null;
         /// <summary>On-device floor evidence: signs, barometer, provisional pose fix.</summary>
         internal IndoorFloorFusion Fusion { get; } = new IndoorFloorFusion();
-        /// <summary>True while the first request waits for a sign (the HUD asks the user to look at room signs).</summary>
-        internal bool AwaitingSign => _signWaitS > 0f;
         internal int EvidenceFloor => Fusion.Floor(PressureClock());
         /// <summary>Up or Down while pressure is moving between floors.</summary>
         internal IndoorFloorTrend FloorTrend => Fusion.Trend(PressureClock());
@@ -213,17 +205,14 @@ namespace IndoorAr
 
         /// <summary>
         /// A confirmed floor read from a sign, the top-ranked floor evidence. positionInMap is the directory room's
-        /// position in the MapSet frame (null for a room outside the directory). Releases a first request waiting
-        /// for a sign. A pinned pose on another floor is the caller's to reject (see PoseConflictsWithSign).
+        /// position in the MapSet frame (null for a room outside the directory). A pinned pose on another floor
+        /// is the caller's to reject (see PoseConflictsWithSign).
         /// </summary>
         public void OnSignFloor(int floor, Vector3? positionInMap = null)
         {
             if (State is IndoorArState.Done or IndoorArState.Arrived
                 || floor is < IndoorFloorFusion.MinFloor or > IndoorFloorFusion.MaxFloor) return;
             Fusion.OnSign(floor, positionInMap, PressureClock());
-            if (!AwaitingSign) return;
-            _signWaitS = 0f;
-            LocalizeRequested?.Invoke();
         }
 
         public void OnSignConfirmed(IndoorRoomLandmark room)
@@ -313,14 +302,6 @@ namespace IndoorAr
                 return;
             }
             if (State != IndoorArState.Localizing || ElevatorExitOffline) return;
-            if (AwaitingSign)
-            {
-                _signWaitS -= dt;
-                if (AwaitingSign) return;
-                _signWaitS = 0f;
-                LocalizeRequested?.Invoke();
-                return;
-            }
             _localizingS += dt;
             if (_localizingS < (_retried ? LocalizeTimeoutS : _retryAtS)) return;
             if (_retried)
@@ -386,12 +367,6 @@ namespace IndoorAr
         {
             State = IndoorArState.Localizing;
             ResetLocalizationRetry();
-            // First fix: give a sign up to firstFixWaitS so the first request can be hinted.
-            if (_firstFixWaitS > 0f && Queries == 0 && !WasPinned && Fusion.Floor(PressureClock()) <= 0)
-            {
-                _signWaitS = _firstFixWaitS;
-                return;
-            }
             LocalizeRequested?.Invoke();
         }
 
