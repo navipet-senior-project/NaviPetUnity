@@ -80,6 +80,8 @@ namespace IndoorAr
         IndoorStairsLeg _stairs;
         IndoorRoutePlan _plan;
         readonly IndoorFloorRefinement _floorRefinement = new IndoorFloorRefinement();
+        // Keep the snap within one step of the lobby marker to limit the map shift.
+        const float ElevatorExitSnapRadiusM = 1.1f;
         bool _elevatorExitPending;
         bool _automaticExitRequestOutstanding;
         // AR tracking dropped while the elevator leg awaited its exit: the heading is unknown until a fresh pose.
@@ -287,6 +289,7 @@ namespace IndoorAr
             if (!tracking && _plan?.ElevatorLeg is { AwaitingExit: true }
                 && (_elevatorSawPressureTravel || _session.FloorTrend != IndoorFloorTrend.None))
                 _elevatorTrackingLost = true;
+            if (tracking) TryAutoSnapElevatorExit();
             if (_session.State == IndoorArState.Localizing
                 && (_localizeWhenTracking && tracking
                     || _elevatorExitPending && _session.ElevatorExitOffline == NetworkReachable()
@@ -780,7 +783,7 @@ namespace IndoorAr
                 return;
             }
             var cameraInMap = CameraInMap();
-            var route = Route(cameraInMap);
+            var route = Route(ref cameraInMap);
             if (_session.State == IndoorArState.Pinned) NoteFloor(cameraInMap.y);
             var pathVisible = _hud.AdvancePathVisibility(FrameDeltaS());
             var currentFloor = _session.State == IndoorArState.Pinned || _session.State == IndoorArState.Arrived
@@ -827,7 +830,7 @@ namespace IndoorAr
         int ElevatorBarometerFloor(IndoorFloorTrend trend)
         {
             if (_plan.ElevatorLeg is not { AwaitingExit: true } elevator) return 0;
-            var floor = _session.Fusion.SettledBarometerFloor(_session.PressureClock());
+            var floor = _session.SettledBarometerFloor;
             // Slow pressure drift can mimic a settled storey change without a travel trend.
             _elevatorSawPressureTravel = floor != elevator.From
                 && (_elevatorSawPressureTravel || trend != IndoorFloorTrend.None);
@@ -870,12 +873,18 @@ namespace IndoorAr
             _elevatorSawPressureTravel = false;
         }
 
-        Vector3[] Route(Vector3 cameraInMap)
+        Vector3[] Route(ref Vector3 cameraInMap)
         {
             var planned = _plan.StartFloor > 0;
             var tracking = ARSession.state == ARSessionState.SessionTracking;
             _plan.Update(_session, cameraInMap, tracking);
             if (_plan.StairLandingDiagnostic is { } landingDiagnostic) Diag(landingDiagnostic);
+            if (_plan.StairExitReady)
+            {
+                SnapFloorExit(_plan.StairLandingFloor, automatic: true);
+                cameraInMap = CameraInMap();
+                _plan.Update(_session, cameraInMap, tracking);
+            }
             var trackedFloor = _session.State == IndoorArState.Pinned && tracking
                 ? _session.PoseFloor(cameraInMap.y, _floorHeights) : 0;
             _floorArrival.Observe(_plan.StartFloor, trackedFloor, _plan.IsArrivalHallway(trackedFloor),
@@ -1083,33 +1092,62 @@ namespace IndoorAr
             ? _plan.ElevatorLeg is { AwaitingExit: true } elevator ? elevator.To : _plan.PendingStairLandingFloor
             : 0;
 
+        void TryAutoSnapElevatorExit()
+        {
+            if (_plan?.ElevatorLeg is not { AwaitingExit: true } elevator || _elevatorTrackingLost
+                || !(_session.State == IndoorArState.Pinned || _elevatorExitPending && _session.State == IndoorArState.Localizing))
+                return;
+
+            var camera = CameraInMap();
+            if (_session.PoseFloor(camera.y, _floorHeights) != elevator.To
+                || !_session.BarometerAgreesWith(elevator.To)) return;
+
+            var exit = elevator.ExitMarker;
+            var offset = new Vector2(camera.x - exit.x, camera.z - exit.z);
+            // The exit lobby is on the walk grid. A pose in the car can be nearby without being on it.
+            if (offset.sqrMagnitude > ElevatorExitSnapRadiusM * ElevatorExitSnapRadiusM
+                || !Grid(elevator.To).LineIsClear(camera, exit)) return;
+
+            SnapFloorExit(elevator.To, automatic: true);
+        }
+
         // "I'm on Floor X": show the exit route while a fresh pose refines it.
         void OnHudFloorConfirmation()
         {
             var targetFloor = FloorConfirmationTarget;
             if (targetFloor == 0) return;
+            SnapFloorExit(targetFloor, automatic: false);
+            UpdateHud();
+            TickFloorRefinement(ARSession.state == ARSessionState.SessionTracking);
+        }
+
+        void SnapFloorExit(int targetFloor, bool automatic)
+        {
             var elevator = _plan.ElevatorLeg;
             var stairs = elevator == null;
             var exit = elevator?.ExitMarker ?? _plan.StairsRoute.Points[^1];
             if (stairs) _plan.ConfirmStairLanding();
             else
             {
-                var barometer = _session.Fusion.SettledBarometerFloor(_session.PressureClock());
-                if (barometer > 0 && barometer != targetFloor)
-                    Debug.Log($"[IndoorAr] elevator exit tap floor={targetFloor} barometer={barometer}");
+                if (!automatic)
+                {
+                    var barometer = _session.SettledBarometerFloor;
+                    if (barometer > 0 && barometer != targetFloor)
+                        Debug.Log($"[IndoorAr] elevator exit tap floor={targetFloor} barometer={barometer}");
+                }
                 elevator.ConfirmExit();
             }
             if (_session.State == IndoorArState.Localizing || _floorRefinement.Active)
             {
-                // A request started before this tap may carry a different hint.
+                // A request already in flight may carry a different hint.
                 _localizer.DropQueuedFallback();
                 ClearElevatorExitRefinement();
             }
             _elevatorExitPending = false;
             var now = RouteClock();
-            _session.OnUserFloorConfirmation(targetFloor);
+            if (!automatic || !stairs) _session.OnFloorConfirmation(targetFloor, automatic ? exit : null);
             _conflictingPlate = default;
-            _pinnedFor = Mathf.Max(_pinnedFor, LiveDoorHud.LocationFoundHoldS); // the user knows where they are
+            _pinnedFor = Mathf.Max(_pinnedFor, LiveDoorHud.LocationFoundHoldS);
             // A pose on a flight cannot give an eye height relative to a floor.
             var cameraInMap = CameraInMap();
             var poseFloor = _session.PoseFloor(cameraInMap.y, _floorHeights);
@@ -1123,10 +1161,8 @@ namespace IndoorAr
             map.position += arCamera.transform.position - map.TransformPoint(new Vector3(exit.x, exitY + eye, exit.z));
             _floorRefinement.Begin(targetFloor, floorY, exit, stairs, map.worldToLocalMatrix, map.rotation, now);
             Diag(IndoorArDiagnostics.FloorTapLine(stairs ? IndoorRoutePlan.Stairs : IndoorRoutePlan.Elevator,
-                Vector3.Distance(wasPosition, map.position), Quaternion.Angle(wasRotation, map.rotation)));
+                Vector3.Distance(wasPosition, map.position), Quaternion.Angle(wasRotation, map.rotation), automatic));
             _acceptedPoseFloor = targetFloor;
-            UpdateHud();
-            TickFloorRefinement(ARSession.state == ARSessionState.SessionTracking);
         }
 
         Vector3 CameraInMap() => _localizer.MapSpace.InverseTransformPoint(arCamera.transform.position);

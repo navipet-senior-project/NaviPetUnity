@@ -29,6 +29,8 @@ namespace IndoorAr
         Vector3? _stairsEntry, _elevatorEntry;
         Vector3 _distanceFrom;
         bool _routeTried;
+        bool _stairExitSnapped;
+        bool _stairExitPressureConflict;
         Vector3[] _lastStairPoints;
         Vector3 _lastStairCamera;
         IndoorRouteProgress _lastStairProgress;
@@ -62,9 +64,11 @@ namespace IndoorAr
         internal bool UsingStairs(Vector3 camera) => _pickerStairs != null && IndoorRouteProgress.Stairs(_pickerStairs, camera).OnStairs;
         internal IndoorRouteProgress StairProgress { get; private set; }
         internal int StairLandingFloor { get; private set; }
+        internal bool StairExitReady { get; private set; }
         internal string StairLandingDiagnostic { get; private set; }
         internal int PendingStairLandingFloor =>
-            StairProgress.OnStairs && StairLandingFloor != _destinationFloor ? _destinationFloor : 0;
+            (StairProgress.OnStairs || StairLandingFloor > 0 && StairLandingFloor == _destinationFloor && !_stairExitSnapped)
+                ? _destinationFloor : 0;
         public IndoorStairsLeg.Route StairsRoute { get; private set; }
         public IndoorElevatorLeg ElevatorLeg { get; private set; }
         /// <summary>Directory marker of the stairs or elevator the plan leads to.</summary>
@@ -72,7 +76,11 @@ namespace IndoorAr
         // Test seam: the same-floor hallway leg.
         internal Vector3[] Hallway { get; set; }
 
-        internal void ConfirmStairLanding() => StairLandingFloor = _destinationFloor;
+        internal void ConfirmStairLanding()
+        {
+            StairLandingFloor = _destinationFloor;
+            _stairExitSnapped = true;
+        }
 
         public void Reset()
         {
@@ -81,6 +89,9 @@ namespace IndoorAr
             _stairsEntry = _elevatorEntry = null;
             StairProgress = default;
             StairLandingFloor = 0;
+            _stairExitSnapped = false;
+            _stairExitPressureConflict = false;
+            StairExitReady = false;
             StairLandingDiagnostic = null;
             _lastStairPoints = null;
             _lastStairProgress = default;
@@ -108,6 +119,7 @@ namespace IndoorAr
             FloorUnknown = false;
             WrongFloor = false;
             StairLandingDiagnostic = null;
+            StairExitReady = false;
             if (session.State != IndoorArState.Pinned || session.Request.LocalizeOnly) return null;
 
             var trackingStairs = tracking && StairsRoute.Points != null;
@@ -130,13 +142,19 @@ namespace IndoorAr
                     floor = _destinationFloor;
                     landing = destinationLanding;
                 }
+                var atExit = onLanding && floor == _destinationFloor;
+                var barometerAgrees = !atExit || _stairExitSnapped || session.BarometerAgreesWith(floor);
                 if (onLanding && floor != currentFloor)
                 {
+                    // Keep any disagreement from before the landing fix re-anchors pressure.
+                    _stairExitPressureConflict = !barometerAgrees;
                     currentFloor = StairLandingFloor = floor;
                     session.OnStairLanding(floor, landing);
                     StairLandingDiagnostic = IndoorArDiagnostics.StairLandingLine(floor, StairsRoute.Stairwell,
                         cameraInMap.y - IndoorRouteProgress.EyeHeightM - landing.y);
                 }
+                StairExitReady = atExit && !_stairExitSnapped && !_stairExitPressureConflict && barometerAgrees
+                    && poseFloor == floor && !StairProgressAt(cameraInMap).OnStairs;
             }
             else currentFloor = session.CurrentFloor(cameraInMap.y, _floorHeights);
             if (tracking && currentFloor == StartFloor && (cameraInMap - _distanceFrom).sqrMagnitude >= RerouteM * RerouteM)

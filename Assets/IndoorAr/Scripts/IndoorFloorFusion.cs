@@ -59,7 +59,7 @@ namespace IndoorAr
             UserFloor = floor is >= MinFloor and <= MaxFloor;
         }
 
-        internal void OnStairLanding(int floor, Vector3 positionInMap, double nowS)
+        internal void OnConnectorLanding(int floor, Vector3 positionInMap, double nowS)
         {
             OnSign(floor, positionInMap, nowS);
             LandingFix = true;

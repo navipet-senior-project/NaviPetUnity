@@ -219,9 +219,9 @@ namespace IndoorAr
         public static string RouteStairwellLine(string stairwell, string reason) =>
             $"[IndoorAr] route stairwell={Token(stairwell)} reason={Token(reason)}";
 
-        /// <summary>How far a floor tap moved and turned the map: a delta, not a position.</summary>
-        public static string FloorTapLine(string kind, float shiftM, float turnDeg) =>
-            $"[IndoorAr] floor tap kind={Token(kind)} shiftM={Number(shiftM, "0.00")} turnDeg={Number(turnDeg, "0.0")}";
+        /// <summary>Map translation and rotation from a floor snap.</summary>
+        public static string FloorTapLine(string kind, float shiftM, float turnDeg, bool automatic = false) =>
+            $"[IndoorAr] floor {(automatic ? "auto-snap" : "tap")} kind={Token(kind)} shiftM={Number(shiftM, "0.00")} turnDeg={Number(turnDeg, "0.0")}";
 
         /// <summary>Refinement outcome and deltas from the floor tap. Failed requests may have no pose.</summary>
         public static string RefinementResultLine(bool accepted, float? confidence, float? shiftM, float? turnDeg, int attempt) =>

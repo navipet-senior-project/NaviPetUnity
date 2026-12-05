@@ -72,6 +72,13 @@ namespace IndoorAr
         /// <summary>On-device floor evidence: signs, barometer, provisional pose fix.</summary>
         internal IndoorFloorFusion Fusion { get; } = new IndoorFloorFusion();
         internal int EvidenceFloor => Fusion.Floor(PressureClock());
+        internal int SettledBarometerFloor => Fusion.SettledBarometerFloor(PressureClock());
+        internal bool BarometerAgreesWith(int floor)
+        {
+            var measured = SettledBarometerFloor;
+            return measured == 0 || measured == floor;
+        }
+
         /// <summary>Up or Down while pressure is moving between floors.</summary>
         internal IndoorFloorTrend FloorTrend => Fusion.Trend(PressureClock());
         /// <summary>
@@ -180,7 +187,7 @@ namespace IndoorAr
         }
 
         internal void OnStairLanding(int floor, Vector3 positionInMap) =>
-            Fusion.OnStairLanding(floor, positionInMap, PressureClock());
+            Fusion.OnConnectorLanding(floor, positionInMap, PressureClock());
 
         /// <summary>
         /// One reading from the device barometer (hPa). Compare using current time so a late reading
@@ -259,11 +266,12 @@ namespace IndoorAr
             if (State == IndoorArState.Pinned) StartLocalizing();
         }
 
-        /// <summary>"I'm on Floor X" supplies a floor fix and keeps guidance pinned during refinement.</summary>
-        internal void OnUserFloorConfirmation(int floor)
+        /// <summary>A floor confirmation keeps guidance pinned during refinement.</summary>
+        internal void OnFloorConfirmation(int floor, Vector3? automaticLanding)
         {
             if (State is not (IndoorArState.Pinned or IndoorArState.Localizing)) return;
-            Fusion.OnUserFloor(floor, PressureClock());
+            if (automaticLanding is { } landing) Fusion.OnConnectorLanding(floor, landing, PressureClock());
+            else Fusion.OnUserFloor(floor, PressureClock());
             State = IndoorArState.Pinned;
             ElevatorExitOffline = false;
             LocalizationFailed = false;
