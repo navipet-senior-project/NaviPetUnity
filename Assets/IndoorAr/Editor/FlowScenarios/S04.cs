@@ -31,6 +31,7 @@ namespace IndoorAr.Editor.FlowScenarios
                 State = IndoorArState.Localizing, NotTitle = "Couldn't find your position",
                 NoButtons = new[] { "Try again" }, RouteLine = false,
             }.And("new localization attempts", "1", d => (d.Localizer.AttemptCount - attempts).ToString()));
+            yield return Plate("VEC120");
             yield return LocalizeOn(1);
             yield return Advance(LiveDoorHud.LocationFoundHoldS + .1f);
             yield return TurnToRoute();

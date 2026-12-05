@@ -127,6 +127,7 @@ namespace IndoorPet
                 wave |= _output.Wave;
             }
 
+            _hud.ConnectorPicked = _output.ConnectorChoice != null;
             if (_output.ConnectorChoice is { } choice && choice != oldChoice && _view.FloorChange != null
                 && choice != _view.FloorChange && !_awaitingSwitch)
             {
@@ -218,12 +219,18 @@ namespace IndoorPet
             return _shark.HitCollider.Raycast(ray, out _, _camera.farClipPlane);
         }
 
-        float BottomClearance()
+        float BottomClearance() => BottomClearance(_view, _output.ShowPick);
+
+        public static float BottomClearance(IndoorHudView view, bool showPick)
         {
-            if (_view.State == IndoorHudState.Arrived) return 532f;
-            if (_view.State == IndoorHudState.NotFound) return _view.ShowRetry ? 448f : 314f;
-            if (_output.ShowPick || _view.SwitchConnectorLabel != null || _view.ElevatorExitLabel != null) return 316f;
-            return 196f;
+            var clearance = view.State switch
+            {
+                IndoorHudState.Arrived => 532f,
+                IndoorHudState.NotFound => view.ShowRetry ? 448f : 314f,
+                _ => showPick ? 316f : 196f,
+            };
+            // 40 px gap so the bubble tail never touches a floor or connector button.
+            return Mathf.Max(clearance, view.ConnectorButtonsTop + 40f);
         }
 
         void EnsurePresentation()
@@ -278,6 +285,7 @@ namespace IndoorPet
                 StairsM = view.StairsApproachM,
                 ElevatorM = view.ElevatorApproachM,
                 StepFree = view.StepFree,
+                ConnectorUsed = view.ConnectorUsed,
             };
         }
     }

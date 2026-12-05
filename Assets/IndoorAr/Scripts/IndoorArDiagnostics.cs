@@ -107,12 +107,27 @@ namespace IndoorAr
             var height = cameraY - floorY;
             if (height < 0f) return "below";
             if (height >= 4f) return "4.0-up";
-            var low = Mathf.Floor(height / .5f) * .5f;
-            return Number(low, "0.0") + "-" + Number(low + .5f, "0.0");
+            return HalfMeterBucket(height);
         }
 
-        public static string FloorChangeLine(int from, int to, string eyeBucket) =>
-            $"[IndoorAr] floor change from={FloorName(from)} to={FloorName(to)} eyeM={Token(eyeBucket)}";
+        static string HalfMeterBucket(float meters)
+        {
+            // Half-metre precision keeps height diagnostics coarse.
+            const float bucketSizeM = .5f;
+            var low = Mathf.Floor(meters / bucketSizeM) * bucketSizeM;
+            return Number(low, "0.0") + "-" + Number(low + bucketSizeM, "0.0");
+        }
+
+        public static string FloorChangeLine(int from, int to, string eyeBucket, string source) =>
+            $"[IndoorAr] floor change from={FloorName(from)} to={FloorName(to)} eyeM={Token(eyeBucket)} source={Token(source)}";
+
+        internal static string StairLandingLine(int floor, string stairwell, float verticalMissM)
+        {
+            var bucket = HalfMeterBucket(Mathf.Abs(verticalMissM));
+            // Sign kept apart from the bucket: the low-drift landing match only covers misses below the landing.
+            var side = verticalMissM < 0f ? "below" : "above";
+            return $"[IndoorAr] stair landing floor={FloorName(floor)} stairwell={Token(stairwell)} missM={bucket} side={side}";
+        }
 
         // ---- DX7: localization result --------------------------------------------------------------------------
 
@@ -145,6 +160,9 @@ namespace IndoorAr
         /// <summary>A first pose below the start-up confidence floor. The session stays localizing and retries.</summary>
         public static string StartPoseRejectedLine(float? confidence) =>
             $"[IndoorAr] start pose rejected confidence={(confidence.HasValue ? Number(confidence.Value, "0.00") : "unknown")}";
+
+        internal static string StartPoseHeldLine(int floor, float? confidence) =>
+            $"[IndoorAr] start pose held floor={FloorName(floor)} confidence={(confidence.HasValue ? Number(confidence.Value, "0.00") : "unknown")}";
 
         // ---- DX4: Limited tracking episodes --------------------------------------------------------------------
 
@@ -212,9 +230,9 @@ namespace IndoorAr
         public static string RouteStairwellLine(string stairwell, string reason) =>
             $"[IndoorAr] route stairwell={Token(stairwell)} reason={Token(reason)}";
 
-        /// <summary>How far a floor tap moved and turned the map: a delta, not a position.</summary>
-        public static string FloorTapLine(string kind, float shiftM, float turnDeg) =>
-            $"[IndoorAr] floor tap kind={Token(kind)} shiftM={Number(shiftM, "0.00")} turnDeg={Number(turnDeg, "0.0")}";
+        /// <summary>Map translation and rotation from a floor snap.</summary>
+        public static string FloorTapLine(string kind, float shiftM, float turnDeg, bool automatic = false) =>
+            $"[IndoorAr] floor {(automatic ? "auto-snap" : "tap")} kind={Token(kind)} shiftM={Number(shiftM, "0.00")} turnDeg={Number(turnDeg, "0.0")}";
 
         /// <summary>Refinement outcome and deltas from the floor tap. Failed requests may have no pose.</summary>
         public static string RefinementResultLine(bool accepted, float? confidence, float? shiftM, float? turnDeg, int attempt) =>

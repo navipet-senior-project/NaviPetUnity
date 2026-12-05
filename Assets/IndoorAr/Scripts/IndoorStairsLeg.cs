@@ -8,6 +8,8 @@ namespace IndoorAr
     public sealed class IndoorStairsLeg
     {
         const float LandingHeightToleranceM = .5f;
+        // Dec 5 walks: ARKit height drifted 0.5-1.0 m low in the stairwell; a storey is ~4 m, so 1.1 m can't reach floor 2.
+        const float MaxLowLandingMissM = 1.1f;
 
         [Serializable]
         public sealed class Span
@@ -81,7 +83,13 @@ namespace IndoorAr
 
         static bool AtLanding(Vector3 feet, Vector3 landing) =>
             Mathf.Abs(feet.y - landing.y) <= LandingHeightToleranceM
-            && new Vector2(feet.x - landing.x, feet.z - landing.z).sqrMagnitude
+            && WithinLandingReach(feet, landing);
+
+        internal static bool WithinLowLandingDrift(float cameraY, float landingY) =>
+            landingY - (cameraY - IndoorRouteProgress.EyeHeightM) is > 0f and <= MaxLowLandingMissM;
+
+        internal static bool WithinLandingReach(Vector3 position, Vector3 landing) =>
+            new Vector2(position.x - landing.x, position.z - landing.z).sqrMagnitude
                 <= IndoorRouteProgress.StairReachM * IndoorRouteProgress.StairReachM;
 
         public bool TryGetPoints(string stairwell, int from, int to, out Vector3[] points)

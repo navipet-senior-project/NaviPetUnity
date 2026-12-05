@@ -25,7 +25,12 @@ namespace IndoorAr
         readonly IndoorConnectorPreference _preference;
         readonly IndoorArPath.OffRouteTracker _offRoute = new IndoorArPath.OffRouteTracker();
         Vector3 _routeFrom;
+        Vector3[] _pickerStairs;
+        Vector3? _stairsEntry, _elevatorEntry;
+        Vector3 _distanceFrom;
         bool _routeTried;
+        bool _stairExitSnapped;
+        bool _stairExitPressureConflict;
         Vector3[] _lastStairPoints;
         Vector3 _lastStairCamera;
         IndoorRouteProgress _lastStairProgress;
@@ -56,10 +61,21 @@ namespace IndoorAr
         public string FloorChange { get; private set; }
         public float StairsApproachM { get; private set; } = float.NaN;
         public float ElevatorApproachM { get; private set; } = float.NaN;
+        // About one car depth plus the lobby step: close enough that a pressure trend there is the ride itself.
+        const float ElevatorReachM = 3f;
+        internal bool AtElevator(Vector3 camera) => _elevatorEntry is { } entry
+            && new Vector2(camera.x - entry.x, camera.z - entry.z).sqrMagnitude <= ElevatorReachM * ElevatorReachM;
+        internal bool UsingStairs(Vector3 camera) => _pickerStairs != null && IndoorRouteProgress.Stairs(_pickerStairs, camera).OnStairs;
         internal IndoorRouteProgress StairProgress { get; private set; }
         internal int StairLandingFloor { get; private set; }
-        internal int PendingStairLandingFloor =>
-            StairProgress.OnStairs && StairLandingFloor != _destinationFloor ? _destinationFloor : 0;
+        internal bool StairExitReady { get; private set; }
+        internal string StairLandingDiagnostic { get; private set; }
+        internal int PendingStairLandingFloor(Vector3 camera)
+        {
+            if (StairProgress.OnStairs && StairProgressAt(camera).OnStairs) return _destinationFloor;
+            return !_stairExitSnapped && StairLandingFloor == _destinationFloor && StairsRoute.Points is { } points
+                && IndoorStairsLeg.WithinLandingReach(camera, points[^1]) ? _destinationFloor : 0;
+        }
         public IndoorStairsLeg.Route StairsRoute { get; private set; }
         public IndoorElevatorLeg ElevatorLeg { get; private set; }
         /// <summary>Directory marker of the stairs or elevator the plan leads to.</summary>
@@ -67,13 +83,23 @@ namespace IndoorAr
         // Test seam: the same-floor hallway leg.
         internal Vector3[] Hallway { get; set; }
 
-        internal void ConfirmStairLanding() => StairLandingFloor = _destinationFloor;
+        internal void ConfirmStairLanding()
+        {
+            StairLandingFloor = _destinationFloor;
+            _stairExitSnapped = true;
+        }
 
         public void Reset()
         {
             StairsRoute = default;
+            _pickerStairs = null;
+            _stairsEntry = _elevatorEntry = null;
             StairProgress = default;
             StairLandingFloor = 0;
+            _stairExitSnapped = false;
+            _stairExitPressureConflict = false;
+            StairExitReady = false;
+            StairLandingDiagnostic = null;
             _lastStairPoints = null;
             _lastStairProgress = default;
             Route = null;
@@ -90,35 +116,73 @@ namespace IndoorAr
 
         /// <summary>Plans if still needed, then returns the leg to show for this pose (also kept in <see cref="Route"/>).</summary>
         public Vector3[] Update(IndoorArSession session, Vector3 cameraInMap, bool tracking = true) =>
-            Update(session, cameraInMap, tracking, reportUnavailable: true);
+            Update(session, cameraInMap, tracking, connectorPicked: false);
 
-        Vector3[] Update(IndoorArSession session, Vector3 cameraInMap, bool tracking, bool reportUnavailable)
+        internal Vector3[] Update(IndoorArSession session, Vector3 cameraInMap, bool tracking, bool connectorPicked,
+            bool reportUnavailable = true)
         {
             Route = null;
             StairProgress = default;
             FloorChange = null;
             FloorUnknown = false;
             WrongFloor = false;
+            StairLandingDiagnostic = null;
+            StairExitReady = false;
             if (session.State != IndoorArState.Pinned || session.Request.LocalizeOnly) return null;
 
             var trackingStairs = tracking && StairsRoute.Points != null;
             var onLanding = false;
+            var withinDestinationDrift = false;
+            var poseFloor = 0;
             int currentFloor;
             if (trackingStairs)
             {
                 currentFloor = StairLandingFloor > 0 ? StairLandingFloor : StartFloor;
                 onLanding = _stairs.TryMatchLanding(StairsRoute.Stairwell, cameraInMap, out var floor, out var landing);
+                poseFloor = session.PoseFloor(cameraInMap.y, _floorHeights);
+                var destinationLanding = StairsRoute.Points[^1];
+                // Allow low drift at the destination when pose height does not identify a different floor.
+                withinDestinationDrift = (poseFloor <= 0 || poseFloor == _destinationFloor)
+                    && IndoorStairsLeg.WithinLowLandingDrift(cameraInMap.y, destinationLanding.y);
+                if (!onLanding && withinDestinationDrift && IndoorStairsLeg.WithinLandingReach(cameraInMap, destinationLanding))
+                {
+                    onLanding = true;
+                    floor = _destinationFloor;
+                    landing = destinationLanding;
+                }
+                var atExit = onLanding && floor == _destinationFloor;
+                var pressureConflict = atExit && !_stairExitSnapped && session.ConnectorPressureConflictsWith(floor);
                 if (onLanding && floor != currentFloor)
                 {
+                    // Keep any disagreement from before the landing fix re-anchors pressure.
+                    _stairExitPressureConflict = pressureConflict;
                     currentFloor = StairLandingFloor = floor;
                     session.OnStairLanding(floor, landing);
+                    StairLandingDiagnostic = IndoorArDiagnostics.StairLandingLine(floor, StairsRoute.Stairwell,
+                        cameraInMap.y - IndoorRouteProgress.EyeHeightM - landing.y);
                 }
+                StairExitReady = atExit && !_stairExitSnapped && !_stairExitPressureConflict && !pressureConflict
+                    && (poseFloor == floor || withinDestinationDrift) && !StairProgressAt(cameraInMap).OnStairs;
             }
             else currentFloor = session.CurrentFloor(cameraInMap.y, _floorHeights);
             var floorChanged = currentFloor != Floor;
             Floor = currentFloor;
             WrongFloor = session.IsWrongFloor(currentFloor);
             FloorUnknown = currentFloor == 0;
+
+            if (tracking && WrongFloor && currentFloor == StartFloor
+                && !connectorPicked && _preference == IndoorConnectorPreference.Automatic
+                && _stairsEntry is { } stairsEntry && _elevatorEntry is { } elevatorEntry
+                && (cameraInMap - _distanceFrom).sqrMagnitude >= RerouteM * RerouteM
+                && !UsingStairs(cameraInMap) && !(AtElevator(cameraInMap) && session.FloorTrend != IndoorFloorTrend.None))
+            {
+                var approachGrid = _grids[currentFloor];
+                if (approachGrid.TryCentredRoute(cameraInMap, stairsEntry, out var stairsPath))
+                    StairsApproachM = IndoorWalkGrid.LengthM(stairsPath);
+                if (approachGrid.TryCentredRoute(cameraInMap, elevatorEntry, out var elevatorPath))
+                    ElevatorApproachM = IndoorWalkGrid.LengthM(elevatorPath);
+                _distanceFrom = cameraInMap;
+            }
 
             if (StartFloor == 0 && currentFloor > 0)
             {
@@ -136,7 +200,10 @@ namespace IndoorAr
                 return Route = StairsRoute.Points;
             }
 
-            if (trackingStairs && !onLanding && session.PoseFloor(cameraInMap.y, _floorHeights) != currentFloor)
+            // Keep the exit route through the same low drift after the user walks beyond landing reach.
+            if (trackingStairs && !onLanding && poseFloor != currentFloor
+                && !(StairLandingFloor == _destinationFloor && withinDestinationDrift
+                    && session.CurrentFloor(cameraInMap.y, _floorHeights) == _destinationFloor))
                 return null;
             var grid = _grids.GetValueOrDefault(currentFloor);
             if (grid == null || !grid.TryApproach(cameraInMap, out _)) return null;
@@ -174,7 +241,7 @@ namespace IndoorAr
             out IndoorRoutePlan candidate)
         {
             candidate = new IndoorRoutePlan(_stairs, _grids, _floorHeights, session.Request.floor, _directory, preference);
-            return candidate.Update(session, camera, tracking: true, reportUnavailable: false) != null;
+            return candidate.Update(session, camera, tracking: true, connectorPicked: false, reportUnavailable: false) != null;
         }
 
         internal IndoorRoutePlan ReplanAfterDrift(IndoorArSession session, Vector3 camera, bool trackingOnFloor, double now)
@@ -239,6 +306,10 @@ namespace IndoorAr
             var stepFree = session.Request.stepFree;
             var hasStairs = !stepFree && _stairs != null && _stairs.TryPlan(here, _destinationFloor, cameraInMap,
                 destination, hereGrid, DestinationGrid, out stairs);
+            _pickerStairs = hasStairs ? stairs.Points : null;
+            _stairsEntry = hasStairs ? stairs.Points[0] : (Vector3?)null;
+            _elevatorEntry = elevator != null ? elevator.EntryMarker : (Vector3?)null;
+            _distanceFrom = cameraInMap;
             StairsApproachM = hasStairs ? IndoorWalkGrid.LengthM(stairs.Approach) : float.NaN;
             ElevatorApproachM = elevator != null ? IndoorWalkGrid.LengthM(elevator.Approach) : float.NaN;
 

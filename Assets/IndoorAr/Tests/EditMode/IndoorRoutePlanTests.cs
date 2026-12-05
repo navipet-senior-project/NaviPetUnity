@@ -152,6 +152,41 @@ public class IndoorRoutePlanTests
         Assert.AreEqual(plan.StairsApproachM, view.StairsApproachM);
     }
 
+    [TestCase(IndoorConnectorPreference.Automatic, true, true)]
+    [TestCase(IndoorConnectorPreference.Stairs, true, false)]
+    [TestCase(IndoorConnectorPreference.Automatic, false, false)]
+    public void ApproachLengthsRefreshWhileThePickerCanOfferBothConnectors(
+        IndoorConnectorPreference preference, bool elevatorAvailable, bool refreshes)
+    {
+        var plan = FloorChangePlan(out var grid, out var start, preference, elevatorAvailable);
+        var session = Pinned(Vec119());
+        Assert.IsNotNull(plan.Update(session, start));
+        var initialStairsM = plan.StairsApproachM;
+        var initialElevatorM = plan.ElevatorApproachM;
+
+        var directory = System.IO.File.ReadAllText("Assets/IndoorNavigation/Data/vec_floors12345.json");
+        var door = IndoorRoomIdentityMatcher.MatchSign("VEC331", directory).Landmark.DoorPositionInMap;
+        Assert.IsTrue(grid.TryApproach(door, out var hallway));
+        Assert.IsNotNull(plan.Update(session, hallway + Vector3.up * 1.5f));
+
+        if (refreshes)
+        {
+            Assert.AreNotEqual(initialStairsM, plan.StairsApproachM);
+            Assert.AreNotEqual(initialElevatorM, plan.ElevatorApproachM);
+
+            var pickedStairsM = plan.StairsApproachM;
+            var pickedElevatorM = plan.ElevatorApproachM;
+            Assert.IsNotNull(plan.Update(session, start, tracking: true, connectorPicked: true));
+            Assert.AreEqual(pickedStairsM, plan.StairsApproachM);
+            Assert.AreEqual(pickedElevatorM, plan.ElevatorApproachM);
+        }
+        else
+        {
+            Assert.AreEqual(initialStairsM, plan.StairsApproachM);
+            Assert.AreEqual(initialElevatorM, plan.ElevatorApproachM);
+        }
+    }
+
     [Test]
     public void MissingElevatorLeavesTheStairsRouteAndNoElevatorLength()
     {
@@ -167,8 +202,9 @@ public class IndoorRoutePlanTests
         Assert.IsTrue(float.IsNaN(plan.ElevatorApproachM));
     }
 
-    [Test]
-    public void StairLandingsAnnounceFloorsAndGuideTowardTheDestination()
+    [TestCase(0f)]
+    [TestCase(1f)]
+    public void StairLandingsAnnounceFloorsAndGuideTowardTheDestination(float destinationDriftM)
     {
         var grids = IndoorWalkGrid.LoadFloors(Resources.Load<TextAsset>("IndoorWalkGrid").text);
         var heights = grids.Select(entry => (entry.Key, entry.Value.FloorY)).ToArray();
@@ -224,12 +260,24 @@ public class IndoorRoutePlanTests
         Assert.AreEqual("You're on the 2nd floor", shuffling.CurrentFloorText);
         Assert.IsNull(Walk(landing2, .1f).FloorBannerText, "the same landing does not announce again");
 
+        var landing3 = secondFlight[^1];
+        var belowDestination = new Vector3(landing3.x, landing2.y, landing3.z);
+        var lowerFloor = Walk(belowDestination);
+        Assert.AreEqual(2, lowerFloor.CurrentFloor, "sharing the landing's horizontal position does not put the camera on floor 3");
+        Assert.AreNotSame(plan.StairsRoute.Exit, lowerFloor.RoutePoints);
+
         now = 2;
         session.OnPressure(999.2f, now);
-        var destination = Walk(secondFlight[^1]);
+        var destination = Walk(landing3 - Vector3.up * destinationDriftM);
         Assert.AreEqual("You're on the 3rd floor", destination.FloorBannerText);
         Assert.IsNull(destination.FloorTrendText);
         Assert.AreSame(plan.StairsRoute.Exit, destination.RoutePoints);
+        Assert.IsFalse(destination.RouteBlocked, "the exit route is usable on the arrival frame");
+        Assert.IsTrue(plan.StairExitReady, "the landing auto-snaps even with the camera drifted low");
+        var exit = plan.StairsRoute.Exit.First(point => Vector2.Distance(
+            new Vector2(point.x, point.z), new Vector2(landing3.x, landing3.z)) > 1.1f);
+        var hallwayWithDrift = Walk(exit - Vector3.up * destinationDriftM);
+        Assert.IsFalse(hallwayWithDrift.RouteBlocked, "the exit route stays usable after walking out of landing reach");
         var overshoot = Walk(overshootFlight[^1]);
         Assert.AreEqual("You're on the 4th floor", overshoot.FloorBannerText);
         Assert.AreEqual("Go back down to the 3rd floor", overshoot.FloorTrendText);
