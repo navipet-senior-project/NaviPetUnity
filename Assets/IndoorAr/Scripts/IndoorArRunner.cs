@@ -964,7 +964,7 @@ namespace IndoorAr
             var view = LiveDoorHud.Compose(frame);
             var otherConnector = OtherConnector;
             view.SwitchConnectorLabel = LiveDoorHud.SwitchConnectorLabel(otherConnector);
-            var confirmationFloor = FloorConfirmationTarget;
+            var confirmationFloor = FloorConfirmationTarget(cameraInMap);
             view.ElevatorExitLabel = confirmationFloor > 0 ? LiveDoorHud.ElevatorExitLabel(confirmationFloor) : null;
             if (otherConnector is { } connector && Time.unscaledTime < _connectorFailureUntil)
                 view.Detail = LiveDoorHud.ConnectorUnavailableDetail(connector);
@@ -1035,13 +1035,13 @@ namespace IndoorAr
         {
             var planned = _plan.StartFloor > 0;
             var tracking = ARSession.state == ARSessionState.SessionTracking;
-            _plan.Update(_session, cameraInMap, tracking);
+            _plan.Update(_session, cameraInMap, tracking, _hud.ConnectorPicked);
             if (_plan.StairLandingDiagnostic is { } landingDiagnostic) Diag(landingDiagnostic);
             if (_plan.StairExitReady)
             {
                 SnapFloorExit(_plan.StairLandingFloor, automatic: true);
                 cameraInMap = CameraInMap();
-                _plan.Update(_session, cameraInMap, tracking);
+                _plan.Update(_session, cameraInMap, tracking, _hud.ConnectorPicked);
             }
             var trackedFloor = _session.State == IndoorArState.Pinned && tracking
                 ? _session.PoseFloor(cameraInMap.y, _floorHeights) : 0;
@@ -1246,8 +1246,8 @@ namespace IndoorAr
             _mapWatched = true;
         }
 
-        int FloorConfirmationTarget => _session.State is IndoorArState.Pinned or IndoorArState.Localizing
-            ? _plan.ElevatorLeg is { AwaitingExit: true } elevator ? elevator.To : _plan.PendingStairLandingFloor
+        int FloorConfirmationTarget(Vector3 cameraInMap) => _session.State is IndoorArState.Pinned or IndoorArState.Localizing
+            ? _plan.ElevatorLeg is { AwaitingExit: true } elevator ? elevator.To : _plan.PendingStairLandingFloor(cameraInMap)
             : 0;
 
         void TryAutoSnapElevatorExit()
@@ -1258,7 +1258,7 @@ namespace IndoorAr
 
             var camera = CameraInMap();
             if (_session.PoseFloor(camera.y, _floorHeights) != elevator.To
-                || !_session.BarometerAgreesWith(elevator.To)) return;
+                || _session.ConnectorPressureConflictsWith(elevator.To)) return;
 
             var exit = elevator.ExitMarker;
             var offset = new Vector2(camera.x - exit.x, camera.z - exit.z);
@@ -1272,7 +1272,7 @@ namespace IndoorAr
         // "I'm on Floor X": show the exit route while a fresh pose refines it.
         void OnHudFloorConfirmation()
         {
-            var targetFloor = FloorConfirmationTarget;
+            var targetFloor = FloorConfirmationTarget(CameraInMap());
             if (targetFloor == 0) return;
             SnapFloorExit(targetFloor, automatic: false);
             UpdateHud();

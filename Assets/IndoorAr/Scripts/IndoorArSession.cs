@@ -73,11 +73,10 @@ namespace IndoorAr
         internal IndoorFloorFusion Fusion { get; } = new IndoorFloorFusion();
         internal int EvidenceFloor => Fusion.Floor(PressureClock());
         internal int SettledBarometerFloor => Fusion.SettledBarometerFloor(PressureClock());
-        internal bool BarometerAgreesWith(int floor)
+        internal bool ConnectorPressureConflictsWith(int floor)
         {
-            // No reading yet agrees; an anchored barometer still between storeys (0) does not.
-            if (!Fusion.Barometer.HasAnchor) return true;
-            return SettledBarometerFloor == floor;
+            var estimated = Fusion.ConnectorBarometerFloor(PressureClock());
+            return estimated > 0 && estimated != floor;
         }
 
         /// <summary>Up or Down while pressure is moving between floors.</summary>
@@ -250,10 +249,7 @@ namespace IndoorAr
         public void OnSignInView()
         {
             if (State != IndoorArState.Localizing || ElevatorExitOffline || !_noPose || _retried) return;
-            _retried = true;
-            _noPose = false;
-            _localizingS = 0f;
-            LocalizeRequested?.Invoke();
+            RetryLocalizationAttempt();
         }
 
         // Recover the pose after a tracking interruption.
@@ -325,6 +321,11 @@ namespace IndoorAr
                 LocalizeRequested?.Invoke();
                 return;
             }
+            RetryLocalizationAttempt();
+        }
+
+        internal void RetryLocalizationAttempt()
+        {
             _retried = true;
             _noPose = false;
             _localizingS = 0f;

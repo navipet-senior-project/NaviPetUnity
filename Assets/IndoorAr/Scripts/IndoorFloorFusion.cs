@@ -101,10 +101,19 @@ namespace IndoorAr
         public int Floor(double nowS) => SignValid(nowS) ? _signFloor : SettledBarometerFloor(nowS);
 
         /// <summary>Floor from settled pressure relative to the anchor, or 0 without a usable reading.</summary>
-        internal int SettledBarometerFloor(double nowS)
+        internal int SettledBarometerFloor(double nowS) =>
+            Barometer.TryChange(nowS, out var delta) ? FloorFromPressureChange(delta, settled: true) : 0;
+
+        internal int ConnectorBarometerFloor(double nowS)
         {
-            if (_anchorFloor <= 0 || !Barometer.TryChange(nowS, out var delta)) return 0;
-            if (Mathf.Abs((float)delta) < IndoorFloorBarometer.MoveHpa) return _anchorFloor;
+            if (Barometer.TryChange(nowS, out var delta)) return FloorFromPressureChange(delta, settled: true);
+            return Barometer.TryRecentChange(nowS, out delta) ? FloorFromPressureChange(delta, settled: false) : 0;
+        }
+
+        int FloorFromPressureChange(double delta, bool settled)
+        {
+            if (_anchorFloor <= 0) return 0;
+            if (settled && Mathf.Abs((float)delta) < IndoorFloorBarometer.MoveHpa) return _anchorFloor;
             if (!IndoorFloorBarometer.TryStoreyOffset(delta, out var offset)) return 0;
             var floor = _anchorFloor + offset;
             return floor is >= MinFloor and <= MaxFloor ? floor : 0;

@@ -167,6 +167,7 @@ namespace IndoorAr
             }
         }
 
+        public bool ConnectorPicked { internal get; set; }
         public Action<string> DiagnosticSink { get; set; }
         public event Action ExitRequested;
         public event Action HereRequested;

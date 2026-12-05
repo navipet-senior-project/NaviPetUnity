@@ -166,6 +166,41 @@ public class IndoorRoutePlanTests
         Assert.AreEqual(plan.StairsApproachM, view.StairsApproachM);
     }
 
+    [TestCase(IndoorConnectorPreference.Automatic, true, true)]
+    [TestCase(IndoorConnectorPreference.Stairs, true, false)]
+    [TestCase(IndoorConnectorPreference.Automatic, false, false)]
+    public void ApproachLengthsRefreshWhileThePickerCanOfferBothConnectors(
+        IndoorConnectorPreference preference, bool elevatorAvailable, bool refreshes)
+    {
+        var plan = FloorChangePlan(out var grid, out var start, preference, elevatorAvailable);
+        var session = Pinned(Vec119());
+        Assert.IsNotNull(plan.Update(session, start));
+        var initialStairsM = plan.StairsApproachM;
+        var initialElevatorM = plan.ElevatorApproachM;
+
+        var directory = System.IO.File.ReadAllText("Assets/IndoorNavigation/Data/vec_floors12345.json");
+        var door = IndoorRoomIdentityMatcher.MatchSign("VEC331", directory).Landmark.DoorPositionInMap;
+        Assert.IsTrue(grid.TryApproach(door, out var hallway));
+        Assert.IsNotNull(plan.Update(session, hallway + Vector3.up * 1.5f));
+
+        if (refreshes)
+        {
+            Assert.AreNotEqual(initialStairsM, plan.StairsApproachM);
+            Assert.AreNotEqual(initialElevatorM, plan.ElevatorApproachM);
+
+            var pickedStairsM = plan.StairsApproachM;
+            var pickedElevatorM = plan.ElevatorApproachM;
+            Assert.IsNotNull(plan.Update(session, start, tracking: true, connectorPicked: true));
+            Assert.AreEqual(pickedStairsM, plan.StairsApproachM);
+            Assert.AreEqual(pickedElevatorM, plan.ElevatorApproachM);
+        }
+        else
+        {
+            Assert.AreEqual(initialStairsM, plan.StairsApproachM);
+            Assert.AreEqual(initialElevatorM, plan.ElevatorApproachM);
+        }
+    }
+
     [Test]
     public void MissingElevatorLeavesTheStairsRouteAndNoElevatorLength()
     {

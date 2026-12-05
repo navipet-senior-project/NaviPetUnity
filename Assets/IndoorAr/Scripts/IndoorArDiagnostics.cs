@@ -107,8 +107,15 @@ namespace IndoorAr
             var height = cameraY - floorY;
             if (height < 0f) return "below";
             if (height >= 4f) return "4.0-up";
-            var low = Mathf.Floor(height / .5f) * .5f;
-            return Number(low, "0.0") + "-" + Number(low + .5f, "0.0");
+            return HalfMeterBucket(height);
+        }
+
+        static string HalfMeterBucket(float meters)
+        {
+            // Half-metre precision keeps height diagnostics coarse.
+            const float bucketSizeM = .5f;
+            var low = Mathf.Floor(meters / bucketSizeM) * bucketSizeM;
+            return Number(low, "0.0") + "-" + Number(low + bucketSizeM, "0.0");
         }
 
         public static string FloorChangeLine(int from, int to, string eyeBucket, string source) =>
@@ -116,8 +123,7 @@ namespace IndoorAr
 
         internal static string StairLandingLine(int floor, string stairwell, float verticalMissM)
         {
-            var low = Mathf.Floor(Mathf.Abs(verticalMissM) / .5f) * .5f;
-            var bucket = Number(low, "0.0") + "-" + Number(low + .5f, "0.0");
+            var bucket = HalfMeterBucket(Mathf.Abs(verticalMissM));
             // Sign kept apart from the bucket: the low-drift landing match only covers misses below the landing.
             var side = verticalMissM < 0f ? "below" : "above";
             return $"[IndoorAr] stair landing floor={FloorName(floor)} stairwell={Token(stairwell)} missM={bucket} side={side}";
