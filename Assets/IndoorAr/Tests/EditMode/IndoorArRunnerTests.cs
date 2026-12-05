@@ -2125,8 +2125,10 @@ public class IndoorArRunnerTests
         if (selected.Type == "stairs")
         {
             Call(runner, "UpdateHud");
-            Assert.That(diagnostics.Where(line => line.StartsWith("[IndoorAr] stair landing ")),
-                Is.EqualTo(new[] { $"[IndoorAr] stair landing floor={toFloor} stairwell={stairs.Stairwell} missM=0.0-0.5" }));
+            var landingLines = diagnostics.Where(line => line.StartsWith("[IndoorAr] stair landing ")).ToArray();
+            Assert.AreEqual(1, landingLines.Length);
+            StringAssert.StartsWith($"[IndoorAr] stair landing floor={toFloor} stairwell={stairs.Stairwell} missM=0.0-0.5 side=",
+                landingLines[0]);
             Assert.IsTrue(diagnostics.Any(line => line.StartsWith("[IndoorAr] floor change ")
                 && line.Contains($" to={toFloor} ") && line.EndsWith(" source=landing")));
         }

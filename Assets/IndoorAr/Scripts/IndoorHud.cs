@@ -28,7 +28,9 @@ namespace IndoorAr
         public string SwitchConnectorLabel;
         // "I'm on Floor X" during an elevator leg; null hides it.
         public string ElevatorExitLabel;
+        // Pill height used by every bottom pill; the pet bubble clears ConnectorButtonsTop.
         internal const float ConnectorButtonHeight = 88f;
+        // Bottom edge sits just above whatever card the state shows (arrival card, failure card with/without retry).
         internal float ConnectorButtonBottom => State switch
         {
             IndoorHudState.Arrived => 530f,

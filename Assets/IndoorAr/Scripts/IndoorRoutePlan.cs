@@ -59,6 +59,10 @@ namespace IndoorAr
         public string FloorChange { get; private set; }
         public float StairsApproachM { get; private set; } = float.NaN;
         public float ElevatorApproachM { get; private set; } = float.NaN;
+        // About one car depth plus the lobby step: close enough that a pressure trend there is the ride itself.
+        const float ElevatorReachM = 3f;
+        internal bool AtElevator(Vector3 camera) => _elevatorEntry is { } entry
+            && new Vector2(camera.x - entry.x, camera.z - entry.z).sqrMagnitude <= ElevatorReachM * ElevatorReachM;
         internal bool UsingStairs(Vector3 camera) => _pickerStairs != null && IndoorRouteProgress.Stairs(_pickerStairs, camera).OnStairs;
         internal IndoorRouteProgress StairProgress { get; private set; }
         internal int StairLandingFloor { get; private set; }

@@ -228,6 +228,7 @@ namespace IndoorPet
                 IndoorHudState.NotFound => view.ShowRetry ? 448f : 314f,
                 _ => showPick ? 316f : 196f,
             };
+            // 40 px gap so the bubble tail never touches a floor or connector button.
             return Mathf.Max(clearance, view.ConnectorButtonsTop + 40f);
         }
 

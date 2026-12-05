@@ -1146,6 +1146,22 @@ namespace IndoorAr.Tests
             StringAssert.DoesNotContain("This is the 4th floor", view.Detail);
         }
 
+        [TestCase(true, IndoorFloorTrend.Up, IndoorRoutePlan.Elevator)]
+        [TestCase(true, IndoorFloorTrend.None, null)]
+        [TestCase(false, IndoorFloorTrend.Up, null)]
+        public void RidingTheElevatorOnAStairsPlanCountsAsChoosingTheElevator(bool atElevator, IndoorFloorTrend trend,
+            string expected)
+        {
+            var view = LiveDoorHud.Compose(new IndoorGuidanceFrame
+            {
+                State = IndoorArState.Pinned,
+                Floor = 1,
+                FloorTrend = trend,
+                Leg = new IndoorGuidanceLeg { StartFloor = 1, Connector = IndoorRoutePlan.Stairs, AtElevator = atElevator },
+            });
+            Assert.AreEqual(expected, view.ConnectorUsed);
+        }
+
         [TestCase(IndoorArState.Pinned)]
         [TestCase(IndoorArState.Localizing)]
         public void ElevatorRideShowsNoFailureCardBesideThePetBubble(IndoorArState state)

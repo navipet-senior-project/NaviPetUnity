@@ -8,6 +8,7 @@ namespace IndoorAr
     public sealed class IndoorStairsLeg
     {
         const float LandingHeightToleranceM = .5f;
+        // Dec 5 walks: ARKit height drifted 0.5-1.0 m low in the stairwell; a storey is ~4 m, so 1.1 m can't reach floor 2.
         const float MaxLowLandingMissM = 1.1f;
 
         [Serializable]

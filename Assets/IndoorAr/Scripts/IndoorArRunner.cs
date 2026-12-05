@@ -75,6 +75,7 @@ namespace IndoorAr
         int _dispatchedHintFloor;
         // When an unhinted start pose was first held with no floor evidence at all; -1 while not holding.
         double _startHoldSince = -1;
+        // Sign-first OCR corrects a wrong-floor start in ~4-6 s (Dec 5); 10 s covers that without stalling sign-less starts.
         const double StartPoseHoldMaxS = 10;
         float _nextSignRecoveryAt;
         SignFirstLocalizer _signFirst;
@@ -664,6 +665,7 @@ namespace IndoorAr
         MultiSetHint? FloorHint()
         {
             if (_session == null) return null;
+            _dispatchedHintFloor = 0;
             if (_floorRefinement.Hint is { } hint) return hint;
             var floor = _session.HintFloor(out var position);
             var grid = floor is >= IndoorFloorFusion.MinFloor and <= IndoorFloorFusion.MaxFloor ? Grid(floor) : null;
@@ -712,6 +714,7 @@ namespace IndoorAr
                         return false;
                     }
                 }
+                else _startHoldSince = -1;
             }
             return !RejectMultiSetFloorConflict(cameraInMap);
         }
@@ -804,7 +807,7 @@ namespace IndoorAr
             }
             var cameraInMap = CameraInMap();
             var route = Route(cameraInMap);
-            if (_session.State == IndoorArState.Pinned) NoteFloor(cameraInMap.y);
+            if (_session.State is IndoorArState.Pinned or IndoorArState.Arrived) NoteFloor(cameraInMap.y);
             var pathVisible = _hud.AdvancePathVisibility(FrameDeltaS());
             var currentFloor = _session.State == IndoorArState.Pinned || _session.State == IndoorArState.Arrived
                 ? _session.CurrentFloor(cameraInMap.y, _floorHeights) : 0;
