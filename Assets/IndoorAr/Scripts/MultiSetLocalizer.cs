@@ -130,6 +130,7 @@ namespace IndoorAr
         public float? LastConfidence { get; private set; }
         /// <summary>Asked at the start of every request; null means send no hint.</summary>
         public Func<MultiSetHint?> HintProvider { get; set; }
+        internal bool FloorHintSent => _activeTrace?.Hint != null;
         public event Action<Transform, string, float?> CandidateLocalized;
         public Func<bool> TrackingReady { get; set; } = () => ARSession.state == ARSessionState.SessionTracking;
         public Transform MapSpace => mapSpace;

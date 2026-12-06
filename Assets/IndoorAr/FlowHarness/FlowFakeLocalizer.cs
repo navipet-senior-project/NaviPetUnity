@@ -31,6 +31,7 @@ namespace IndoorAr.Editor.FlowScenarios
         public void Localize()
         {
             LastAttemptId = ++AttemptCount;
+            HintProvider?.Invoke();
             AttemptStarted?.Invoke(LastAttemptId);
             if (!DeferAnswer) CompleteLocalized(.73f);
         }

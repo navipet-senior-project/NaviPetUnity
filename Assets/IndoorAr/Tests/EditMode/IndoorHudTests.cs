@@ -831,6 +831,39 @@ namespace IndoorAr.Tests
             Assert.That(view.ArrowYaw, Is.EqualTo(-90f).Within(.01f));
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void EitherCarDoorCountsAsAtTheElevator(bool atElevator)
+        {
+            var grid = new IndoorWalkGrid(new IndoorWalkFloor
+            {
+                cell = 1f, width = 4, height = 3, rows = new[] { "1111", "1111", "1111" },
+            });
+            var route = new[] { grid.CenterOf(0, 0), grid.CenterOf(0, 2) };
+            var view = LiveDoorHud.Compose(new IndoorGuidanceFrame
+            {
+                State = IndoorArState.Pinned, HasDoor = true, Floor = 4, CurrentFloor = 3,
+                Camera = grid.CenterOf(3, 1), Forward = Vector3.back,
+                PinnedForS = LiveDoorHud.LocationFoundHoldS + 1f,
+                Destination = "VEC418",
+                Leg = new IndoorGuidanceLeg
+                {
+                    Points = route, Grid = grid, Floor = 3, StartFloor = 3, FloorChange = IndoorRoutePlan.Elevator,
+                    Connector = IndoorRoutePlan.Elevator, AwaitingElevatorExit = true, AtElevator = atElevator,
+                },
+            });
+
+            Assert.IsTrue(view.FollowingRoute);
+            Assert.AreEqual(!atElevator, view.OffRoute);
+            if (atElevator)
+            {
+                Assert.AreEqual("Take the elevator", view.Title);
+                Assert.AreEqual("Next: take the elevator to Floor 4", view.Detail);
+                Assert.AreEqual(0f, view.ArrowYaw, "no turn cue for the pet");
+            }
+            else Assert.AreEqual("You're off the route", view.Title);
+        }
+
         [Test]
         public void ArrowShowsOnlyWhenThePathIsOffScreen()
         {
