@@ -834,7 +834,7 @@ public class MultiSetLocalizerTests
         _adapter.HintProvider = () => hint;
         LocalizeWithoutEditorFailure();
         Assert.AreEqual("-2.3,1.3", ManagerHint(_manager, "hintFloorHeight"));
-        Assert.AreEqual("", ManagerHint(_manager, "hintMapCodes"), "no map codes are configured");
+        Assert.AreEqual("", ManagerHint(_manager, "hintMapCodes"), "an unknown floor has no map code");
         TickWithoutEditorFailure(2f);
         LogAssert.Expect(LogType.Log, "[IndoorAr] localization request attempt=1 kind=MultiSet elapsedMs=2000 outcome=GenericFailure lockBusy=false lockWaitMs=0 sdkMs=2000 hint=Height");
         _manager.LocalizationFailure.Invoke();
@@ -859,9 +859,9 @@ public class MultiSetLocalizerTests
         Assert.AreEqual("", ManagerHint(_manager, "hintMapCodes"));
     }
 
-    [TestCase(false, 0)]
+    [TestCase(false, 1)]
     [TestCase(true, 2)]
-    public void RunnerDispatchUsesTheFirstConfirmedSignForThePositionAndHeightHint(bool confirmSign, int expectedFloor)
+    public void RunnerDispatchUsesEntryFloorOrTheConfirmedSignHint(bool confirmSign, int expectedFloor)
     {
         const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
         var arState = UnityEngine.XR.ARFoundation.ARSession.state;
@@ -887,17 +887,13 @@ public class MultiSetLocalizerTests
             LocalizeWithoutEditorFailure(() => typeof(IndoorArRunner).GetMethod("RequestLocalization", flags).Invoke(runner, null));
 
             Assert.AreEqual(1, session.Queries);
-            var expectedBand = "";
-            if (expectedFloor > 0)
-            {
-                var grids = IndoorWalkGrid.LoadFloors(Resources.Load<TextAsset>("IndoorWalkGrid").text);
-                var band = new MultiSetHint(grids[expectedFloor].FloorY);
-                expectedBand = System.FormattableString.Invariant($"{band.MinY:0.##},{band.MaxY:0.##}");
-            }
+            var grids = IndoorWalkGrid.LoadFloors(Resources.Load<TextAsset>("IndoorWalkGrid").text);
+            var band = new MultiSetHint(grids[expectedFloor].FloorY);
+            var expectedBand = System.FormattableString.Invariant($"{band.MinY:0.##},{band.MaxY:0.##}");
             Assert.AreEqual(expectedBand, ManagerHint(_manager, "hintFloorHeight"));
             Assert.AreEqual(confirmSign ? "1.25,2.5,-3.75" : "", ManagerHint(_manager, "hintPosition"));
             if (confirmSign) Assert.AreEqual("15", ManagerHint(_manager, "hintRadius"));
-            Assert.AreEqual("", ManagerHint(_manager, "hintMapCodes"));
+            Assert.AreEqual("MAP_YXEW0CK09CX8", ManagerHint(_manager, "hintMapCodes"));
         }
         finally
         {
@@ -905,6 +901,35 @@ public class MultiSetLocalizerTests
             Object.DestroyImmediate(runner);
             IndoorArBridge.EditorRequestJson = previousRequest;
             setArState.Invoke(null, new object[] { arState });
+        }
+    }
+
+    [TestCase(3, "MAP_TVV9X00SJB60")]
+    [TestCase(4, "MAP_TVV9X00SJB60")]
+    [TestCase(5, "MAP_880P5550X888")]
+    public void ElevatorExitDispatchUsesTheTargetMapAndClearsItOnAnUnhintedRequest(int floor, string expectedMapCode)
+    {
+        var refinement = new IndoorFloorRefinement();
+        refinement.Begin(floor, 7f, Vector3.right, stairs: false, Matrix4x4.identity, Quaternion.identity, now: 0);
+        Assert.AreEqual(IndoorFloorRefinement.Action.Request,
+            refinement.Tick(0, tracking: true, online: true, fallbackAvailable: true).Kind);
+        _adapter.HintProvider = () => refinement.Hint;
+
+        try
+        {
+            LocalizeWithoutEditorFailure();
+            Assert.AreEqual(expectedMapCode, ManagerHint(_manager, "hintMapCodes"));
+            LogAssert.Expect(LogType.Log,
+                $"[IndoorAr] localization request attempt=1 kind=MultiSet elapsedMs=0 outcome=GenericFailure lockBusy=false lockWaitMs=0 sdkMs=0 hint=ElevatorExit mapHintFloor={floor}");
+            _manager.LocalizationFailure.Invoke();
+
+            _adapter.HintProvider = () => null;
+            LocalizeWithoutEditorFailure();
+            Assert.AreEqual("", ManagerHint(_manager, "hintMapCodes"));
+        }
+        finally
+        {
+            if (_adapter.HasLiveRequest) _manager.LocalizationFailure.Invoke();
         }
     }
 

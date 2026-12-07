@@ -191,13 +191,16 @@ namespace IndoorAr
         /// <param name="sdkMs">Time the SDK call was in flight; null for signs.</param>
         /// <param name="attempt">Request ID. MultiSet IDs count across the adapter's lifetime.</param>
         /// <param name="hint">Hint kind configured in the SDK before localization. Omitted when no hint was configured.</param>
+        /// <param name="mapHintFloor">Floor used to select a map code. Omitted when no map code was configured.</param>
         public static string LocalizationRequestLine(int attempt, LocalizationRequestKind kind, long elapsedMs,
-            LocalizationOutcome outcome, bool? lockBusy, long? lockWaitMs, long? sdkMs, LocalizationHint? hint = null) =>
+            LocalizationOutcome outcome, bool? lockBusy, long? lockWaitMs, long? sdkMs,
+            LocalizationHint? hint = null, int? mapHintFloor = null) =>
             $"[IndoorAr] localization request attempt={attempt} kind={kind} elapsedMs={elapsedMs} outcome={outcome}"
             + $" lockBusy={(lockBusy.HasValue ? Bool(lockBusy.Value) : "na")}"
             + $" lockWaitMs={(lockWaitMs.HasValue ? lockWaitMs.Value.ToString(CultureInfo.InvariantCulture) : "na")}"
             + $" sdkMs={(sdkMs.HasValue ? sdkMs.Value.ToString(CultureInfo.InvariantCulture) : "na")}"
-            + (hint.HasValue ? $" hint={hint.Value}" : "");
+            + (hint.HasValue ? $" hint={hint.Value}" : "")
+            + (mapHintFloor.HasValue ? $" mapHintFloor={mapHintFloor.Value.ToString(CultureInfo.InvariantCulture)}" : "");
 
         // ---- DX5: waypoint churn and route blocked -------------------------------------------------------------
 

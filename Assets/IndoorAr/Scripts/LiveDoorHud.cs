@@ -269,6 +269,8 @@ namespace IndoorAr
                     : continuing ? "Point at a room sign to recover your position"
                     : leg.Connector == IndoorRoutePlan.Stairs ? "Follow stairs" : "Take the elevator";
             }
+            else if (frame.LocalizationFailed)
+                title = "Still looking for your position";
             int? stairLandingFloor = frame.State == IndoorArState.Pinned && frame.Leg.Connector == IndoorRoutePlan.Stairs
                 ? frame.Leg.StairLandingFloor : null;
             IndoorHudText.Apply(view, title, detail, frame.FloorBanner, slowScan, stairLandingFloor);

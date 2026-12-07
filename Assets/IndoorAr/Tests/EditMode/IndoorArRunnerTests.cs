@@ -189,7 +189,7 @@ public class IndoorArRunnerTests
 
     [TestCase(false)]
     [TestCase(true)]
-    public void UnhintedFloorThreePoseWaitsForMatchingFloorEvidence(bool floorOneSignBeforeAnswer)
+    public void FloorOneHintRejectsFloorThreePoseUntilAValidFix(bool floorOneSignBeforeAnswer)
     {
         var runner = Runner();
         var diagnostics = new List<string>();
@@ -211,7 +211,7 @@ public class IndoorArRunnerTests
         session.OnArSupport(true);
         localizer.Authenticate();
         Assert.AreEqual(1, localizer.AttemptCount);
-        Assert.IsNull(localizer.LastHint, "destination floor does not hint the first request");
+        Assert.AreEqual(floorOne.FloorY - .3f, localizer.LastHint?.MinY);
         if (floorOneSignBeforeAnswer) session.OnSignFloor(1);
 
         localizer.CompleteCandidate(candidate, .71f);
@@ -232,6 +232,28 @@ public class IndoorArRunnerTests
         candidate.position = Vector3.zero;
         localizer.CompleteCandidate(candidate, .76f);
         Assert.AreEqual(IndoorArState.Pinned, session.State);
+    }
+
+    [Test]
+    public void FirstMultiSetRequestWithoutFloorEvidenceHintsOnlyTheEntryHeight()
+    {
+        IndoorArBridge.EditorRequestJson = _request.Replace("\"floor\":\"1\"", "\"floor\":\"4\"");
+        var (runner, session, localizer, candidate) = StartWithDeferredMultiSet();
+        var entry = IndoorWalkGrid.ForFloor(Resources.Load<TextAsset>("IndoorWalkGrid").text, 1);
+
+        Assert.AreEqual(0, session.EvidenceFloor);
+        Assert.AreEqual(1, localizer.AttemptCount);
+        Assert.AreEqual(entry.FloorY - .3f, localizer.LastHint?.MinY);
+        Assert.AreEqual(entry.FloorY + 3.3f, localizer.LastHint?.MaxY);
+        Assert.IsNull(localizer.LastHint?.Position);
+
+        var camera = Field<Camera>(runner, "arCamera").transform;
+        candidate.position = camera.position - Vector3.up * (entry.FloorY + 1.5f);
+        localizer.CompleteCandidate(candidate, .8f);
+
+        Assert.AreEqual(IndoorArState.Pinned, session.State);
+        Call(runner, "Update");
+        Assert.AreEqual(2, localizer.AttemptCount, "a validated entry-floor pose still gets the heading check");
     }
 
     [TestCase("sign")]
@@ -271,14 +293,16 @@ public class IndoorArRunnerTests
     public void UnhintedStartCannotPinEvenIfItsFloorIsConfirmedInFlight(bool signDuringRequest)
     {
         var (_, session, localizer, candidate) = StartWithDeferredMultiSet();
+        localizer.CompleteWithoutPose(localizer.LastAttemptId);
+        session.Tick(IndoorArSession.NoPoseRetryS);
+        Assert.AreEqual(2, localizer.AttemptCount);
+        Assert.IsNull(localizer.LastHint);
         if (signDuringRequest) session.OnSignFloor(4);
 
         localizer.CompleteCandidate(candidate, .71f);
-        session.Tick(IndoorArSession.NoPoseRetryS);
         Assert.AreEqual(IndoorArState.Localizing, session.State);
         Assert.IsFalse(session.WasPinned);
         Assert.AreEqual(Quaternion.identity, localizer.MapSpace.rotation);
-        Assert.AreEqual(2, localizer.AttemptCount);
     }
 
     [TestCase(1.9f, 19f, 4, true)]
@@ -290,12 +314,14 @@ public class IndoorArRunnerTests
         var (runner, session, localizer, candidate) = StartWithDeferredMultiSet();
         var floors = Field<(int Floor, float Y)[]>(runner, "_floorHeights");
         var floorFourY = floors.Single(f => f.Floor == 4).Y;
+        localizer.CompleteWithoutPose(localizer.LastAttemptId);
+        session.Tick(IndoorArSession.NoPoseRetryS);
         Assert.IsNull(localizer.LastHint);
         localizer.CompleteCandidate(candidate, .71f);
         Assert.IsFalse(session.WasPinned);
 
-        session.Tick(IndoorArSession.NoPoseRetryS);
-        Assert.AreEqual(2, localizer.AttemptCount);
+        session.Tick(4f);
+        Assert.AreEqual(3, localizer.AttemptCount);
         Assert.AreEqual(floorFourY - .3f, localizer.LastHint?.MinY);
         var camera = Field<Camera>(runner, "arCamera").transform;
         var candidateCamera = new Vector3(shift, floors.Single(f => f.Floor == floor).Y + 1.5f, 0f);
@@ -482,6 +508,34 @@ public class IndoorArRunnerTests
     }
 
     [Test]
+    public void FailedStartupPairRestartsPromptlyAndShowsThatItIsStillLooking()
+    {
+        var (runner, session, localizer, _) = StartWithDeferredMultiSet();
+
+        localizer.CompleteWithoutPose(localizer.LastAttemptId);
+        session.Tick(IndoorArSession.NoPoseRetryS);
+        Assert.AreEqual(2, localizer.AttemptCount);
+        Call(runner, "UpdateHud");
+        CollectionAssert.Contains(Labels(runner), "Scanning the hallway");
+
+        session.Tick(5f);
+        Assert.AreEqual(2, localizer.AttemptCount, "an unanswered retry keeps its full timeout");
+        localizer.CompleteWithoutPose(localizer.LastAttemptId);
+        session.Tick(2f);
+        Assert.AreEqual(2, localizer.AttemptCount, "give the camera time to find a new view");
+        session.Tick(2f);
+
+        Assert.AreEqual(3, localizer.AttemptCount);
+        var entry = IndoorWalkGrid.ForFloor(Resources.Load<TextAsset>("IndoorWalkGrid").text, 1);
+        Assert.AreEqual(entry.FloorY - .3f, localizer.LastHint?.MinY);
+        Assert.IsNull(localizer.LastHint?.Position);
+        Call(runner, "UpdateHud");
+        var labels = Labels(runner);
+        CollectionAssert.Contains(labels, "Still looking for your position");
+        CollectionAssert.DoesNotContain(labels, "Couldn't find your position");
+    }
+
+    [Test]
     public void FailureCardRetriesInsideArRestartsSamplingAndOnlyExitReachesTheHost()
     {
         var starts = 0;
@@ -504,7 +558,7 @@ public class IndoorArRunnerTests
         Assert.IsTrue(LiveDoorHud.LocalizationFailed(session));
         Assert.IsNull(session.ResultJson);
         var texts = Labels(runner);
-        CollectionAssert.Contains(texts, "Couldn't find your position");
+        CollectionAssert.Contains(texts, "Still looking for your position");
         CollectionAssert.Contains(texts, "Try again");
         LogAssert.NoUnexpectedReceived();
 
@@ -522,7 +576,7 @@ public class IndoorArRunnerTests
         var (runner, session, localizer, _, _) = RunnerAtFailureCard();
         Call(runner, "Update");
         Assert.IsTrue(LiveDoorHud.LocalizationFailed(session));
-        CollectionAssert.Contains(Labels(runner), "Couldn't find your position");
+        CollectionAssert.Contains(Labels(runner), "Still looking for your position");
         var attempts = localizer.AttemptCount;
         var retry = Field<IndoorHud>(runner, "_hud").transform
             .Find("HUD Canvas/Safe area/Failure card/Retry").GetComponent<UnityEngine.UI.Button>();
@@ -531,7 +585,7 @@ public class IndoorArRunnerTests
         Assert.IsFalse(LiveDoorHud.LocalizationFailed(session), "the failure card leaves as the new attempt starts");
         Call(runner, "Update");
         Assert.AreEqual(IndoorArState.Localizing, session.State);
-        CollectionAssert.DoesNotContain(Labels(runner), "Couldn't find your position");
+        CollectionAssert.DoesNotContain(Labels(runner), "Still looking for your position");
         LogAssert.NoUnexpectedReceived();
     }
 
@@ -1034,7 +1088,7 @@ public class IndoorArRunnerTests
         SetArState.Invoke(null, new object[] { UnityEngine.XR.ARFoundation.ARSessionState.SessionTracking });
         Call(runner, "Update");
         Assert.AreEqual(1, localizer.AttemptCount, "the first tracking-ready frame starts the request");
-        Assert.IsNull(localizer.LastHint);
+        Assert.IsTrue(localizer.LastHint.HasValue);
         Call(runner, "Update");
         Assert.AreEqual(1, localizer.AttemptCount, "one query, not one per frame");
     }

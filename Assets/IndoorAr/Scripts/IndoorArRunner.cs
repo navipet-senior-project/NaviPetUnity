@@ -67,6 +67,7 @@ namespace IndoorAr
         IndoorRoomOcrDemo _mlKitOcr;
         IndoorRoomMlKitOcr _iosOcr;
         const float SignRecoveryCooldownS = 5f;
+        const int VecEntryFloor = 1;
         IndoorSignTracker _signs;
         (int Floor, string Room, float SeenAt) _recoverySign;
         bool _signRecoveryPending;
@@ -573,7 +574,7 @@ namespace IndoorAr
             {
                 _heldStartPose = null;
                 _startPose = (_acceptedPoseFloor, _localizer.MapSpace.rotation);
-                _needsStartHeadingCheck = !fromSigns && _dispatchedHintFloor > 0;
+                if (fromSigns) _needsStartHeadingCheck = false;
                 _baseline?.NotePoseAccepted(NowMs(), fromSigns);
             }
             LogBaseline();
@@ -751,9 +752,12 @@ namespace IndoorAr
                 floor = start.Floor;
             else if (floor == 0 && !_session.WasPinned && _heldStartPose is { } held)
                 floor = held.Floor;
+            // Leave the retry open to other floors when the entry guess yields no pose.
+            else if (floor == 0 && _session.CanHintEntryFloor)
+                floor = VecEntryFloor;
             var grid = floor is >= IndoorFloorFusion.MinFloor and <= IndoorFloorFusion.MaxFloor ? Grid(floor) : null;
             _dispatchedHintFloor = grid == null ? 0 : floor;
-            return grid == null ? null : new MultiSetHint(grid.FloorY, position);
+            return grid == null ? null : new MultiSetHint(grid.FloorY, position, floor: floor);
         }
 
         IndoorWalkGrid Grid(int floor) => _grids.GetValueOrDefault(floor);
@@ -797,7 +801,9 @@ namespace IndoorAr
                     return false;
                 }
             }
-            return !RejectMultiSetFloorConflict(cameraInMap);
+            if (RejectMultiSetFloorConflict(cameraInMap)) return false;
+            if (!_session.WasPinned) _needsStartHeadingCheck = _dispatchedHintFloor > 0;
+            return true;
         }
 
         bool ConfirmsStartPose(Transform candidate, Vector3 cameraPosition, Vector3 cameraInMap, int floor)
