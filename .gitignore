@@ -19,6 +19,7 @@
 /[Oo]bj/
 /[Bb]uild/
 /[Bb]uilds/
+/.codex-unity-build-*/
 /[Ll]ogs/
 /[Uu]ser[Ss]ettings/
 *.log
