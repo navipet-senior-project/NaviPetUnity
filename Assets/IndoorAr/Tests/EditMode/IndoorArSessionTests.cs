@@ -212,10 +212,9 @@ public class IndoorArSessionTests
         Assert.AreEqual(2, requests);
 
         session.OnNotLocalized();
-        session.Tick(IndoorArSession.NoPoseRetryS);
-        Assert.AreEqual(2, requests, "the attempt budget is unchanged");
+        session.Tick(4f);
+        Assert.AreEqual(3, requests, "a failed pair starts a fresh pair promptly");
         Assert.AreEqual(IndoorArState.Localizing, session.State);
-        session.Tick(IndoorArSession.LocalizeTimeoutS);
         Assert.IsTrue(session.LocalizationFailed);
     }
 

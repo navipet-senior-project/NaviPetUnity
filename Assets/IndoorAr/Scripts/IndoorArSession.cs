@@ -16,8 +16,9 @@ namespace IndoorAr
         internal const float FailureHoldS = 4f;
         public const float StartupTimeoutS = 20f;
         public const float LocalizeTimeoutS = 30f;
-        // Retry after this delay or at the existing timeout, whichever comes first.
+        // No-pose answers shorten the wait. Unanswered requests keep the full timeout.
         public const float NoPoseRetryS = 3f;
+        internal const float NextPairDelayS = 3f;
         public const float MinEyeHeightM = 1f;
         public const float MaxEyeHeightM = 2.2f;
 
@@ -54,7 +55,8 @@ namespace IndoorAr
         public IndoorArState State { get; private set; } = IndoorArState.Init;
         public int Queries { get; private set; }
         public bool WasPinned { get; private set; }
-        /// <summary>The last attempt pair found no pose. The HUD shows the failure card while the next pair runs.</summary>
+        internal bool CanHintEntryFloor => State == IndoorArState.Localizing && !WasPinned && (!_retried || Queries == 0);
+        /// <summary>The last attempt pair found no pose. Localization continues automatically.</summary>
         public bool LocalizationFailed { get; private set; }
         internal bool ElevatorExitOffline { get; private set; }
         public bool ReadyToDeliver => State == IndoorArState.Done && _failureHoldLeftS <= 0f;
@@ -207,7 +209,8 @@ namespace IndoorAr
         {
             if (State != IndoorArState.Localizing || ElevatorExitOffline) return;
             _noPose = true;
-            if (!_retried) _retryAtS = Math.Min(_retryAtS, _localizingS + NoPoseRetryS);
+            var delay = _retried ? NextPairDelayS : NoPoseRetryS;
+            _retryAtS = Math.Min(_retryAtS, _localizingS + delay);
         }
 
         /// <summary>
@@ -308,16 +311,12 @@ namespace IndoorAr
             }
             if (State != IndoorArState.Localizing || ElevatorExitOffline) return;
             _localizingS += dt;
-            if (_localizingS < (_retried ? LocalizeTimeoutS : _retryAtS)) return;
+            if (_localizingS < _retryAtS) return;
             if (_retried)
             {
-                // Stay in AR: show the failure card and start the next attempt pair. Only Exit returns to the host.
                 LocalizationFailed = true;
-                _retryAtS = LocalizeTimeoutS;
                 Retrying?.Invoke();
-                _retried = false;
-                _noPose = false;
-                _localizingS = 0f;
+                ResetLocalizationRetry();
                 LocalizeRequested?.Invoke();
                 return;
             }
@@ -326,6 +325,7 @@ namespace IndoorAr
 
         internal void RetryLocalizationAttempt()
         {
+            _retryAtS = LocalizeTimeoutS;
             _retried = true;
             _noPose = false;
             _localizingS = 0f;

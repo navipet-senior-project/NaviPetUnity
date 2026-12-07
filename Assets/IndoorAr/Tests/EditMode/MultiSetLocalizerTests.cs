@@ -859,9 +859,9 @@ public class MultiSetLocalizerTests
         Assert.AreEqual("", ManagerHint(_manager, "hintMapCodes"));
     }
 
-    [TestCase(false, 0)]
+    [TestCase(false, 1)]
     [TestCase(true, 2)]
-    public void RunnerDispatchUsesTheFirstConfirmedSignForThePositionAndHeightHint(bool confirmSign, int expectedFloor)
+    public void RunnerDispatchUsesEntryHeightOrTheConfirmedSignHint(bool confirmSign, int expectedFloor)
     {
         const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
         var arState = UnityEngine.XR.ARFoundation.ARSession.state;
@@ -887,13 +887,9 @@ public class MultiSetLocalizerTests
             LocalizeWithoutEditorFailure(() => typeof(IndoorArRunner).GetMethod("RequestLocalization", flags).Invoke(runner, null));
 
             Assert.AreEqual(1, session.Queries);
-            var expectedBand = "";
-            if (expectedFloor > 0)
-            {
-                var grids = IndoorWalkGrid.LoadFloors(Resources.Load<TextAsset>("IndoorWalkGrid").text);
-                var band = new MultiSetHint(grids[expectedFloor].FloorY);
-                expectedBand = System.FormattableString.Invariant($"{band.MinY:0.##},{band.MaxY:0.##}");
-            }
+            var grids = IndoorWalkGrid.LoadFloors(Resources.Load<TextAsset>("IndoorWalkGrid").text);
+            var band = new MultiSetHint(grids[expectedFloor].FloorY);
+            var expectedBand = System.FormattableString.Invariant($"{band.MinY:0.##},{band.MaxY:0.##}");
             Assert.AreEqual(expectedBand, ManagerHint(_manager, "hintFloorHeight"));
             Assert.AreEqual(confirmSign ? "1.25,2.5,-3.75" : "", ManagerHint(_manager, "hintPosition"));
             if (confirmSign) Assert.AreEqual("15", ManagerHint(_manager, "hintRadius"));

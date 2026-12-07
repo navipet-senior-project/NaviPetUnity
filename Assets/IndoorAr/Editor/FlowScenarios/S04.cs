@@ -16,12 +16,12 @@ namespace IndoorAr.Editor.FlowScenarios
                 Door = "VEC119", Near = "VECelev1", Offset = new Vector3(3f, 0f, 0f), DeferFirstFix = true,
             });
             yield return LocalizeFails();
-            yield return Advance(IndoorArSession.LocalizeTimeoutS);
+            yield return Advance(IndoorArSession.NoPoseRetryS);
             yield return LocalizeFails();
-            yield return Advance(IndoorArSession.LocalizeTimeoutS);
+            yield return Advance(4f);
             yield return Check("failure-card", new Expect
             {
-                State = IndoorArState.Localizing, Title = "Couldn't find your position",
+                State = IndoorArState.Localizing, Title = "Still looking for your position",
                 Buttons = new[] { "Try again", "Back to map" }, RouteFloor = 0, RouteLine = false,
             });
             yield return Plate("VEC120");
@@ -29,7 +29,7 @@ namespace IndoorAr.Editor.FlowScenarios
             yield return Tap("Try again");
             yield return Check("retry-starts-new-attempt", new Expect
             {
-                State = IndoorArState.Localizing, NotTitle = "Couldn't find your position",
+                State = IndoorArState.Localizing, NotTitle = "Still looking for your position",
                 NoButtons = new[] { "Try again" }, RouteLine = false,
             }.And("new localization attempts", "1", d => (d.Localizer.AttemptCount - attempts).ToString()));
             yield return LocalizeOn(1);
