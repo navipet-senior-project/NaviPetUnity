@@ -11,14 +11,14 @@ using UnityEngine.XR.ARFoundation;
 namespace IndoorAr
 {
     /// <summary>
-    /// Height band a MultiSet request may be narrowed to for floors 1-5, plus a search area around a sign or elevator exit.
+    /// Floor and height band for a MultiSet request, plus a search area around a sign or floor transition.
     /// The Y band is in the MapSet frame: <see cref="BandBelowM"/> under the floor surface to <see cref="BandAboveM"/>
     /// above it. Measured on this building's mesh (portal, one pass): floor-to-floor slab spacing 3.91-4.32 m, so the
     /// top sits at least 0.6 m below the next slab. That is NOT a measured ceiling: the mesh has none, and the 3.3 m
     /// is an assumed bound. Unverified on device and server: MultiSet documents a filter on frame Y but not whether
     /// it compares the camera or the floor under a stored frame, nor what an empty band returns. The band is advisory.
     /// A pressure estimate can favor the wrong floor. The pose validator decides whether to accept a returned pose.
-    /// The SDK forwards both hints as raw strings. "x,y,z" follows the MultiSet Quest SDK README; the Unity SDK
+    /// The SDK forwards the height and position hints as raw strings. "x,y,z" follows the MultiSet Quest SDK README; the Unity SDK
     /// does not document the format, so it is unverified on device.
     /// </summary>
     public readonly struct MultiSetHint
@@ -27,15 +27,18 @@ namespace IndoorAr
         public const float BandAboveM = 3.3f;
 
         public MultiSetHint(float floorY, Vector3? position = null, int positionRadiusM = IndoorFloorFusion.SignHintRadiusM,
-            IndoorArDiagnostics.LocalizationHint positionKind = IndoorArDiagnostics.LocalizationHint.HeightAndPosition)
+            IndoorArDiagnostics.LocalizationHint positionKind = IndoorArDiagnostics.LocalizationHint.HeightAndPosition,
+            int floor = 0)
         {
             MinY = floorY - BandBelowM;
             MaxY = floorY + BandAboveM;
             Position = position;
             PositionRadiusM = positionRadiusM;
             PositionKind = positionKind;
+            Floor = floor;
         }
 
+        public int Floor { get; }
         public float MinY { get; }
         public float MaxY { get; }
         /// <summary>Search center in the MapSet frame, or null for a band-only hint.</summary>
@@ -55,6 +58,17 @@ namespace IndoorAr
     /// </summary>
     public sealed class MultiSetLocalizer : MonoBehaviour, IIndoorArLocalizer
     {
+        const string VecMapSetCode = "MSET_XTBY7AM7ZK77";
+        // Source: MultiSet dashboard for the VEC MapSet (active Gen 2.5 maps).
+        static readonly Dictionary<int, string> VecMapCodesByFloor = new Dictionary<int, string>
+        {
+            [1] = "MAP_YXEW0CK09CX8",
+            [2] = "MAP_YXEW0CK09CX8",
+            [3] = "MAP_TVV9X00SJB60",
+            [4] = "MAP_TVV9X00SJB60",
+            [5] = "MAP_880P5550X888"
+        };
+
         // Public-event lookup keeps the approved 1.9.3 rollback buildable; it exposes only a UnityEvent.
         static readonly EventInfo ResponseEvent = typeof(SingleFrameLocalizationManager).GetEvent("OnLocalizationWithResponse");
         static readonly FieldInfo MapSpaceField = typeof(SingleFrameLocalizationManager).GetField("mapSpace",
@@ -86,6 +100,7 @@ namespace IndoorAr
             public bool SdkStartedSet;
             public bool Ended;
             public IndoorArDiagnostics.LocalizationHint? Hint;
+            public int? MapHintFloor;
         }
 
         sealed class SdkCompletionListener
@@ -98,7 +113,7 @@ namespace IndoorAr
             public void OnNotLocalized() => owner.OnNotLocalized();
         }
 
-        [SerializeField] string mapCode = "MSET_XTBY7AM7ZK77";
+        [SerializeField] string mapCode = VecMapSetCode;
         [SerializeField] IndoorArSdkManager sdk;
         [SerializeField] SingleFrameLocalizationManager manager;
         [SerializeField] Transform mapSpace;
@@ -130,7 +145,7 @@ namespace IndoorAr
         public float? LastConfidence { get; private set; }
         /// <summary>Asked at the start of every request; null means send no hint.</summary>
         public Func<MultiSetHint?> HintProvider { get; set; }
-        internal bool FloorHintSent => _activeTrace?.Hint != null;
+        internal bool FloorHintSent => _activeTrace is { } trace && (trace.Hint.HasValue || trace.MapHintFloor.HasValue);
         public event Action<Transform, string, float?> CandidateLocalized;
         public Func<bool> TrackingReady { get; set; } = () => ARSession.state == ARSessionState.SessionTracking;
         public Transform MapSpace => mapSpace;
@@ -171,7 +186,7 @@ namespace IndoorAr
             manager.firstLocalizationUntilSuccess = false;
             manager.confidenceCheck = false;
             manager.showAlert = false;
-            // Map-code hints stay off: the codes are private. Taking ownership clears any codes set in the inspector.
+            // Taking ownership clears any codes set in the inspector.
             if (HintMapCodesField?.FieldType == typeof(List<string>))
                 HintMapCodesField.SetValue(manager, new List<string>());
             DisableBlurCheck();
@@ -296,14 +311,25 @@ namespace IndoorAr
             trace.SdkStarted = Clock();
             trace.SdkStartedSet = true;
             _activeTrace = trace;
-            trace.Hint = ApplyHint(HintProvider?.Invoke());
+            ApplyHint(HintProvider?.Invoke(), trace);
             AttemptStarted?.Invoke(attemptId);
             manager.LocalizeFrame();
         }
 
-        IndoorArDiagnostics.LocalizationHint? ApplyHint(MultiSetHint? hint)
+        void ApplyHint(MultiSetHint? hint, RequestTrace trace)
         {
-            if (HintFloorHeightField?.FieldType != typeof(string)) return null;
+            if (HintMapCodesField?.FieldType == typeof(List<string>))
+            {
+                var codes = new List<string>();
+                if (mapCode == VecMapSetCode && hint is { } floorHint
+                    && VecMapCodesByFloor.TryGetValue(floorHint.Floor, out var code))
+                {
+                    codes.Add(code);
+                    trace.MapHintFloor = floorHint.Floor;
+                }
+                HintMapCodesField.SetValue(manager, codes);
+            }
+            if (HintFloorHeightField?.FieldType != typeof(string)) return;
             HintFloorHeightField.SetValue(manager, hint is { } band
                 ? string.Format(CultureInfo.InvariantCulture, "{0:0.##},{1:0.##}", band.MinY, band.MaxY)
                 : "");
@@ -317,8 +343,8 @@ namespace IndoorAr
                 // The radius only applies with a position (SDK tooltip), so the inspector value can stay otherwise.
                 if (position.HasValue) HintRadiusField.SetValue(manager, hint.Value.PositionRadiusM);
             }
-            if (!hint.HasValue) return null;
-            return position.HasValue
+            if (!hint.HasValue) return;
+            trace.Hint = position.HasValue
                 ? hint.Value.PositionKind
                 : IndoorArDiagnostics.LocalizationHint.Height;
         }
@@ -459,7 +485,7 @@ namespace IndoorAr
                 IndoorArDiagnostics.LocalizationRequestKind.MultiSet, (long)((now - trace.Started) * 1000), outcome,
                 trace.LockBusy, (long)(trace.LockWaitS * 1000),
                 trace.SdkStartedSet ? (long)((now - trace.SdkStarted) * 1000) : 0,
-                trace.Hint));
+                trace.Hint, trace.MapHintFloor));
         }
 
         void EndActiveTrace(IndoorArDiagnostics.LocalizationOutcome outcome)

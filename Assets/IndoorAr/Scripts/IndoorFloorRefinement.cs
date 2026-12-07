@@ -61,7 +61,7 @@ namespace IndoorAr
         {
             var kind = stairs ? IndoorArDiagnostics.LocalizationHint.StairLanding
                 : IndoorArDiagnostics.LocalizationHint.ElevatorExit;
-            _tap = (floor, new MultiSetHint(floorY, exit, ElevatorExitHintRadiusM, kind), worldToMap, rotation);
+            _tap = (floor, new MultiSetHint(floorY, exit, ElevatorExitHintRadiusM, kind, floor: floor), worldToMap, rotation);
             _phase = Phase.Waiting;
             _nextRequestAt = now;
         }
