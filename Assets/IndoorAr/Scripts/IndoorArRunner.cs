@@ -757,7 +757,7 @@ namespace IndoorAr
                 floor = VecEntryFloor;
             var grid = floor is >= IndoorFloorFusion.MinFloor and <= IndoorFloorFusion.MaxFloor ? Grid(floor) : null;
             _dispatchedHintFloor = grid == null ? 0 : floor;
-            return grid == null ? null : new MultiSetHint(grid.FloorY, position);
+            return grid == null ? null : new MultiSetHint(grid.FloorY, position, floor: floor);
         }
 
         IndoorWalkGrid Grid(int floor) => _grids.GetValueOrDefault(floor);
