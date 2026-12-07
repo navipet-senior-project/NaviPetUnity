@@ -950,7 +950,10 @@ namespace IndoorAr
             var frame = new IndoorGuidanceFrame(_session, cameraInMap, CameraForwardInMap(), _pinnedFor, currentFloor)
             {
                 Leg = new IndoorGuidanceLeg(_plan, grid, cameraInMap),
+                StoredStairExit = _plan.ManualStairExitConfirmed && _floorRefinement.Active
+                    && ARSession.state == ARSessionState.SessionTracking ? _plan.StairsRoute.Exit : null,
                 CameraFrozen = _frozenCamera.Frozen,
+                PoseFloor = _session.PoseFloor(cameraInMap.y, _floorHeights),
                 PathVisible = pathVisible,
                 HasSignLocalizer = localizationMode == IndoorLocalizationMode.SignFirst,
                 ElevatorExitPending = _elevatorExitPending && _session.State == IndoorArState.Localizing,
@@ -1018,7 +1021,7 @@ namespace IndoorAr
                 return;
             }
             ResetRoutePlan(candidate);
-            LogRouteStairwell("plan");
+            LogRoutePlan();
         }
 
         void ResetRoutePlan(IndoorRoutePlan replacement = null)
@@ -1054,14 +1057,16 @@ namespace IndoorAr
                 ResetRoutePlan(replacement);
                 LogRouteStairwell("drift-replan");
             }
-            if (!planned && _plan.StartFloor > 0)
-            {
-                if (!Application.isEditor)
-                    Debug.Log($"[IndoorAr] route planned from={_plan.StartFloor} destination={_session.Request.floor} connector="
-                        + (_plan.ElevatorLeg != null ? IndoorRoutePlan.Elevator : _plan.StairsRoute.Points != null ? IndoorRoutePlan.Stairs : "door"));
-                LogRouteStairwell("plan");
-            }
+            if (!planned && _plan.StartFloor > 0) LogRoutePlan();
             return _plan.Route;
+        }
+
+        void LogRoutePlan()
+        {
+            var connector = _plan.ElevatorLeg != null ? IndoorRoutePlan.Elevator
+                : _plan.StairsRoute.Points != null ? IndoorRoutePlan.Stairs : "door";
+            Diag(IndoorArDiagnostics.RoutePlannedLine(_plan.StartFloor, _session.Request.floor, connector));
+            LogRouteStairwell("plan");
         }
 
         void LogRouteStairwell(string reason)
@@ -1286,7 +1291,7 @@ namespace IndoorAr
             var elevator = _plan.ElevatorLeg;
             var stairs = elevator == null;
             var exit = elevator?.ExitMarker ?? _plan.StairsRoute.Points[^1];
-            if (stairs) _plan.ConfirmStairLanding();
+            if (stairs) _plan.ConfirmStairLanding(manual: !automatic);
             else
             {
                 if (!automatic)

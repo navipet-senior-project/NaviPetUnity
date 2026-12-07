@@ -58,6 +58,7 @@ namespace IndoorAr
             get => State == IndoorArState.Pinned && Leg.Connector == IndoorRoutePlan.Stairs ? Leg.Floor : _currentFloor;
             set => _currentFloor = value;
         }
+        public int PoseFloor;
         public IndoorFloorTrend FloorTrend;
         public bool LocalizeOnly;
         public bool StepFree;
@@ -71,6 +72,7 @@ namespace IndoorAr
         public Vector3 Forward;
         public float PinnedForS;
         public IndoorGuidanceLeg Leg;
+        public Vector3[] StoredStairExit;
         public bool CameraFrozen;
         public bool FloorBanner;
         public bool HasSignLocalizer;
@@ -166,14 +168,31 @@ namespace IndoorAr
                         cause = leg.Grid.IsWalkableAt(frame.Camera) ? IndoorRouteBlockedCause.NoClearLine : IndoorRouteBlockedCause.CameraCellBlocked;
                 }
             }
+            var showingStoredExit = false;
+            if (!progress.HasTarget && frame.State == IndoorArState.Pinned && frame.HasDoor
+                && !frame.CameraFrozen && !frame.FindingWayAfterElevator && !frame.LocalizeOnly
+                && frame.StoredStairExit is { Length: >= 2 } exit && leg.Grid != null)
+            {
+                // Draw from the planned landing while the camera cannot supply a clear waypoint.
+                progress = IndoorRouteProgress.Hallway(exit, exit[0], leg.Grid);
+                if (progress.HasTarget)
+                {
+                    route = exit;
+                    showingStoredExit = true;
+                }
+            }
             var following = progress.HasTarget;
             var routeBlocked = frame.State == IndoorArState.Pinned && !frame.LocalizeOnly && !following && !frame.CameraFrozen
                 && !frame.FindingWayAfterElevator;
+            // The lobby can include a car door outside the walkable grid.
+            var inLobby = frame.State == IndoorArState.Pinned && !frame.CameraFrozen && !frame.FindingWayAfterElevator
+                && leg.InElevatorLobby && leg.StartFloor > 0 && leg.Floor == leg.StartFloor
+                && frame.PoseFloor == leg.StartFloor;
             // The ribbon carries the route; the arrow only steps in when the ribbon is out of view.
-            var inLobby = following && leg.InElevatorLobby;
-            var offRoute = following && !inLobby && !progress.HasDriftConnector && progress.OffRouteDistanceM > GuidanceCue.OffRouteM;
-            var showArrow = following && !inLobby && !frame.PathVisible;
-            var arrowYaw = following && !inLobby
+            var guideFromCamera = following && !inLobby && !showingStoredExit;
+            var offRoute = guideFromCamera && !progress.HasDriftConnector && progress.OffRouteDistanceM > GuidanceCue.OffRouteM;
+            var showArrow = guideFromCamera && !frame.PathVisible;
+            var arrowYaw = guideFromCamera
                 ? GuidanceCue.ArrowYawDegrees(frame.Forward, frame.Camera, offRoute || progress.HasDriftConnector ? progress.Foot : progress.NextTarget) : 0f;
             var view = new IndoorHudView
             {
@@ -199,21 +218,21 @@ namespace IndoorAr
                 FloorChange = following ? leg.FloorChange : null,
                 ConnectorUsed = leg.UsingStairs || leg.StairLandingFloor > 0 && leg.StairLandingFloor != leg.StartFloor
                     ? IndoorRoutePlan.Stairs
-                    : leg.Connector == IndoorRoutePlan.Elevator && frame.ElevatorBarometerFloor > 0
+                    : inLobby || leg.Connector == IndoorRoutePlan.Elevator && frame.ElevatorBarometerFloor > 0
                         && frame.ElevatorBarometerFloor != leg.StartFloor
                     // A stairs plan has no elevator leg: moving pressure at the elevator door means a ride.
                     || leg.AtElevator && frame.FloorTrend != IndoorFloorTrend.None ? IndoorRoutePlan.Elevator : null,
-                DistanceM = following ? progress.RemainingDistanceM : double.NaN,
+                DistanceM = following && !showingStoredExit ? progress.RemainingDistanceM : double.NaN,
                 ShowRetry = frame.LocalizationFailed,
             };
             view.PinLabel = view.FloorChange == null ? view.Destination
                 : (view.FloorChange == IndoorRoutePlan.Stairs ? "Stairs" : "Elevator") + " · to Floor " + view.Floor
                     + " · " + IndoorHudText.DistanceLabel(view.DistanceM);
-            SetText(frame, view);
+            SetText(frame, view, inLobby);
             return view;
         }
 
-        static void SetText(IndoorGuidanceFrame frame, IndoorHudView view)
+        static void SetText(IndoorGuidanceFrame frame, IndoorHudView view, bool inLobby)
         {
             var title = frame.CameraFrozen ? CameraFrozenTitle : frame.StepFreeUnavailable ? "Step-free route unavailable"
                 : frame.AuthFailed ? "AR sign-in failed" : view.RouteBlocked ? "Route unavailable" : null;
@@ -254,8 +273,11 @@ namespace IndoorAr
                 detail = frame.SignsCanPose ? PointAtSignDetail
                     : frame.ElevatorExitOffline ? NoConnectionDetail : "Move your phone slowly across the hallway";
             }
-            else if (view.FollowingRoute && frame.Leg.InElevatorLobby)
+            else if (inLobby)
+            {
                 title = "Take the elevator";
+                if (!view.FollowingRoute) detail = "Next: take the elevator to Floor " + view.Floor;
+            }
             else if (NeedsRouteInstruction(frame))
             {
                 var leg = frame.Leg;

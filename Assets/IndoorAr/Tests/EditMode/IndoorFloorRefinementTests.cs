@@ -62,6 +62,30 @@ public class IndoorFloorRefinementTests
     }
 
     [Test]
+    public void StairTapRejectsAnAdjacentFloorEvenWhenThePosePassesTheMotionGate()
+    {
+        var refinement = new IndoorFloorRefinement();
+        refinement.Begin(4, 9.968f, Vector3.zero, stairs: true,
+            Matrix4x4.identity, Quaternion.identity, now: 10);
+        StartAttempt(refinement);
+        var hint = refinement.Hint;
+        Assert.IsTrue(IndoorFloorRefinement.PassesPoseGate(.75f, 3.63f, 7.1f, out var usedOverride));
+        Assert.IsFalse(usedOverride);
+
+        var candidate = refinement.On(RefinementSignal.Candidate, pose: (Vector3.zero,
+            Vector3.up * 3.63f, Quaternion.AngleAxis(7.1f, Vector3.up), .75f, 5));
+
+        Assert.AreEqual(RefinementAction.DenyPose, candidate.Kind);
+        Assert.AreEqual((IndoorArDiagnostics.LocalizationHint.StairLanding, 4, 5), candidate.WrongFloor);
+        Assert.AreEqual(RefinementAction.Reject,
+            refinement.On(RefinementSignal.NotLocalized, AttemptId, now: 20).Kind);
+        Assert.AreEqual(RefinementAction.None, refinement.Tick(22.99, true, true, true).Kind);
+        StartAttempt(refinement, now: 23, attemptId: AttemptId + 1);
+        Assert.AreEqual(hint, refinement.Hint);
+        Assert.AreEqual(IndoorArDiagnostics.LocalizationHint.StairLanding, refinement.Hint?.PositionKind);
+    }
+
+    [Test]
     public void AcceptsASmallTurnAroundTheCameraFarFromMapOrigin()
     {
         var refinement = Begin();

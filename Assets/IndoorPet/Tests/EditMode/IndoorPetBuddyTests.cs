@@ -91,6 +91,22 @@ namespace IndoorPet
         }
 
         [Test]
+        public void ElevatorLobbyInstructionReachesThePetWithoutAConnectorPicker()
+        {
+            var input = IndoorPetBuddy.MapView(new IndoorHudView
+            {
+                State = IndoorHudState.Straight, Title = "Take the elevator", Floor = 4, CurrentFloor = 3,
+                StairsApproachM = 8f, ElevatorApproachM = 4f, ConnectorUsed = "elevator",
+            });
+
+            var output = new IndoorPetBrain().Step(input, 0f);
+
+            Assert.That(output.BubbleTitle, Is.EqualTo("Take the elevator"));
+            Assert.That(output.ConnectorChoice, Is.EqualTo("elevator"));
+            Assert.That(output.ShowPick, Is.False);
+        }
+
+        [Test]
         public void MapsUpstairsWithoutAConnector()
         {
             var input = IndoorPetBuddy.MapView(new IndoorHudView
