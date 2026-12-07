@@ -416,8 +416,9 @@ public class IndoorArDiagnosticsTests
             Assert.AreEqual(IndoorArState.Pinned, session.State);
             Call(runner, "Update");
             Assert.AreEqual(1, lines.RemoveAll(l => l.StartsWith("[IndoorAr] pin mode=")), "the first pin placement logs its mode once");
-            Assert.AreEqual(1, lines.Count, "a steady pin logs only the localization result");
+            Assert.AreEqual(2, lines.Count, "a steady pin logs one localization result and one route plan");
             StringAssert.StartsWith("[IndoorAr] localization result map=unavailable floor=1 deltaM=1.60 confidence=0.73", lines[0]);
+            Assert.AreEqual("[IndoorAr] route planned from=1 destination=1 connector=door", lines[1]);
             lines.Clear();
 
             host.GetComponent<RunnerFakeLocalizer>().DeferAnswer = true;

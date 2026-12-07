@@ -2497,7 +2497,8 @@ public class IndoorArRunnerTests
     [Test]
     public void SwitchConnectorReplansBothWaysFromCurrentPoseToSameRoom()
     {
-        var (runner, camera, grid) = StartConnectorRoute();
+        var diagnostics = new List<string>();
+        var (runner, camera, grid) = StartConnectorRoute(diagnostics: diagnostics.Add);
         Assert.AreEqual(1, Plan(runner).ElevatorLeg?.To);
         Assert.IsTrue(grid.TryApproach(DoorOf("VEC331"), out var current));
         Assert.Greater(Vector3.Distance(camera.position, current), 2f);
@@ -2514,6 +2515,63 @@ public class IndoorArRunnerTests
         Assert.Less(Vector3.Distance(current, Plan(runner).ElevatorLeg.Approach[0]), .5f);
         CollectionAssert.Contains(Labels(runner), "Use stairs");
         Assert.AreEqual("119", Field<IndoorArSession>(runner, "_session").Request.room);
+
+        Call(runner, "UpdateHud");
+        CollectionAssert.AreEqual(new[]
+        {
+            "[IndoorAr] route planned from=3 destination=1 connector=elevator",
+            "[IndoorAr] route planned from=3 destination=1 connector=stairs",
+            "[IndoorAr] route planned from=3 destination=1 connector=elevator",
+        }, diagnostics.Where(line => line.StartsWith("[IndoorAr] route planned ", StringComparison.Ordinal)));
+    }
+
+    [TestCase(3, 4, "VEC418", "A")]
+    [TestCase(3, 4, "VEC418", "B")]
+    [TestCase(4, 3, "VEC321", "A")]
+    [TestCase(4, 3, "VEC321", "B")]
+    public void DepartureElevatorLobbyGivesTheInstructionAndResolvesTheChoice(
+        int floor, int destinationFloor, string room, string car)
+    {
+        var (runner, camera, grid) = StartConnectorRoute(floor, destinationFloor: destinationFloor, destinationRoom: room);
+        Assert.AreEqual(floor, Plan(runner).ElevatorLeg?.From);
+        var session = Field<IndoorArSession>(runner, "_session");
+        double now = 0;
+        session.PressureClock = () => now;
+        for (; now < 15; now++) session.OnPressure(1000f, now);
+        session.OnTrackedPose(camera.position.y, Field<(int Floor, float Y)[]>(runner, "_floorHeights"));
+        Assert.AreEqual(floor, session.SettledBarometerFloor);
+        Assert.AreEqual(IndoorFloorTrend.None, session.FloorTrend);
+        typeof(IndoorArRunner).GetField("_pinnedFor", BindingFlags.Instance | BindingFlags.NonPublic)
+            .SetValue(runner, LiveDoorHud.LocationFoundHoldS);
+        IndoorHudView view = null;
+        Field<IndoorHud>(runner, "_hud").Shown += (shown, _) => view = shown;
+        var door = IndoorRoomIdentityMatcher.FloorConnectors(VecDirectory, floor)
+            .Single(c => c.Id == $"VECelev{floor}{car}").PositionInMap;
+        door.y = grid.FloorY + 1.5f;
+
+        void AssertLobbyInstruction(Vector3 position)
+        {
+            camera.position = position;
+            Call(runner, "UpdateHud");
+            Assert.IsTrue(float.IsFinite(view.StairsApproachM));
+            Assert.IsTrue(float.IsFinite(view.ElevatorApproachM));
+            Assert.AreEqual("Take the elevator", view.Title);
+            Assert.AreEqual(IndoorRoutePlan.Elevator, view.ConnectorUsed);
+            Assert.IsFalse(view.ShowArrow);
+            Assert.IsFalse(view.OffRoute);
+        }
+
+        var inCar = door - 1.4f * ElevatorLobbyDirection;
+        Assert.IsFalse(grid.TryApproach(inCar, out _));
+        AssertLobbyInstruction(inCar);
+        Assert.IsFalse(view.FollowingRoute);
+        AssertLobbyInstruction(door);
+
+        camera.position = inCar + Vector3.up;
+        Call(runner, "UpdateHud");
+        Assert.AreEqual(floor, session.SettledBarometerFloor);
+        Assert.AreNotEqual("Take the elevator", view.Title);
+        Assert.IsNull(view.ConnectorUsed);
     }
 
     [TestCase(2, true)]
@@ -2606,13 +2664,16 @@ public class IndoorArRunnerTests
     public void UnavailableConnectorKeepsCurrentRouteAndExplainsWhy(string unavailable)
     {
         // Floor 2's scanned hallway does not connect to either stair landing.
-        var (runner, _, _) = StartConnectorRoute(unavailable == "stairs" ? 2 : 3);
+        var diagnostics = new List<string>();
+        var (runner, _, _) = StartConnectorRoute(unavailable == "stairs" ? 2 : 3, diagnostics: diagnostics.Add);
         if (unavailable == "elevator")
         {
             TapConnector(runner, "Use stairs");
             _host.GetComponent<IndoorRoomMlKitOcr>().Configure(null, new TextAsset("{\"objects\":[]}"));
         }
         var route = Plan(runner).Route;
+        int PlanLogs() => diagnostics.Count(line => line.StartsWith("[IndoorAr] route planned ", StringComparison.Ordinal));
+        var plansBeforeTap = PlanLogs();
 
         TapConnector(runner, "Use " + unavailable);
 
@@ -2620,6 +2681,7 @@ public class IndoorArRunnerTests
         Assert.AreSame(route, Plan(runner).Route);
         CollectionAssert.Contains(Labels(runner), "No " + unavailable + " route from here");
         CollectionAssert.Contains(Labels(runner), "Use " + unavailable);
+        Assert.AreEqual(plansBeforeTap, PlanLogs());
     }
 
     // Device run 2026-12-02 13:00: floor 1 to VEC 330 (floor 3) by elevator. Pinned on floor 1 with the
@@ -3022,6 +3084,105 @@ public class IndoorArRunnerTests
         localizer.CompleteCandidate(candidate, .6f);
         Assert.AreEqual(candidate.position, map.position);
         Assert.AreSame(stairs.Exit, plan.Route);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void StairsFloorTapKeepsTheSavedExitAcrossAFailedRefinement(bool wrongFloorCandidate)
+    {
+        var diagnostics = new List<string>();
+        var (runner, camera, _) = StartConnectorRoute(floor: 3, destinationFloor: 4, destinationRoom: "VEC402",
+            startConnector: "VECstairsF3A", diagnostics: diagnostics.Add);
+        var plan = Plan(runner);
+        var stairs = plan.StairsRoute;
+        Assert.AreEqual("A", stairs.Stairwell);
+        var session = Field<IndoorArSession>(runner, "_session");
+        var heights = Field<(int Floor, float Y)[]>(runner, "_floorHeights");
+        var localizer = _host.GetComponent<RunnerFakeLocalizer>();
+        var map = localizer.MapSpace;
+        double now = 0;
+        runner.RouteClock = () => now;
+        runner.NetworkReachable = () => true;
+        localizer.DeferAnswer = true;
+        typeof(IndoorArRunner).GetField("_pinnedFor", BindingFlags.Instance | BindingFlags.NonPublic)
+            .SetValue(runner, LiveDoorHud.LocationFoundHoldS);
+        IndoorHudView view = null;
+        Field<IndoorHud>(runner, "_hud").Shown += (shown, _) => view = shown;
+
+        camera.position = (stairs.Points[1] + stairs.Points[2]) * .5f + Vector3.up * IndoorRouteProgress.EyeHeightM;
+        Call(runner, "UpdateHud");
+        Assert.AreSame(stairs.Points, view.RoutePoints);
+        TapConnector(runner, "I'm on Floor 4");
+        Assert.AreEqual(1, localizer.ElevatorExitCalls);
+        var hint = localizer.LastHint;
+        Assert.AreEqual(stairs.Points[^1], hint?.Position);
+        Assert.AreEqual(IndoorArDiagnostics.LocalizationHint.StairLanding, hint?.PositionKind);
+
+        void AssertSavedExit()
+        {
+            Assert.IsNull(plan.Route, "the live pose cannot show the exit");
+            Assert.AreSame(stairs.Exit, view.RoutePoints);
+            Assert.IsFalse(view.RouteBlocked);
+            Assert.IsFalse(view.ShowArrow);
+            Assert.IsFalse(view.OffRoute);
+            Assert.That(view.DistanceM, Is.NaN);
+            AssertPath(runner, true);
+        }
+
+        var exit = stairs.Exit[0];
+        var floorY = plan.DestinationGrid.FloorY;
+        void LookAtExitFrom(Vector3 position)
+        {
+            camera.position = map.TransformPoint(position);
+            camera.LookAt(map.TransformPoint(Vector3.Lerp(stairs.Exit[1], stairs.Exit[2], .5f)));
+        }
+
+        if (wrongFloorCandidate)
+        {
+            var candidateCamera = new Vector3(exit.x, heights.Single(f => f.Floor == 5).Y + 1.54f, exit.z);
+            LookAtExitFrom(candidateCamera - Vector3.up * 3.63f);
+            var tapPosition = map.position;
+            var tapRotation = map.rotation;
+            var candidate = new GameObject("Off-floor VPS candidate").transform;
+            candidate.SetParent(_host.transform, false);
+            var rotation = Quaternion.AngleAxis(7.1f, Vector3.up) * tapRotation;
+            candidate.SetPositionAndRotation(camera.position - rotation * candidateCamera, rotation);
+            localizer.CompleteCandidate(candidate, .75f);
+
+            Assert.AreEqual(tapPosition, map.position);
+            Assert.AreEqual(tapRotation, map.rotation);
+            CollectionAssert.Contains(diagnostics, "[IndoorAr] stairs landing refinement ignored target=4 pose=5");
+        }
+        else
+        {
+            var blocked = new Vector3(29.3125f, floorY + IndoorRouteProgress.EyeHeightM, 19.375f);
+            Assert.IsFalse(plan.DestinationGrid.TryApproach(blocked, out _));
+            LookAtExitFrom(blocked);
+            Call(runner, "UpdateHud");
+            AssertSavedExit();
+
+            LookAtExitFrom(new Vector3(exit.x, floorY + 2.35f, exit.z));
+            Assert.AreEqual(0, session.PoseFloor(map.InverseTransformPoint(camera.position).y, heights));
+            Call(runner, "UpdateHud");
+            AssertSavedExit();
+            localizer.CompleteWithoutPose(localizer.LastAttemptId);
+        }
+
+        now = 2.99;
+        Call(runner, "Update");
+        Assert.AreEqual(1, localizer.ElevatorExitCalls);
+        AssertSavedExit();
+        now = 3;
+        Call(runner, "Update");
+        Assert.AreEqual(2, localizer.ElevatorExitCalls);
+        Assert.AreEqual(hint, localizer.LastHint);
+        AssertSavedExit();
+
+        camera.position = map.TransformPoint(exit + Vector3.up * IndoorRouteProgress.EyeHeightM);
+        Call(runner, "UpdateHud");
+        Assert.AreSame(stairs.Exit, plan.Route);
+        Assert.IsTrue(view.FollowingRoute);
+        Assert.IsTrue(double.IsFinite(view.DistanceM), "live camera-relative progress resumes");
     }
 
     [TestCase(true)]

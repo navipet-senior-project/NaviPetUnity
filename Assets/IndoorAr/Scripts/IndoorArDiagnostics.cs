@@ -236,6 +236,9 @@ namespace IndoorAr
 
         // ---- #146: floor-change traceability -------------------------------------------------------------------
 
+        internal static string RoutePlannedLine(int from, string destination, string connector) =>
+            $"[IndoorAr] route planned from={FloorName(from)} destination={Token(destination)} connector={Token(connector)}";
+
         /// <summary>Stairwell chosen for a stairs route and why, never where it is.</summary>
         public static string RouteStairwellLine(string stairwell, string reason) =>
             $"[IndoorAr] route stairwell={Token(stairwell)} reason={Token(reason)}";

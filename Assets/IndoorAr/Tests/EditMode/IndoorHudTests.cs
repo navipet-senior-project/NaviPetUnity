@@ -842,7 +842,7 @@ namespace IndoorAr.Tests
             var route = new[] { grid.CenterOf(0, 0), grid.CenterOf(0, 2) };
             var view = LiveDoorHud.Compose(new IndoorGuidanceFrame
             {
-                State = IndoorArState.Pinned, HasDoor = true, Floor = 4, CurrentFloor = 3,
+                State = IndoorArState.Pinned, HasDoor = true, Floor = 4, CurrentFloor = 3, PoseFloor = 3,
                 Camera = grid.CenterOf(3, 1), Forward = Vector3.back,
                 PinnedForS = LiveDoorHud.LocationFoundHoldS + 1f,
                 Destination = "VEC418",

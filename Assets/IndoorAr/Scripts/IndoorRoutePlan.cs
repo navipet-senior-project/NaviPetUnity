@@ -69,6 +69,7 @@ namespace IndoorAr
         internal IndoorRouteProgress StairProgress { get; private set; }
         internal int StairLandingFloor { get; private set; }
         internal bool StairExitReady { get; private set; }
+        internal bool ManualStairExitConfirmed { get; private set; }
         internal string StairLandingDiagnostic { get; private set; }
         internal int PendingStairLandingFloor(Vector3 camera)
         {
@@ -83,10 +84,11 @@ namespace IndoorAr
         // Test seam: the same-floor hallway leg.
         internal Vector3[] Hallway { get; set; }
 
-        internal void ConfirmStairLanding()
+        internal void ConfirmStairLanding(bool manual)
         {
             StairLandingFloor = _destinationFloor;
             _stairExitSnapped = true;
+            ManualStairExitConfirmed = manual;
         }
 
         public void Reset()
@@ -97,6 +99,7 @@ namespace IndoorAr
             StairProgress = default;
             StairLandingFloor = 0;
             _stairExitSnapped = false;
+            ManualStairExitConfirmed = false;
             _stairExitPressureConflict = false;
             StairExitReady = false;
             StairLandingDiagnostic = null;
@@ -157,6 +160,7 @@ namespace IndoorAr
                     // Keep any disagreement from before the landing fix re-anchors pressure.
                     _stairExitPressureConflict = pressureConflict;
                     currentFloor = StairLandingFloor = floor;
+                    ManualStairExitConfirmed = false;
                     session.OnStairLanding(floor, landing);
                     StairLandingDiagnostic = IndoorArDiagnostics.StairLandingLine(floor, StairsRoute.Stairwell,
                         cameraInMap.y - IndoorRouteProgress.EyeHeightM - landing.y);
